@@ -15,7 +15,7 @@ const chooseLogFile = "Set paths.log_file to a file in a directory you can write
 func (s *Service) checkLogFile() Result {
 	path := s.opts.LogPath
 
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 
 	switch {
 	case err == nil && !info.Mode().IsRegular():

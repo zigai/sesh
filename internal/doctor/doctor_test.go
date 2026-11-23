@@ -281,6 +281,31 @@ func TestLogFileCheckNeedsAWritableLocation(t *testing.T) {
 	}
 }
 
+func TestLogFileCheckRejectsASymlinkedPath(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.log")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(dir, "sesh.log")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := doctor.Run(t.Context(), doctor.Options{LogPath: link})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result := findCheck(results, doctor.CheckLogFile)
+	if result.Status != doctor.StatusFail || result.Reason != doctor.ReasonInvalid {
+		t.Fatalf("log %s = %#v, want a failed invalid check like the logger's", link, result)
+	}
+}
+
 func TestFixCommandsRepeatTheDoctorsFlags(t *testing.T) {
 	t.Parallel()
 
