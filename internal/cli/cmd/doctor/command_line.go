@@ -62,24 +62,63 @@ func commandPositionals(target *cobra.Command, args []string) ([]string, error) 
 			continue
 		}
 
-		name, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if strings.HasPrefix(arg, "--") {
+			name, _, inline := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
 
-		flag := lookupFlag(target, name, strings.HasPrefix(arg, "--"))
-		if flag == nil {
-			if flagErr == nil {
-				written, _, _ := strings.Cut(arg, "=")
-				flagErr = fmt.Errorf("%w: %s", errUnknownFlag, written)
+			flag := lookupFlag(target, name, true)
+			if flag == nil {
+				if flagErr == nil {
+					written, _, _ := strings.Cut(arg, "=")
+					flagErr = fmt.Errorf("%w: %s", errUnknownFlag, written)
+				}
+
+				continue
+			}
+
+			if !inline && flag.NoOptDefVal == "" {
+				index++
 			}
 
 			continue
 		}
 
-		if !inline && flag.NoOptDefVal == "" {
+		consumesNext, err := parseShortFlags(target, arg)
+		if err != nil && flagErr == nil {
+			flagErr = err
+		}
+
+		if consumesNext {
 			index++
 		}
 	}
 
 	return positionals, flagErr
+}
+
+// parseShortFlags walks a short flag cluster the way pflag does: a flag with a value takes the rest
+// of the token, or the next token when nothing follows.
+func parseShortFlags(target *cobra.Command, arg string) (bool, error) {
+	shorthands := strings.TrimPrefix(arg, "-")
+
+	for len(shorthands) > 0 {
+		flag := lookupFlag(target, shorthands[:1], false)
+		if flag == nil {
+			return false, fmt.Errorf("%w: %s", errUnknownFlag, arg)
+		}
+
+		switch {
+		case len(shorthands) > 2 && shorthands[1] == '=':
+			return false, nil
+		case flag.NoOptDefVal != "":
+			shorthands = shorthands[1:]
+		case len(shorthands) > 1:
+			return false, nil
+		default:
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
 func lookupFlag(target *cobra.Command, name string, long bool) *pflag.Flag {

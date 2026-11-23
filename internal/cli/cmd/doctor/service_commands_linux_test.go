@@ -115,6 +115,23 @@ func TestDoctorReportsUnitsRunningRemovedCommandsAndFlags(t *testing.T) {
 	}
 }
 
+func TestDoctorAcceptsAttachedAndClusteredShortFlags(t *testing.T) {
+	dir := isolatedServiceHome(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	unit := "[Service]\nExecStart=/opt/bin/sesh logs -n10 -pv\n"
+	if err := os.WriteFile(filepath.Join(dir, "logs.service"), []byte(unit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	check := serviceCommandsCheck(t)
+	if check.Status != doctor.StatusOK {
+		t.Fatalf("a unit with attached short flags was rejected: %+v", check)
+	}
+}
+
 func TestDoctorOmitsServiceCheckWhenNoUnitRunsSesh(test *testing.T) {
 	isolatedServiceHome(test)
 
