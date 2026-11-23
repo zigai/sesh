@@ -366,16 +366,14 @@ func executeRemote[In, Out any](
 	}
 
 	if definition.Subject != action.SubjectNone {
-		sessions, err := peerSessions(
+		if err := resolvePeerSubject(
+			&subject,
 			remote.CatalogSessions(state),
 			definition.Subject,
 			subjectArgs,
-		)
-		if err != nil {
+		); err != nil {
 			return zero, false, err
 		}
-
-		subject.Sessions = sessions
 	}
 
 	input, err := definition.Bind(subject, values)
@@ -408,6 +406,35 @@ func commandLocation(cmd *cobra.Command) action.Location {
 	return action.Local()
 }
 
+func resolvePeerSubject(
+	subject *action.Subject,
+	rows []session.Session,
+	kind action.SubjectKind,
+	selectors []string,
+) error {
+	switch kind {
+	case action.SubjectTask:
+		if len(selectors) != 1 {
+			return action.Wrap(action.CodeInvalidArgument, action.ErrSubjectMismatch)
+		}
+
+		subject.Task = selectors[0]
+
+		return nil
+	case action.SubjectLiveSession, action.SubjectSavedSession, action.SubjectSession:
+		sessions, err := peerSessions(rows, kind, selectors)
+		if err != nil {
+			return err
+		}
+
+		subject.Sessions = sessions
+
+		return nil
+	default:
+		return action.Wrap(action.CodeInvalidArgument, action.ErrSubjectMismatch)
+	}
+}
+
 func peerSessions(
 	rows []session.Session,
 	kind action.SubjectKind,
@@ -437,8 +464,6 @@ func peerSessions(
 			if action.CodeOf(err) == action.CodeNotFound {
 				target, err = action.SelectSession(saved, selector)
 			}
-		case action.SubjectNone, action.SubjectAgentPane, action.SubjectTask:
-			err = action.Wrap(action.CodeInvalidArgument, action.ErrSubjectMismatch)
 		default:
 			err = action.Wrap(action.CodeInvalidArgument, action.ErrSubjectMismatch)
 		}
