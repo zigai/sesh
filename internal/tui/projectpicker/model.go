@@ -328,9 +328,9 @@ func (m *Model) render() string {
 
 func (m *Model) renderRow(current row, selected bool, width int) string {
 	if current.entry < 0 {
-		label := "create " + current.choice.Value
+		label := "create " + tui.SanitizeTerminalText(current.choice.Value)
 		if current.choice.Kind == ChoiceClone {
-			label = "clone " + current.choice.Value
+			label = "clone " + tui.SanitizeTerminalText(current.choice.Value)
 		}
 
 		return m.chrome.Row("+ "+label, "", selected, width)
@@ -343,17 +343,17 @@ func (m *Model) renderRow(current row, selected bool, width int) string {
 		glyph = openGlyph
 	}
 
-	right := entry.Path
+	right := tui.SanitizeTerminalText(entry.Path)
 	if entry.Session == "" && entry.NameTakenBy != "" {
-		right = "name used by " + entry.NameTakenBy + "  " + entry.Path
+		right = "name used by " + tui.SanitizeTerminalText(entry.NameTakenBy) + "  " + right
 	}
 
-	return m.chrome.Row(glyph+entry.Name, right, selected, width)
+	return m.chrome.Row(glyph+tui.SanitizeTerminalText(entry.Name), right, selected, width)
 }
 
 func (m *Model) renderFooter(width int) string {
 	if m.status != "" {
-		return m.chrome.Pad(m.chrome.Muted(m.status), width)
+		return m.chrome.Pad(m.chrome.Muted(tui.SanitizeTerminalText(m.status)), width)
 	}
 
 	hints := []tui.Hint{{Key: "enter", Desc: "open"}, {Key: "esc", Desc: "close"}}
