@@ -280,6 +280,13 @@ func NewBranch(title string, base string, number int, taken []string) string {
 		rest = "/" + rest
 	}
 
+	blocked := func(ref string) bool {
+		return slices.ContainsFunc(
+			taken,
+			func(branch string) bool { return ref == branch || strings.HasPrefix(ref, branch+"/") },
+		)
+	}
+
 	collides := func(candidate string) bool {
 		return slices.ContainsFunc(
 			taken,
@@ -287,9 +294,17 @@ func NewBranch(title string, base string, number int, taken []string) string {
 		)
 	}
 
-	candidate := name
+	// A taken ref equal to the root, such as wt, blocks every branch under wt/ whatever the leaf.
+	// Each taken ref blocks at most one root, so a free one is found within the size of taken.
+	prefix := branchPrefix
+	root := strings.TrimSuffix(branchPrefix, "/")
+	for suffix := 2; suffix <= len(taken)+2 && blocked(prefix); suffix++ {
+		prefix = root + "-" + strconv.Itoa(suffix) + "/"
+	}
+
+	candidate := prefix + first + rest
 	for suffix := 2; suffix <= len(taken)+1 && collides(candidate); suffix++ {
-		candidate = branchPrefix + first + "-" + strconv.Itoa(suffix) + rest
+		candidate = prefix + first + "-" + strconv.Itoa(suffix) + rest
 	}
 
 	return candidate

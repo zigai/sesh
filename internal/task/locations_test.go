@@ -81,6 +81,70 @@ func TestListBranchesKeepsEveryBranchWhenARepositoryHasTenThousandRemoteBranches
 	}
 }
 
+func TestNewBranchKeepsThePreferredNameWhenItIsFree(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name  string
+		title string
+		base  string
+		taken []string
+		want  string
+	}{
+		{name: "slug", title: "fix login", base: "main", taken: nil, want: "wt/fix-login"},
+		{
+			name:  "numbered",
+			title: "",
+			base:  "main",
+			taken: []string{"wt/main"},
+			want:  "wt/main-2/1",
+		},
+		{
+			name:  "leaf",
+			title: "fix login",
+			base:  "main",
+			taken: []string{"wt/fix-login"},
+			want:  "wt/fix-login-2",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := NewBranch(test.title, test.base, 1, test.taken)
+			if got != test.want {
+				t.Fatalf("NewBranch() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestNewBranchDoesNotCollideWithTakenRefs(t *testing.T) {
+	t.Parallel()
+
+	pool := []string{"wt", "wt/fix", "main", "wt/fix-login", "wt/bug"}
+
+	for _, title := range []string{"fix login", "bug", "", "a/b"} {
+		for _, base := range []string{"main", "develop"} {
+			for _, first := range pool {
+				for _, second := range pool {
+					if first == second {
+						continue
+					}
+
+					taken := []string{first, second}
+					branch := NewBranch(title, base, 1, taken)
+
+					t.Run(title+"_"+base+"_"+first+"_"+second, func(t *testing.T) {
+						for _, ref := range taken {
+							if refCollides(branch, ref) {
+								t.Fatalf("NewBranch(%q, %q, 1, %v) = %q, collides with %q", title, base, taken, branch, ref)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
 func repositoryWithManyRemoteBranches(t *testing.T) string {
 	t.Helper()
 
@@ -132,4 +196,8 @@ func repositoryWithManyRemoteBranches(t *testing.T) string {
 	}
 
 	return root
+}
+
+func refCollides(a string, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
