@@ -9,7 +9,36 @@ import (
 	"testing"
 
 	"github.com/samber/oops"
+
+	"github.com/zigai/sesh/internal/remote"
+	"github.com/zigai/sesh/internal/session"
 )
+
+func TestResolveRemoteTargetPrefersAnExactIDOverAName(t *testing.T) {
+	catalog := remote.Catalog{
+		Connections: map[string]remote.ConnectionState{
+			"peer": {
+				ID:        "peer",
+				Connected: true,
+				Snapshot: remote.Snapshot{
+					Sessions: []session.Session{
+						{ID: "$1", Name: "$2"},
+						{ID: "$2", Name: "other"},
+					},
+				},
+			},
+		},
+	}
+
+	_, chosen, err := resolveRemoteTarget(catalog, "peer", "$2")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if chosen.ID != "$2" {
+		t.Fatalf("resolveRemoteTarget($2) = %+v, want the session with ID $2", chosen)
+	}
+}
 
 func TestRunRemoteLookupMissingTargetErrorWrapping(t *testing.T) {
 	configHome := filepath.Join(t.TempDir(), "config")

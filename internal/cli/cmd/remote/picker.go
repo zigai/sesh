@@ -777,8 +777,16 @@ func resolveRemoteTarget(
 		)
 	}
 
-	for _, target := range remote.CatalogSessions(state) {
-		if target.ID == selector || target.Name == selector {
+	sessions := remote.CatalogSessions(state)
+
+	for _, target := range sessions {
+		if target.ID == selector {
+			return state, target, nil
+		}
+	}
+
+	for _, target := range sessions {
+		if target.Name == selector {
 			return state, target, nil
 		}
 	}
