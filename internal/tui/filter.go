@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"slices"
 	"strings"
 	"unicode"
 
@@ -125,16 +124,18 @@ func (m *Model) rankFilteredSessions(query string, filtered []session.Session) [
 	}
 
 	ranked := make([]session.Session, 0, len(filtered))
+	rankedIndexes := make(map[int]bool, len(filtered))
 	for _, match := range fuzzy.FindFrom(query, sessionNameSource(filtered)) {
-		if match.Index < len(filtered) {
-			ranked = append(ranked, filtered[match.Index])
+		if match.Index >= len(filtered) || rankedIndexes[match.Index] {
+			continue
 		}
+
+		rankedIndexes[match.Index] = true
+		ranked = append(ranked, filtered[match.Index])
 	}
 
-	for _, row := range filtered {
-		if !slices.ContainsFunc(ranked, func(rankedRow session.Session) bool {
-			return rankedRow.Name == row.Name
-		}) {
+	for index, row := range filtered {
+		if !rankedIndexes[index] {
 			ranked = append(ranked, row)
 		}
 	}

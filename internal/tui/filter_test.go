@@ -509,6 +509,39 @@ func TestFilterSessionsMatchesActivePaneTitle(t *testing.T) {
 	}
 }
 
+func TestFilterSessionsKeepsSameNameSessionsOnDifferentServers(t *testing.T) {
+	model := newTestModel()
+	model.sessions = []session.Session{
+		{
+			ID:               "$1",
+			Name:             "dev",
+			Kind:             session.KindLive,
+			TmuxServerSocket: "/tmp/a.sock",
+			ActiveWindowName: "editor",
+		},
+		{
+			ID:               "$2",
+			Name:             "dev",
+			Kind:             session.KindLive,
+			TmuxServerSocket: "/tmp/b.sock",
+			ActiveWindowName: "editor",
+		},
+	}
+	model.refreshDisplaySessions()
+
+	model.textInput.SetValue("editor")
+	model.filterSessions()
+
+	ids := make([]string, 0, len(model.filtered))
+	for _, row := range model.filtered {
+		ids = append(ids, row.ID)
+	}
+
+	if !slices.Equal(ids, []string{"$1", "$2"}) {
+		t.Fatalf("search for editor = %#v, want both same-name sessions", ids)
+	}
+}
+
 func TestFilterSessionsSeparatorVisibilityWhenFiltering(t *testing.T) {
 	model := newTestModel()
 	model.displayMode = displayModeAgents
