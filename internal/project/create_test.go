@@ -59,6 +59,25 @@ func TestCreateRefusesNamesOutsideTheRootAndExistingDirectories(t *testing.T) {
 	}
 }
 
+func TestCloneResolvesARelativeSourceFromTheWorkingDirectory(t *testing.T) {
+	base := realTempDir(t)
+	cwd := mkdir(t, filepath.Join(base, "workspace"))
+	initRepository(t, filepath.Join(cwd, "upstream", "widget"))
+	t.Chdir(cwd)
+
+	root := mkdir(t, filepath.Join(base, "code"))
+	catalog := newCatalog(t, []string{root}, nil)
+
+	cloned, err := catalog.Clone(t.Context(), "upstream/widget")
+	if err != nil {
+		t.Fatalf("Clone() error = %v", err)
+	}
+
+	if want := filepath.Join(root, "widget"); cloned.Root != want || cloned.Name != "widget" {
+		t.Fatalf("Clone() = %+v, want widget at %s", cloned, want)
+	}
+}
+
 func TestCloneNamesTheProjectAfterTheRepository(t *testing.T) {
 	base := realTempDir(t)
 	source := initRepository(t, filepath.Join(base, "upstream", "widget"))

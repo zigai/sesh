@@ -27,13 +27,18 @@ func (c Catalog) Clone(ctx context.Context, url string) (Project, error) {
 		return Project{}, err
 	}
 
+	source, err := resolveCloneURL(url)
+	if err != nil {
+		return Project{}, err
+	}
+
 	if _, err := git.Output(
 		ctx,
 		filepath.Dir(dir),
 		"clone",
 		"--quiet",
 		"--",
-		url,
+		source,
 		dir,
 	); err != nil {
 		return Project{}, oops.In("project").
@@ -92,6 +97,35 @@ func (c Catalog) newDirectory(name string) (string, error) {
 	}
 
 	return dir, nil
+}
+
+func resolveCloneURL(url string) (string, error) {
+	if filepath.IsAbs(url) || strings.HasPrefix(url, "~") || cloneURLIsRemote(url) {
+		return url, nil
+	}
+
+	absolute, err := filepath.Abs(url)
+	if err != nil {
+		return "", oops.In("project").
+			Code("project_clone_failed").
+			With("operation", "resolve_clone_url").
+			Wrap(err)
+	}
+
+	return absolute, nil
+}
+
+// cloneURLIsRemote follows git's rule that a colon before the first slash marks a scp-like
+// remote, so only the remaining relative values are local paths.
+func cloneURLIsRemote(url string) bool {
+	colon := strings.Index(url, ":")
+	if colon < 0 {
+		return false
+	}
+
+	slash := strings.Index(url, "/")
+
+	return slash < 0 || colon < slash
 }
 
 func repositoryName(url string) string {
