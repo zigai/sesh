@@ -156,6 +156,16 @@ func runPeerAction(
 		}
 	}
 
+	if runErr == nil && encodeErr != nil {
+		return ActionResult{
+			InvocationID: request.InvocationID,
+			Action:       request.Action,
+			OK:           false,
+			Code:         action.CodeUncertain,
+			Output:       nil,
+		}, encodeErr
+	}
+
 	if runErr == nil {
 		return ActionResult{
 			InvocationID: request.InvocationID,
@@ -163,7 +173,7 @@ func runPeerAction(
 			OK:           true,
 			Code:         "",
 			Output:       encoded,
-		}, encodeErr
+		}, nil
 	}
 
 	code := action.CodeOf(runErr)

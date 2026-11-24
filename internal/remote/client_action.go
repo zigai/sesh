@@ -101,15 +101,27 @@ func (peer *Peer) Dispatch(ctx context.Context, invocation action.Invocation) (a
 		)
 	}
 
-	var output any
+	var (
+		output    any
+		decodeErr error
+	)
+
 	if len(result.Output) > 0 {
-		output, err = entry.DecodeOutput(result.Output)
-		if err != nil {
+		output, decodeErr = entry.DecodeOutput(result.Output)
+		if decodeErr != nil {
 			output = nil
 		}
 	}
 
 	if result.OK {
+		if decodeErr != nil {
+			return nil, &PeerError{
+				Code:         action.CodeOf(decodeErr),
+				InvocationID: result.InvocationID,
+				Err:          decodeErr,
+			}
+		}
+
 		return output, nil
 	}
 

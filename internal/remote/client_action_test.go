@@ -225,6 +225,25 @@ printf '{"invocationId":"%s","action":"session.kill","ok":false,"code":"targetCh
 	}
 }
 
+func TestPeerDispatchReportsAnUndecodableOKOutput(t *testing.T) {
+	options, target := actionOriginFixture()
+	//nolint:lll // Raw string: exact scripted ssh shell body.
+	options.Remote.SSHPath = scriptedSSHPath(t, `request=$(cat)
+id=$(printf '%s' "$request" | sed -n 's/.*"invocationId":"\([0-9a-f]*\)".*/\1/p')
+printf '{"invocationId":"%s","action":"session.kill","ok":true,"code":"","output":{"session":"not-an-object"}}\n' "$id"
+`)
+
+	_, err := fixturePeer(options).Dispatch(t.Context(), killInvocation(options, target))
+	if action.CodeOf(err) != action.CodeInvalidArgument {
+		t.Fatalf("Dispatch() error = %v, want the undecodable payload reported", err)
+	}
+
+	peerErr, ok := errors.AsType[*PeerError](err)
+	if !ok || !ValidInvocationID(peerErr.InvocationID) || peerErr.Err == nil {
+		t.Fatalf("Dispatch() error = %#v, want the invocation and decode cause", err)
+	}
+}
+
 func TestPeerDispatchTransportFailureIsUncertainAndKeepsTheInvocation(t *testing.T) {
 	options, target := actionOriginFixture()
 	options.Remote.SSHPath = scriptedSSHPath(t, "cat >/dev/null\nexit 255\n")
