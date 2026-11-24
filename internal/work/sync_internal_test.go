@@ -56,7 +56,7 @@ func synced(item Item, found ...PRLink) Item {
 	state := State{Version: Version, LastID: 1, Items: []Item{item}}
 	state.apply(
 		map[string]refresh{
-			item.ID: {directory: item.Directory, gone: false, branch: item.Branch, found: found},
+			item.ID: {directory: item.Directory, branch: item.Branch, found: found},
 		},
 		syncedAt,
 	)
@@ -232,7 +232,6 @@ func TestABranchChangeKeepsTheEarlierPullRequestLinked(t *testing.T) {
 		map[string]refresh{
 			"w1": {
 				directory: "/code/shop",
-				gone:      false,
 				branch:    "next",
 				found:     []PRLink{prOpenedBeforeStart(7, task.PROpen, "")},
 			},
@@ -325,6 +324,35 @@ func TestSyncDropsItemsFinishedLongerThanTheRetentionAgo(t *testing.T) {
 
 	if !changed || !reflect.DeepEqual(kept, []string{"w2", "w3"}) {
 		t.Errorf("Sync() changed = %t, kept %v, want true and [w2 w3]", changed, kept)
+	}
+}
+
+func TestSyncKeepsAnUnfinishedItemWhoseDirectoryIsMissing(t *testing.T) {
+	base := t.TempDir()
+	store := NewStore(filepath.Join(base, "state", "work.json"))
+
+	item := linkedItem()
+	item.Directory, item.Task = filepath.Join(base, "removed-worktree"), "t1"
+
+	if _, err := store.Update(t.Context(), func(state *State) error {
+		state.Items = []Item{item}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+
+	if _, err := Sync(t.Context(), store); err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+
+	state, err := store.Load(t.Context())
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if kept, found := state.Find(item.ID); !found || !same(kept, item) {
+		t.Errorf("Sync() left %+v (found %t), want %+v", kept, found, item)
 	}
 }
 

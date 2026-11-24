@@ -33,7 +33,6 @@ var (
 
 type refresh struct {
 	directory string
-	gone      bool
 	branch    string
 	found     []PRLink
 }
@@ -139,8 +138,12 @@ func refreshItems(
 			break
 		}
 
-		update := refresh{directory: item.Directory, gone: false, branch: item.Branch, found: nil}
+		if item.Finished() {
+			continue
+		}
 
+		// A task finish removes the worktree before it retargets the item, and the item still
+		// names a resumable conversation, so a missing directory only means nothing to refresh.
 		gone, checked := dirGone[item.Directory]
 		if !checked {
 			_, err := os.Stat(item.Directory)
@@ -149,13 +152,6 @@ func refreshItems(
 		}
 
 		if gone {
-			update.gone = true
-			refreshed[item.ID] = update
-
-			continue
-		}
-
-		if item.Finished() {
 			continue
 		}
 
@@ -165,7 +161,11 @@ func refreshItems(
 			dirBranch[item.Directory] = branch
 		}
 
-		update.branch = branch
+		update := refresh{
+			directory: item.Directory,
+			branch:    branch,
+			found:     nil,
+		}
 
 		if ghWorks && !item.prsOwnedByTask() {
 			var err error
@@ -305,12 +305,6 @@ func (s *State) apply(refreshed map[string]refresh, now time.Time) bool {
 		update, found := refreshed[item.ID]
 		if !found || update.directory != item.Directory {
 			kept = append(kept, item)
-
-			continue
-		}
-
-		if update.gone {
-			changed = true
 
 			continue
 		}
