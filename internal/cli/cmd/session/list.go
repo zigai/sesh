@@ -192,7 +192,7 @@ func renderListOutput(
 		hintSavedSessions(cmd, server, len(sessions) == 0)
 	}
 
-	return listErr
+	return clibase.NewCommandResultError(listErr)
 }
 
 func hintSavedSessions(cmd *cobra.Command, server *gotmux.Server, empty bool) {

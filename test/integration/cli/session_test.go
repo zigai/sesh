@@ -313,6 +313,34 @@ func TestCLIIntegrationListAmbiguousCurrentPane(t *testing.T) {
 	}
 }
 
+func TestCLIIntegrationListAmbiguousCurrentPanePrintsTheTable(t *testing.T) {
+	server := newCaptureCLIServer(t)
+	socket := server.Endpoint().SocketPath
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	sharedPaneID := setupSharedWindowFixture(t, ctx, server)
+
+	stdout, _, err := executeCommand(
+		t,
+		sessionCmd,
+		"list",
+		testSocketFlag,
+		socket,
+		"--current-pane",
+		sharedPaneID,
+		testNoConfigFlag,
+	)
+	if err == nil {
+		t.Fatal("expected an error for ambiguous current pane")
+	}
+
+	if !strings.Contains(stdout, "shared-a") || !strings.Contains(stdout, "shared-b") {
+		t.Fatalf("stdout = %q, want the partial session table", stdout)
+	}
+}
+
 func setupSharedWindowFixture(t *testing.T, ctx context.Context, server *gotmux.Server) string {
 	t.Helper()
 

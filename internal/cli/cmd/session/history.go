@@ -135,7 +135,7 @@ func renderHistoryPanes(
 		return err
 	}
 
-	return listErr
+	return clibase.NewCommandResultError(listErr)
 }
 
 func renderHistorySessions(
@@ -163,7 +163,7 @@ func renderHistorySessions(
 		return err
 	}
 
-	return listErr
+	return clibase.NewCommandResultError(listErr)
 }
 
 func renderPaneHistoryTable(cmd *cobra.Command, panes []session.PaneHistory, full bool) error {
