@@ -48,6 +48,22 @@ func TestDaemonCoordinatorRequiresExplicitSocketBeforeOpeningLogind(t *testing.T
 	}
 }
 
+func TestWaitReadyRejectsANonPositiveTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, timeout := range []string{"0", "-1s"} {
+		exec := clitest.Execute(t,
+			"daemon", "wait-ready", testSocketFlag, filepath.Join(t.TempDir(), "tmux.sock"),
+			"--timeout", timeout,
+			"--no-config",
+		)
+		if exec.Err == nil || clibase.ExitCode(exec.Err) != clibase.ExitCodeUsage ||
+			!strings.Contains(exec.Err.Error(), "--timeout must be greater than zero") {
+			t.Fatalf("timeout %s error = %v, want the timeout usage error", timeout, exec.Err)
+		}
+	}
+}
+
 func TestTmuxWaitReadyRequiresExplicitSocket(t *testing.T) {
 	t.Parallel()
 

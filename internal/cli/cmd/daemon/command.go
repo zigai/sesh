@@ -19,7 +19,10 @@ const (
 	defaultDaemonReadyTimeout = 10 * time.Second
 )
 
-var errDaemonSocketRequired = errors.New("--socket must be an explicit absolute path")
+var (
+	errDaemonSocketRequired  = errors.New("--socket must be an explicit absolute path")
+	errDaemonTimeoutRequired = errors.New("--timeout must be greater than zero")
+)
 
 func NewCommand(processes ...*cobra.Command) *cobra.Command {
 	cmd := &cobra.Command{
@@ -72,8 +75,12 @@ func newDaemonWaitReadyCommand() *cobra.Command {
 			socket, _ := cmd.Flags().GetString("socket")
 			timeout, _ := cmd.Flags().GetDuration("timeout")
 
-			if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket || timeout <= 0 {
+			if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket {
 				return clibase.NewExitError(clibase.ExitCodeUsage, errDaemonSocketRequired)
+			}
+
+			if timeout <= 0 {
+				return clibase.NewExitError(clibase.ExitCodeUsage, errDaemonTimeoutRequired)
 			}
 
 			ctx, cancel := context.WithTimeout(clibase.CommandContext(cmd), timeout)
