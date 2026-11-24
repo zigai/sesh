@@ -18,6 +18,7 @@ import (
 
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/app"
+	"github.com/zigai/sesh/internal/cli/actioncli"
 	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/snapshot/restore"
@@ -845,6 +846,33 @@ func TestStreamingBufferDetectsShortWrite(t *testing.T) {
 	output := commandBuffer{output: writer, streaming: true}
 	if _, err := output.Write([]byte("record\n")); !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("short write accepted: %v", err)
+	}
+}
+
+func TestStagedOutputKeepsTheTerminalFilesForAttach(t *testing.T) {
+	stdout, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdout.Close() }()
+
+	stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stderr.Close() }()
+
+	cmd := &cobra.Command{Use: "attach"}
+	cmd.SetIn(stdout)
+	cmd.SetOut(&commandBuffer{output: stdout})
+	cmd.SetErr(&commandBuffer{output: stderr})
+
+	streams := actioncli.TerminalStreams(cmd)
+	if streams.In != stdout || streams.Out != stdout || streams.Err != stderr {
+		t.Fatalf(
+			"TerminalStreams() = %v/%v/%v, want %v/%v/%v",
+			streams.In, streams.Out, streams.Err, stdout, stdout, stderr,
+		)
 	}
 }
 

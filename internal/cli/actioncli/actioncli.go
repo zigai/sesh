@@ -179,11 +179,11 @@ func TerminalStreams(cmd *cobra.Command) gotmux.Streams {
 		streams.In = in
 	}
 
-	if out, ok := cmd.OutOrStdout().(*os.File); ok {
+	if out, ok := clibase.TerminalFile(cmd.OutOrStdout()); ok {
 		streams.Out = out
 	}
 
-	if errFile, ok := cmd.ErrOrStderr().(*os.File); ok {
+	if errFile, ok := clibase.TerminalFile(cmd.ErrOrStderr()); ok {
 		streams.Err = errFile
 	}
 

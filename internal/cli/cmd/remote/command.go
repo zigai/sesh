@@ -578,36 +578,14 @@ func runRemotePeerAttach(cmd *cobra.Command, args []string) error {
 
 func terminalFiles(cmd *cobra.Command) (*os.File, *os.File, *os.File, error) {
 	in, inOK := cmd.InOrStdin().(*os.File)
-	out, outOK := outputFile(cmd.OutOrStdout())
+	out, outOK := clibase.TerminalFile(cmd.OutOrStdout())
 
-	errFile, errOK := outputFile(cmd.ErrOrStderr())
+	errFile, errOK := clibase.TerminalFile(cmd.ErrOrStderr())
 	if !inOK || !outOK || !errOK {
 		return nil, nil, nil, session.ErrTerminalRequired
 	}
 
 	return in, out, errFile, nil
-}
-
-func outputFile(writer io.Writer) (*os.File, bool) {
-	if file, ok := writer.(*os.File); ok {
-		return file, true
-	}
-
-	type unwrapper interface {
-		Unwrap() io.Writer
-	}
-	if u, ok := writer.(unwrapper); ok {
-		return outputFile(u.Unwrap())
-	}
-
-	type fileProvider interface {
-		File() *os.File
-	}
-	if fp, ok := writer.(fileProvider); ok {
-		return fp.File(), true
-	}
-
-	return nil, false
 }
 
 func peerAgentSummaries(

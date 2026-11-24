@@ -32,6 +32,7 @@ import (
 
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/app"
+	"github.com/zigai/sesh/internal/cli/actioncli"
 	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
@@ -253,24 +254,6 @@ func addPickerPathFlags(cmd *cobra.Command) {
 		)
 }
 
-func commandTerminalStreams(cmd *cobra.Command) gotmux.Streams {
-	var streams gotmux.Streams
-
-	if in, ok := cmd.InOrStdin().(*os.File); ok {
-		streams.In = in
-	}
-
-	if out, ok := cmd.OutOrStdout().(*os.File); ok {
-		streams.Out = out
-	}
-
-	if errFile, ok := cmd.ErrOrStderr().(*os.File); ok {
-		streams.Err = errFile
-	}
-
-	return streams
-}
-
 func remoteCLIError(operation string, err error) error {
 	if err == nil {
 		return nil
@@ -348,7 +331,7 @@ func runPickerInteractive(
 		return err
 	}
 
-	services, err := newServices(ctx, workspace, commandTerminalStreams(cmd), remote)
+	services, err := newServices(ctx, workspace, actioncli.TerminalStreams(cmd), remote)
 	if err != nil {
 		stateWG.Wait()
 
