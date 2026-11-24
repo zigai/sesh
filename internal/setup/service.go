@@ -552,11 +552,20 @@ func managedTmuxOrdering(inputs ServiceInputs, partOf bool) string {
 }
 
 func formatSystemdDuration(d time.Duration) string {
-	if d%time.Minute == 0 {
+	switch {
+	case d%time.Minute == 0:
 		return strconv.Itoa(int(d/time.Minute)) + "min"
-	}
+	case d%time.Second == 0:
+		return strconv.Itoa(int(d/time.Second)) + "s"
+	case d%time.Millisecond == 0:
+		return strconv.FormatInt(d.Milliseconds(), 10) + "ms"
+	default:
+		// systemd timers resolve to microseconds, so a finer interval becomes the smallest nonzero
+		// one instead of a zero-length timer.
+		microseconds := (d + time.Microsecond - 1) / time.Microsecond
 
-	return strconv.Itoa(int(d/time.Second)) + "s"
+		return strconv.FormatInt(int64(microseconds), 10) + "us"
+	}
 }
 
 func renderSystemdAutosaveTimer(inputs ServiceInputs) string {

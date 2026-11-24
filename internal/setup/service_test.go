@@ -477,6 +477,37 @@ func TestSystemdEscapeEncodesControlCharacters(t *testing.T) {
 	}
 }
 
+func TestSystemdTimerKeepsSubSecondIntervals(t *testing.T) {
+	t.Parallel()
+
+	for interval, want := range map[time.Duration]string{
+		500 * time.Millisecond:  "OnActiveSec=500ms",
+		1500 * time.Microsecond: "OnActiveSec=1500us",
+		500 * time.Nanosecond:   "OnActiveSec=1us",
+		2 * time.Second:         "OnActiveSec=2s",
+	} {
+		inputs := linuxInputs(t)
+		inputs.Interval = interval
+
+		definitions, err := setup.Definitions(inputs)
+		if err != nil {
+			t.Fatalf("Definitions(%s) failed: %v", interval, err)
+		}
+
+		var timer string
+
+		for _, definition := range definitions {
+			if definition.Kind == setup.KindSystemdTimer {
+				timer = definition.Content
+			}
+		}
+
+		if !strings.Contains(timer, want) || strings.Contains(timer, "=0s") {
+			t.Fatalf("timer for %s does not carry %q:\n%s", interval, want, timer)
+		}
+	}
+}
+
 func TestLaunchdDefinitionsRenderOwnedAgents(t *testing.T) {
 	t.Parallel()
 
