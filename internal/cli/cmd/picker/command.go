@@ -94,6 +94,7 @@ var (
 	errInvalidPickerUI           = errors.New(
 		"invalid picker ui: expected auto, popup, inline, or fullscreen",
 	)
+	errInvalidPickerMode = errors.New("invalid picker mode: expected sesh, agents, or inbox")
 	errRemoteAttachUnavailable        = errors.New("remote attach is unavailable")
 	errRemoteAttachCommandUnavailable = errors.New(
 		"remote attach returned no terminal command",
@@ -273,11 +274,30 @@ func runPickCommand(
 		return err
 	}
 
+	var mode string
+	if rawMode, _ := cmd.Flags().GetString(modeFlag); rawMode != "" {
+		resolved, err := resolvePickerMode(rawMode)
+		if err != nil {
+			return err
+		}
+
+		mode = resolved
+	}
+
 	if !hasTerminal(cmd) {
 		return clibase.NewExitError(clibase.ExitCodeUsage, errPickerTerminalRequired)
 	}
 
-	return runPickerInteractive(ctx, cmd, presentation, workspace, remoteFactory)
+	return runPickerInteractive(ctx, cmd, presentation, workspace, mode, remoteFactory)
+}
+
+func resolvePickerMode(choice string) (string, error) {
+	switch mode := strings.ToLower(strings.TrimSpace(choice)); mode {
+	case "sesh", "agents", "inbox":
+		return mode, nil
+	default:
+		return "", clibase.NewExitError(clibase.ExitCodeUsage, errInvalidPickerMode)
+	}
 }
 
 func resolvePickerPresentation(choice string, getenv func(string) string) (presentation, error) {
@@ -307,6 +327,7 @@ func runPickerInteractive(
 	cmd *cobra.Command,
 	presentation presentation,
 	workspace app.Workspace,
+	mode string,
 	remoteFactory RemoteFactory,
 ) error {
 	var (
@@ -352,7 +373,7 @@ func runPickerInteractive(
 		)
 	}
 
-	if mode, _ := cmd.Flags().GetString(modeFlag); mode != "" {
+	if mode != "" {
 		state.PopupDisplayMode = mode
 	}
 
