@@ -4,6 +4,7 @@ package session
 
 import (
 	"context"
+	"errors"
 
 	"github.com/rs/zerolog"
 	"github.com/samber/oops"
@@ -75,15 +76,15 @@ func (w *Workflow) RenameSessionTargetOutcome(
 		)
 	}
 
-	out.Renamed = true
-
 	if err := w.renameHistory(ctx, oldName, newName); err != nil {
-		return out, w.fail(
-			ctx,
-			"rename",
-			oops.In("session").Code("history_failed").With("operation", "rename_history").Wrap(err),
-		)
+		var historyErr error
+
+		out.Renamed, historyErr = undoRename(ctx, target, oldName, err)
+
+		return out, w.fail(ctx, "rename", historyErr)
 	}
+
+	out.Renamed = true
 
 	out.HistoryUpdated = true
 
@@ -94,6 +95,28 @@ func (w *Workflow) RenameSessionTargetOutcome(
 		Msg("session renamed")
 
 	return out, nil
+}
+
+func undoRename(
+	ctx context.Context,
+	target deleteLiveTarget,
+	oldName string,
+	historyErr error,
+) (bool, error) {
+	err := oops.In("session").
+		Code("history_failed").
+		With("operation", "rename_history").
+		Wrap(historyErr)
+
+	// With the old name restored, retrying the same rename can still migrate the history.
+	if undoErr := target.session.Rename(context.WithoutCancel(ctx), oldName); undoErr != nil {
+		return true, errors.Join(err, oops.In("session").
+			Code("tmux_failed").
+			With("operation", "undo_rename_session").
+			Wrap(undoErr))
+	}
+
+	return false, err
 }
 
 func (w *Workflow) renameHistory(ctx context.Context, oldName string, newName string) error {

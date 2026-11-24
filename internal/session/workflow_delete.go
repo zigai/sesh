@@ -181,6 +181,23 @@ func (w *Workflow) DeleteSessionTargetEverywhere(
 		return out, w.fail(ctx, "delete", errors.Join(prepErr, closeLease(lease)))
 	}
 
+	// History goes first: once the session is gone, a retry cannot find it to clear its history.
+	if histErr := w.deleteHistory(ctx, name); histErr != nil {
+		return out, w.fail(
+			ctx,
+			"delete",
+			errors.Join(
+				oops.In("session").
+					Code("history_failed").
+					With("operation", "delete_history").
+					Wrap(histErr),
+				closeLease(lease),
+			),
+		)
+	}
+
+	out.HistoryUpdated = true
+
 	if applyErr := w.applySavedDelete(ctx, plan, &out); applyErr != nil {
 		return out, w.fail(ctx, "delete", errors.Join(applyErr, closeLease(lease)))
 	}
@@ -196,25 +213,9 @@ func (w *Workflow) DeleteSessionTargetEverywhere(
 		return out, w.fail(ctx, "delete", errors.Join(killErr, closeLease(lease)))
 	}
 
-	if histErr := w.deleteHistory(ctx, name); histErr != nil {
-		return out, w.fail(
-			ctx,
-			"delete",
-			errors.Join(
-				oops.In("session").
-					Code("history_failed").
-					With("operation", "delete_history").
-					Wrap(histErr),
-				closeLease(lease),
-			),
-		)
-	}
-
 	if closeErr := closeLease(lease); closeErr != nil {
 		return out, w.fail(ctx, "delete", closeErr)
 	}
-
-	out.HistoryUpdated = true
 
 	logDeleteSuccess(ctx, out)
 

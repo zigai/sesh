@@ -1650,19 +1650,90 @@ func TestWorkflow_DeleteCleansHistoryAfterCompleteDeletion(t *testing.T) {
 	}
 }
 
-func TestWorkflow_RenamePropagatesHistoryFailure(t *testing.T) {
+func TestWorkflow_DeleteWithUnusableHistoryLeavesTheSessionForARetry(t *testing.T) {
 	fixture := newWorkflowFixture(t)
+	target := fixture.fixtureSession(t)
+	_ = fixture.attachClient(t, target.ID)
 
+	wf := fixture.workflow(fixture.ambientEnvironment(t, target), nil, config.HookConfig{})
+	fixture.newLiveSession(t, "retry-target")
+
+	if _, err := wf.SwitchSessionOutcome(t.Context(), "retry-target"); err != nil {
+		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+	}
+
+	_, err := unusableHistoryWorkflow(t, fixture).
+		DeleteSessionEverywhere(t.Context(), "retry-target", true)
+	if err == nil || !strings.Contains(err.Error(), "history") {
+		t.Fatalf("DeleteSessionEverywhere error = %v, want a history failure", err)
+	}
+
+	if _, err := fixture.server.FindSession(t.Context(), "retry-target"); err != nil {
+		t.Fatalf("session was deleted although its history was kept: %v", err)
+	}
+
+	if _, err := wf.DeleteSessionEverywhere(t.Context(), "retry-target", true); err != nil {
+		t.Fatalf("retried DeleteSessionEverywhere failed: %v", err)
+	}
+
+	if fixture.recordedSwitch(t, "retry-target") != 0 {
+		t.Fatal("history entry survived the retried deletion")
+	}
+}
+
+func TestWorkflow_RenameWithUnusableHistoryKeepsTheOldNameForARetry(t *testing.T) {
+	fixture := newWorkflowFixture(t)
+	target := fixture.fixtureSession(t)
+	_ = fixture.attachClient(t, target.ID)
+
+	wf := fixture.workflow(fixture.ambientEnvironment(t, target), nil, config.HookConfig{})
 	fixture.newLiveSession(t, "rename-source")
+
+	if _, err := wf.SwitchSessionOutcome(t.Context(), "rename-source"); err != nil {
+		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+	}
+
+	outcome, err := unusableHistoryWorkflow(t, fixture).
+		RenameSessionTargetOutcome(t.Context(), "rename-source", "rename-target", "")
+	if err == nil || !strings.Contains(err.Error(), "history") {
+		t.Fatalf("RenameSessionTargetOutcome error = %v, want a history failure", err)
+	}
+
+	if outcome.Renamed {
+		t.Fatalf("rename was reported although it was undone: %+v", outcome)
+	}
+
+	if _, err := fixture.server.FindSession(t.Context(), "rename-source"); err != nil {
+		t.Fatalf("session lost its old name: %v", err)
+	}
+
+	if _, err := wf.RenameSessionTargetOutcome(
+		t.Context(),
+		"rename-source",
+		"rename-target",
+		"",
+	); err != nil {
+		t.Fatalf("retried RenameSessionTargetOutcome failed: %v", err)
+	}
+
+	if fixture.recordedSwitch(t, "rename-source") != 0 ||
+		fixture.recordedSwitch(t, "rename-target") == 0 {
+		t.Fatal("retried rename did not move the history to the new name")
+	}
+}
+
+func unusableHistoryWorkflow(t *testing.T, fixture *workflowFixture) *session.Workflow {
+	t.Helper()
 
 	unsafe := filepath.Join(t.TempDir(), "unsafe-history")
 	if err := os.Mkdir(unsafe, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	return session.NewWorkflowWithOptions(session.WorkflowOptions{
 		Server:      fixture.server,
 		Repository:  nil,
+		LeaseRoot:   fixture.leaseRoot,
 		HistoryPath: filepath.Join(unsafe, "history.json"),
 		Hooks:       config.HookConfig{},
 		HookRunner:  nil,
@@ -1670,23 +1741,6 @@ func TestWorkflow_RenamePropagatesHistoryFailure(t *testing.T) {
 		Streams:     gotmux.Streams{},
 		Source:      "test",
 	})
-
-	outcome, err := wf.RenameSessionTargetOutcome(t.Context(), "rename-source", "rename-target", "")
-	if err == nil {
-		t.Fatal("RenameSessionTargetOutcome succeeded with an unusable history path")
-	}
-
-	if !outcome.Renamed {
-		t.Fatalf("server rename was not reported: %+v", outcome)
-	}
-
-	if _, err := fixture.server.FindSession(t.Context(), "rename-target"); err != nil {
-		t.Fatalf("server rename did not happen: %v", err)
-	}
-
-	if !strings.Contains(err.Error(), "history") {
-		t.Fatalf("error %v does not identify the history boundary", err)
-	}
 }
 
 func decodeWorkflowLogRecords(t *testing.T, output *bytes.Buffer) []map[string]any {
