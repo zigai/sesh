@@ -430,6 +430,8 @@ func resolvePeerSubject(
 		subject.Sessions = sessions
 
 		return nil
+	case action.SubjectNone, action.SubjectAgentPane:
+		return action.Wrap(action.CodeInvalidArgument, action.ErrSubjectMismatch)
 	default:
 		return action.Wrap(action.CodeInvalidArgument, action.ErrSubjectMismatch)
 	}
@@ -464,6 +466,8 @@ func peerSessions(
 			if action.CodeOf(err) == action.CodeNotFound {
 				target, err = action.SelectSession(saved, selector)
 			}
+		case action.SubjectNone, action.SubjectAgentPane, action.SubjectTask:
+			err = action.Wrap(action.CodeInvalidArgument, action.ErrSubjectMismatch)
 		default:
 			err = action.Wrap(action.CodeInvalidArgument, action.ErrSubjectMismatch)
 		}

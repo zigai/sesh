@@ -285,6 +285,7 @@ func TestLogFileCheckRejectsASymlinkedPath(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
+
 	target := filepath.Join(dir, "target.log")
 	if err := os.WriteFile(target, nil, 0o600); err != nil {
 		t.Fatal(err)

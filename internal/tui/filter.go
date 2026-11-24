@@ -124,6 +124,7 @@ func (m *Model) rankFilteredSessions(query string, filtered []session.Session) [
 	}
 
 	ranked := make([]session.Session, 0, len(filtered))
+
 	rankedIndexes := make(map[int]bool, len(filtered))
 	for _, match := range fuzzy.FindFrom(query, sessionNameSource(filtered)) {
 		if match.Index >= len(filtered) || rankedIndexes[match.Index] {

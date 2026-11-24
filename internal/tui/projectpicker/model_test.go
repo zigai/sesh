@@ -210,7 +210,13 @@ func TestPickerFrameLinesKeepTheirWidth(t *testing.T) {
 func TestPickerStripsTerminalEscapesFromProjectNames(t *testing.T) {
 	hostile := "proj\x1b]52;c;YQ==\x07"
 	model := newModel(t, []projectpicker.Entry{
-		{Root: "/code/" + hostile, Name: hostile, Path: "/code/" + hostile, Session: "", NameTakenBy: hostile},
+		{
+			Root:        "/code/" + hostile,
+			Name:        hostile,
+			Path:        "/code/" + hostile,
+			Session:     "",
+			NameTakenBy: hostile,
+		},
 	})
 
 	content := model.View().Content

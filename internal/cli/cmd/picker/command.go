@@ -94,7 +94,9 @@ var (
 	errInvalidPickerUI           = errors.New(
 		"invalid picker ui: expected auto, popup, inline, or fullscreen",
 	)
-	errInvalidPickerMode = errors.New("invalid picker mode: expected sesh, agents, or inbox")
+	errInvalidPickerMode = errors.New(
+		"invalid picker mode: expected sesh, agents, or inbox",
+	)
 	errRemoteAttachUnavailable        = errors.New("remote attach is unavailable")
 	errRemoteAttachCommandUnavailable = errors.New(
 		"remote attach returned no terminal command",
@@ -275,6 +277,7 @@ func runPickCommand(
 	}
 
 	var mode string
+
 	if rawMode, _ := cmd.Flags().GetString(modeFlag); rawMode != "" {
 		resolved, err := resolvePickerMode(rawMode)
 		if err != nil {

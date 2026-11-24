@@ -65,13 +65,16 @@ func TestCreateRemovesTheDirectoryWhenGitInitFails(t *testing.T) {
 
 	path := os.Getenv("PATH")
 	bin := mkdir(t, filepath.Join(realTempDir(t), "bin"))
+
 	failing := filepath.Join(bin, "git")
 	if err := os.WriteFile(failing, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
 	t.Setenv("PATH", bin)
-	if _, err := catalog.Create(t.Context(), "notes"); err == nil || errors.Is(err, project.ErrExists) {
+
+	_, err := catalog.Create(t.Context(), "notes")
+	if err == nil || errors.Is(err, project.ErrExists) {
 		t.Fatalf("Create() error = %v, want a git init failure", err)
 	}
 
@@ -80,6 +83,7 @@ func TestCreateRemovesTheDirectoryWhenGitInitFails(t *testing.T) {
 	}
 
 	t.Setenv("PATH", path)
+
 	if _, err := catalog.Create(t.Context(), "notes"); err != nil {
 		t.Fatalf("Create() retry after the cause was fixed = %v", err)
 	}

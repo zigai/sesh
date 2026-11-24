@@ -62,20 +62,13 @@ func commandPositionals(target *cobra.Command, args []string) ([]string, error) 
 			continue
 		}
 
-		if strings.HasPrefix(arg, "--") {
-			name, _, inline := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-
-			flag := lookupFlag(target, name, true)
-			if flag == nil {
-				if flagErr == nil {
-					written, _, _ := strings.Cut(arg, "=")
-					flagErr = fmt.Errorf("%w: %s", errUnknownFlag, written)
-				}
-
-				continue
+		if body, long := strings.CutPrefix(arg, "--"); long {
+			consumesNext, err := parseLongFlag(target, body)
+			if err != nil && flagErr == nil {
+				flagErr = err
 			}
 
-			if !inline && flag.NoOptDefVal == "" {
+			if consumesNext {
 				index++
 			}
 
@@ -93,6 +86,18 @@ func commandPositionals(target *cobra.Command, args []string) ([]string, error) 
 	}
 
 	return positionals, flagErr
+}
+
+// parseLongFlag reports whether the flag takes the next argument as its value.
+func parseLongFlag(target *cobra.Command, body string) (bool, error) {
+	name, _, inline := strings.Cut(body, "=")
+
+	flag := lookupFlag(target, name, true)
+	if flag == nil {
+		return false, fmt.Errorf("%w: --%s", errUnknownFlag, name)
+	}
+
+	return !inline && flag.NoOptDefVal == "", nil
 }
 
 // parseShortFlags walks a short flag cluster the way pflag does: a flag with a value takes the rest

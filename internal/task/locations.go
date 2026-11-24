@@ -298,6 +298,7 @@ func NewBranch(title string, base string, number int, taken []string) string {
 	// Each taken ref blocks at most one root, so a free one is found within the size of taken.
 	prefix := branchPrefix
 	root := strings.TrimSuffix(branchPrefix, "/")
+
 	for suffix := 2; suffix <= len(taken)+2 && blocked(prefix); suffix++ {
 		prefix = root + "-" + strconv.Itoa(suffix) + "/"
 	}

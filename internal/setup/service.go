@@ -773,44 +773,28 @@ func systemdCommand(program string, args []string) string {
 }
 
 func systemdEscape(value string) string {
+	escaped := strings.NewReplacer(
+		"%", "%%",
+		"$", "$$",
+		"\\", "\\\\",
+		"\"", "\\\"",
+	).Replace(value)
+
 	var builder strings.Builder
 
-	for index := 0; index < len(value); index++ {
-		character := value[index]
+	builder.Grow(len(escaped))
 
-		switch character {
-		case '%':
-			builder.WriteString("%%")
-		case '$':
-			builder.WriteString("$$")
-		case '\\':
-			builder.WriteString("\\\\")
-		case '"':
-			builder.WriteString("\\\"")
-		case '\a':
-			builder.WriteString("\\a")
-		case '\b':
-			builder.WriteString("\\b")
-		case '\f':
-			builder.WriteString("\\f")
-		case '\n':
-			builder.WriteString("\\n")
-		case '\r':
-			builder.WriteString("\\r")
-		case '\t':
-			builder.WriteString("\\t")
-		case '\v':
-			builder.WriteString("\\v")
-		default:
-			if character < 0x20 || character == 0x7f {
-				builder.WriteString("\\x" + hexByte(character))
-			} else {
-				builder.WriteByte(character)
-			}
+	for index := range len(escaped) {
+		if replacement, ok := systemdControlEscape(escaped[index]); ok {
+			builder.WriteString(replacement)
+
+			continue
 		}
+
+		builder.WriteByte(escaped[index])
 	}
 
-	escaped := builder.String()
+	escaped = builder.String()
 
 	if escaped == "" {
 		return `""`
@@ -821,6 +805,32 @@ func systemdEscape(value string) string {
 	}
 
 	return escaped
+}
+
+// systemdControlEscape gives the C escape systemd decodes inside a quoted argument.
+func systemdControlEscape(character byte) (string, bool) {
+	switch character {
+	case '\a':
+		return `\a`, true
+	case '\b':
+		return `\b`, true
+	case '\f':
+		return `\f`, true
+	case '\n':
+		return `\n`, true
+	case '\r':
+		return `\r`, true
+	case '\t':
+		return `\t`, true
+	case '\v':
+		return `\v`, true
+	default:
+		if character < 0x20 || character == 0x7f {
+			return `\x` + hexByte(character), true
+		}
+
+		return "", false
+	}
 }
 
 func hexByte(value byte) string {

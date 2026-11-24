@@ -135,7 +135,14 @@ func TestNewBranchDoesNotCollideWithTakenRefs(t *testing.T) {
 					t.Run(title+"_"+base+"_"+first+"_"+second, func(t *testing.T) {
 						for _, ref := range taken {
 							if refCollides(branch, ref) {
-								t.Fatalf("NewBranch(%q, %q, 1, %v) = %q, collides with %q", title, base, taken, branch, ref)
+								t.Fatalf(
+									"NewBranch(%q, %q, 1, %v) = %q, collides with %q",
+									title,
+									base,
+									taken,
+									branch,
+									ref,
+								)
 							}
 						}
 					})

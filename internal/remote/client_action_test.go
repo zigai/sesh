@@ -227,7 +227,6 @@ printf '{"invocationId":"%s","action":"session.kill","ok":false,"code":"targetCh
 
 func TestPeerDispatchReportsAnUndecodableOKOutput(t *testing.T) {
 	options, target := actionOriginFixture()
-	//nolint:lll // Raw string: exact scripted ssh shell body.
 	options.Remote.SSHPath = scriptedSSHPath(t, `request=$(cat)
 id=$(printf '%s' "$request" | sed -n 's/.*"invocationId":"\([0-9a-f]*\)".*/\1/p')
 printf '{"invocationId":"%s","action":"session.kill","ok":true,"code":"","output":{"session":"not-an-object"}}\n' "$id"
