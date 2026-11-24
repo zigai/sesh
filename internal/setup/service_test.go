@@ -451,6 +451,32 @@ func TestSystemdEscapeQuotesUnsafeArguments(t *testing.T) {
 	}
 }
 
+func TestSystemdEscapeEncodesControlCharacters(t *testing.T) {
+	t.Parallel()
+
+	inputs := linuxInputs(t)
+	inputs.HistoryPath = "/home/user/history\nExecStartPost=/bin/touch /tmp/pwned"
+
+	definitions, err := setup.Definitions(inputs)
+	if err != nil {
+		t.Fatalf("Definitions failed: %v", err)
+	}
+
+	for _, definition := range definitions {
+		if strings.Contains(definition.Content, "\nExecStartPost=") {
+			t.Fatalf("a newline in a path started a new directive:\n%s", definition.Content)
+		}
+
+		if strings.Contains(definition.Content, "history\nExecStartPost") {
+			t.Fatalf("a raw newline reached the unit:\n%s", definition.Content)
+		}
+	}
+
+	if !strings.Contains(definitions[0].Content, `history\nExecStartPost`) {
+		t.Fatalf("the newline was not encoded as a systemd escape:\n%s", definitions[0].Content)
+	}
+}
+
 func TestLaunchdDefinitionsRenderOwnedAgents(t *testing.T) {
 	t.Parallel()
 

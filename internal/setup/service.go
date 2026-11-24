@@ -764,12 +764,44 @@ func systemdCommand(program string, args []string) string {
 }
 
 func systemdEscape(value string) string {
-	escaped := strings.NewReplacer(
-		"%", "%%",
-		"$", "$$",
-		"\\", "\\\\",
-		"\"", "\\\"",
-	).Replace(value)
+	var builder strings.Builder
+
+	for index := 0; index < len(value); index++ {
+		character := value[index]
+
+		switch character {
+		case '%':
+			builder.WriteString("%%")
+		case '$':
+			builder.WriteString("$$")
+		case '\\':
+			builder.WriteString("\\\\")
+		case '"':
+			builder.WriteString("\\\"")
+		case '\a':
+			builder.WriteString("\\a")
+		case '\b':
+			builder.WriteString("\\b")
+		case '\f':
+			builder.WriteString("\\f")
+		case '\n':
+			builder.WriteString("\\n")
+		case '\r':
+			builder.WriteString("\\r")
+		case '\t':
+			builder.WriteString("\\t")
+		case '\v':
+			builder.WriteString("\\v")
+		default:
+			if character < 0x20 || character == 0x7f {
+				builder.WriteString("\\x" + hexByte(character))
+			} else {
+				builder.WriteByte(character)
+			}
+		}
+	}
+
+	escaped := builder.String()
 
 	if escaped == "" {
 		return `""`
@@ -780,6 +812,12 @@ func systemdEscape(value string) string {
 	}
 
 	return escaped
+}
+
+func hexByte(value byte) string {
+	const digits = "0123456789abcdef"
+
+	return string([]byte{digits[value>>4], digits[value&0x0f]})
 }
 
 func xmlEscape(value string) string {
