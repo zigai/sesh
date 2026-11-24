@@ -124,7 +124,7 @@ func (s *Service) refreshPR(ctx context.Context, record Record) (Record, string,
 // Finish removes only the worktree and branch sesh created. Without discard it refuses to lose
 // unmerged commits, uncommitted changes, or a pull request closed without merging. A failing
 // finish command stops it; a stopped finish leaves the task finishing, and finishing again
-// completes it.
+// completes it, still refusing uncommitted changes without discard.
 func (s *Service) Finish(ctx context.Context, id string, opts FinishOptions) (Record, error) {
 	record, err := s.record(ctx, id)
 	if err != nil {
@@ -135,11 +135,14 @@ func (s *Service) Finish(ctx context.Context, id string, opts FinishOptions) (Re
 		return record, taskError("finish_task", ErrTaskStarting)
 	}
 
-	if record.State != StateFinishing {
+	if record.State == StateFinishing {
+		err = checkResumedLoss(ctx, record, opts)
+	} else {
 		record, err = s.prepareFinish(ctx, record, opts)
-		if err != nil {
-			return record, taskError("finish_task", err)
-		}
+	}
+
+	if err != nil {
+		return record, taskError("finish_task", err)
 	}
 
 	record.State = StateFinishing
@@ -187,6 +190,21 @@ func (s *Service) prepareFinish(
 	return record, s.runFinish(ctx, record)
 }
 
+func checkResumedLoss(ctx context.Context, record Record, opts FinishOptions) error {
+	if opts.Discard {
+		return nil
+	}
+
+	// The stopped attempt already accounted for the branch's commits, but the worktree stayed
+	// open and can have gained changes since.
+	changed, err := changedFiles(ctx, record)
+	if err != nil {
+		return err
+	}
+
+	return lossOf(LossError{UnmergedCommits: 0, ChangedFiles: changed, ClosedUnmerged: false})
+}
+
 func (s *Service) runFinish(ctx context.Context, record Record) error {
 	if s.finishCommand == nil || !record.OwnsWorktree {
 		return nil
@@ -224,14 +242,12 @@ func (s *Service) checkLoss(ctx context.Context, record Record, mergedHead strin
 		ClosedUnmerged:  record.OwnsBranch && record.PR.State == PRClosed,
 	}
 
-	if _, err := os.Stat(record.Directory); err == nil && record.OwnsWorktree {
-		status, err := git.Output(ctx, record.Directory, "status", "--porcelain")
-		if err != nil {
-			return fmt.Errorf("inspect worktree: %w", err)
-		}
-
-		loss.ChangedFiles = countLines(status)
+	changed, err := changedFiles(ctx, record)
+	if err != nil {
+		return err
 	}
+
+	loss.ChangedFiles = changed
 
 	if !record.OwnsBranch {
 		return lossOf(loss)
@@ -252,6 +268,21 @@ func (s *Service) checkLoss(ctx context.Context, record Record, mergedHead strin
 	}
 
 	return lossOf(loss)
+}
+
+func changedFiles(ctx context.Context, record Record) (int, error) {
+	changed := 0
+
+	if _, err := os.Stat(record.Directory); err == nil && record.OwnsWorktree {
+		status, err := git.Output(ctx, record.Directory, "status", "--porcelain")
+		if err != nil {
+			return 0, fmt.Errorf("inspect worktree: %w", err)
+		}
+
+		changed = countLines(status)
+	}
+
+	return changed, nil
 }
 
 func unmergedCommitCount(ctx context.Context, record Record, mergedHead string) (int, error) {

@@ -344,6 +344,54 @@ func TestFinishCompletesARemovalThatStoppedPartWay(t *testing.T) {
 	assertTaskRemoved(t, f)
 }
 
+func TestFinishingAStoppedRemovalAgainRefusesChangesMadeSince(t *testing.T) {
+	f := newFinishFixture(t)
+	commit(t, f.record.Directory)
+
+	if _, err := f.store.Update(t.Context(), func(ledger *task.Ledger) error {
+		record, _ := ledger.Find(f.record.ID)
+		record.State = task.StateFinishing
+		ledger.Put(record)
+
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	notes := filepath.Join(f.record.Directory, "notes")
+	if err := os.WriteFile(notes, []byte("draft"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := f.service.Finish(
+		t.Context(),
+		f.record.ID,
+		task.FinishOptions{Discard: false, SkipRun: false},
+	)
+
+	var loss *task.LossError
+	if !errors.As(err, &loss) || loss.UnmergedCommits != 0 || loss.ChangedFiles != 1 ||
+		loss.ClosedUnmerged {
+		t.Fatalf("Finish() error = %v, want 1 changed file", err)
+	}
+
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("uncommitted work is gone: %v", err)
+	}
+
+	assertStoredTaskState(t, f, task.StateFinishing)
+
+	if _, err := f.service.Finish(
+		t.Context(),
+		f.record.ID,
+		task.FinishOptions{Discard: true, SkipRun: false},
+	); err != nil {
+		t.Fatalf("Finish() with discard error = %v", err)
+	}
+
+	assertTaskRemoved(t, f)
+}
+
 func TestFinishLeavesACheckoutSeshDidNotCreateWithItsWork(t *testing.T) {
 	t.Parallel()
 
