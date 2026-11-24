@@ -59,6 +59,32 @@ func TestCreateRefusesNamesOutsideTheRootAndExistingDirectories(t *testing.T) {
 	}
 }
 
+func TestCreateRemovesTheDirectoryWhenGitInitFails(t *testing.T) {
+	root := mkdir(t, filepath.Join(realTempDir(t), "code"))
+	catalog := newCatalog(t, []string{root}, nil)
+
+	path := os.Getenv("PATH")
+	bin := mkdir(t, filepath.Join(realTempDir(t), "bin"))
+	failing := filepath.Join(bin, "git")
+	if err := os.WriteFile(failing, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", bin)
+	if _, err := catalog.Create(t.Context(), "notes"); err == nil || errors.Is(err, project.ErrExists) {
+		t.Fatalf("Create() error = %v, want a git init failure", err)
+	}
+
+	if _, err := os.Lstat(filepath.Join(root, "notes")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed Create() left the project directory behind: %v", err)
+	}
+
+	t.Setenv("PATH", path)
+	if _, err := catalog.Create(t.Context(), "notes"); err != nil {
+		t.Fatalf("Create() retry after the cause was fixed = %v", err)
+	}
+}
+
 func TestCloneResolvesARelativeSourceFromTheWorkingDirectory(t *testing.T) {
 	base := realTempDir(t)
 	cwd := mkdir(t, filepath.Join(base, "workspace"))

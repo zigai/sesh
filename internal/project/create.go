@@ -64,10 +64,13 @@ func (c Catalog) Create(ctx context.Context, name string) (Project, error) {
 	}
 
 	if _, err := git.Output(ctx, dir, "init", "--quiet"); err != nil {
-		return Project{}, oops.In("project").
-			Code("project_create_failed").
-			With("operation", "init_project").
-			Wrap(err)
+		return Project{}, errors.Join(
+			oops.In("project").
+				Code("project_create_failed").
+				With("operation", "init_project").
+				Wrap(err),
+			removeCreatedDirectory(dir),
+		)
 	}
 
 	return gitProject(dir), nil
@@ -97,6 +100,17 @@ func (c Catalog) newDirectory(name string) (string, error) {
 	}
 
 	return dir, nil
+}
+
+func removeCreatedDirectory(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return oops.In("project").
+			Code("project_create_failed").
+			With("operation", "remove_failed_project").
+			Wrap(err)
+	}
+
+	return nil
 }
 
 func resolveCloneURL(url string) (string, error) {
