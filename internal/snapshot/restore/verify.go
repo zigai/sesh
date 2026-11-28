@@ -7,6 +7,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strconv"
 
 	gotmux "github.com/zigai/gotmux/tmux"
 
@@ -386,13 +387,14 @@ func verifySlotNavigation(
 	report *VerificationReport,
 ) bool {
 	navOK := true
+	slot := strconv.Itoa(link.Index)
 
 	if link.Active != want.active {
-		navOK = verifyNavigation(ctx, handle, session, "active_slot_mismatch", report)
+		navOK = verifyNavigation(ctx, handle, session, slot, "active_slot_mismatch", report)
 	}
 
 	if containsFlag(link.Flags, '-') != want.last {
-		navOK = verifyNavigation(ctx, handle, session, "last_slot_mismatch", report) && navOK
+		navOK = verifyNavigation(ctx, handle, session, slot, "last_slot_mismatch", report) && navOK
 	}
 
 	return navOK
@@ -402,6 +404,7 @@ func verifyNavigation(
 	ctx context.Context,
 	handle gotmux.Session,
 	session string,
+	slot string,
 	reason string,
 	report *VerificationReport,
 ) bool {
@@ -412,7 +415,7 @@ func verifyNavigation(
 		return true
 	}
 
-	report.mismatch(MismatchNavigation, session, reason)
+	report.mismatchNamed(MismatchNavigation, session, reason, []string{slot})
 
 	return false
 }
