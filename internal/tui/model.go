@@ -199,6 +199,7 @@ type Model struct {
 	resourceEpisode              logging.Episode
 	resourceProcRoot             string
 	ghEntries                    map[ghKey]ghEntry
+	ghEpisode                    logging.Episode
 	customFields                 customFieldState
 	agentGit                     map[string]agentGitCacheEntry
 	agentGitEpisode              logging.Episode
@@ -429,6 +430,7 @@ func buildModel(
 		resourceEpisode:           logging.Episode{},
 		resourceProcRoot:          "",
 		ghEntries:                 nil,
+		ghEpisode:                 logging.Episode{},
 		customFields:              customFields,
 		agentGit:                  map[string]agentGitCacheEntry{},
 		agentGitEpisode:           logging.Episode{},
@@ -899,7 +901,11 @@ func (m *Model) handleTickModelMessage(msg tea.Msg) func() (tea.Model, tea.Cmd) 
 func (m *Model) handleProviderModelMessage(msg tea.Msg) func() (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case agentGitTickMsg:
-		return func() (tea.Model, tea.Cmd) { return m, tea.Batch(m.loadAgentGitCommand(), m.loadEvidenceCommand()) }
+		return func() (tea.Model, tea.Cmd) {
+			m.providerRunner.TickFired(providers.Git)
+
+			return m, tea.Batch(m.loadAgentGitCommand(), m.loadEvidenceCommand())
+		}
 	case agentGitResultMsg:
 		return func() (tea.Model, tea.Cmd) {
 			cmd := m.handleAgentGit(msg)
@@ -908,6 +914,7 @@ func (m *Model) handleProviderModelMessage(msg tea.Msg) func() (tea.Model, tea.C
 		}
 	case resourceTickMsg:
 		return func() (tea.Model, tea.Cmd) {
+			m.providerRunner.TickFired(providers.Resource)
 			cmd := m.loadResourceCommand()
 
 			return m, cmd
@@ -920,6 +927,7 @@ func (m *Model) handleProviderModelMessage(msg tea.Msg) func() (tea.Model, tea.C
 		}
 	case ghTickMsg:
 		return func() (tea.Model, tea.Cmd) {
+			m.providerRunner.TickFired(providers.GH)
 			cmd := m.loadGHCommand()
 
 			return m, cmd

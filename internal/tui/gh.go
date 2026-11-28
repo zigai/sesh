@@ -10,11 +10,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/rs/zerolog"
+	"github.com/samber/oops"
 
 	"github.com/zigai/sesh/internal/display"
 	"github.com/zigai/sesh/internal/display/layout"
-	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/tui/providers"
 )
 
@@ -22,6 +21,7 @@ const (
 	ghCommandBudget = 3 * time.Second
 	ghScanBudget    = 5 * time.Second
 	ghOutputLimit   = 64 * 1024
+	ghStderrLimit   = 2048
 )
 
 type ghTickMsg struct{}
@@ -30,6 +30,12 @@ type ghResultMsg struct {
 	request uint64
 	entries map[ghKey]ghEntry
 	rows    providers.Rows
+	outcome ghScanOutcome
+}
+
+type ghScanOutcome struct {
+	queried bool
+	failure error
 }
 
 type ghKey struct {
@@ -62,6 +68,13 @@ type ghCheck struct {
 	State      string `json:"state"`
 }
 
+type ghCommandError struct {
+	err    error
+	detail string
+}
+
+type ghQuery func(context.Context, ghTarget, time.Time) (ghEntry, error)
+
 func ghCell(text string, role string, state layout.State) layout.Cell {
 	return layout.Cell{Text: text, Role: role, Variants: nil, State: state}
 }
@@ -74,7 +87,7 @@ func (m *Model) ghEnabled() bool {
 }
 
 func (m *Model) ghTickCommand() tea.Cmd {
-	if !m.ghEnabled() {
+	if !m.ghEnabled() || !m.providerRunner.ArmTick(providers.GH) {
 		return nil
 	}
 
@@ -106,13 +119,17 @@ func (m *Model) loadGHCommand() tea.Cmd {
 		}
 		defer m.lifecycle.EndWorker()
 
-		entries, rows := scanGH(ctx, targets, previous, time.Now())
+		entries, rows, outcome := scanGH(ctx, targets, previous, time.Now())
 
-		return ghResultMsg{request: request, entries: entries, rows: rows}
+		return ghResultMsg{request: request, entries: entries, rows: rows, outcome: outcome}
 	}
 }
 
 func (m *Model) handleGH(msg ghResultMsg) tea.Cmd {
+	if msg.outcome.queried && m.ghEpisode.Observe(msg.outcome.failure) {
+		logProviderEpisode(m.operationContext(), "gh", msg.outcome.failure)
+	}
+
 	if m.providerRunner.Complete(providers.GH, msg.request, msg.rows) {
 		m.ghEntries = msg.entries
 	}
@@ -151,7 +168,7 @@ func scanGH(
 	targets []ghTarget,
 	previous map[ghKey]ghEntry,
 	now time.Time,
-) (map[ghKey]ghEntry, providers.Rows) {
+) (map[ghKey]ghEntry, providers.Rows, ghScanOutcome) {
 	ghPath, lookupErr := exec.LookPath("gh")
 
 	return scanGHWithQuery(
@@ -160,7 +177,7 @@ func scanGH(
 		previous,
 		now,
 		lookupErr == nil,
-		func(ctx context.Context, target ghTarget, at time.Time) ghEntry {
+		func(ctx context.Context, target ghTarget, at time.Time) (ghEntry, error) {
 			return queryGH(ctx, ghPath, target, at)
 		},
 	)
@@ -172,16 +189,38 @@ func scanGHWithQuery(
 	previous map[ghKey]ghEntry,
 	now time.Time,
 	available bool,
-	query func(context.Context, ghTarget, time.Time) ghEntry,
-) (map[ghKey]ghEntry, providers.Rows) {
+	query ghQuery,
+) (map[ghKey]ghEntry, providers.Rows, ghScanOutcome) {
 	ctx, cancel := context.WithTimeout(ctx, ghScanBudget)
 	defer cancel()
 
 	entries := make(map[ghKey]ghEntry)
 	rows := make(providers.Rows, len(targets))
 
+	var outcome ghScanOutcome
+
+	observed := func(ctx context.Context, target ghTarget, at time.Time) ghEntry {
+		entry, err := query(ctx, target, at)
+		if ctx.Err() == nil {
+			outcome.queried = true
+			if outcome.failure == nil {
+				outcome.failure = err
+			}
+		}
+
+		return entry
+	}
+
 	for _, target := range targets {
-		entry, cacheable := ghEntryForTarget(ctx, target, entries, previous, now, available, query)
+		entry, cacheable := ghEntryForTarget(
+			ctx,
+			target,
+			entries,
+			previous,
+			now,
+			available,
+			observed,
+		)
 		if cacheable {
 			entries[target.key] = entry
 		}
@@ -192,7 +231,7 @@ func scanGHWithQuery(
 		}
 	}
 
-	return entries, rows
+	return entries, rows, outcome
 }
 
 func ghEntryForTarget(
@@ -230,10 +269,17 @@ func ghEntryForTarget(
 		return cached, true
 	}
 
-	return query(ctx, target, now), true
+	entry = query(ctx, target, now)
+
+	return entry, ctx.Err() == nil
 }
 
-func queryGH(ctx context.Context, ghPath string, target ghTarget, now time.Time) ghEntry {
+func queryGH(
+	ctx context.Context,
+	ghPath string,
+	target ghTarget,
+	now time.Time,
+) (ghEntry, error) {
 	entry := ghEntry{at: now, pr: ghCell("", "", layout.Absent), ci: ghCell("", "", layout.Absent)}
 
 	commandCtx, cancel := context.WithTimeout(ctx, ghCommandBudget)
@@ -261,34 +307,72 @@ func queryGH(ctx context.Context, ghPath string, target ghTarget, now time.Time)
 	)
 	command.WaitDelay = gitWaitDelay
 	output := &boundedBuffer{data: nil, limit: ghOutputLimit}
+	stderr := &boundedBuffer{data: nil, limit: ghStderrLimit}
 
 	command.Stdout = output
-	if err := command.Run(); err != nil {
-		logGHFailure(ctx, "gh_failed", err)
+	command.Stderr = stderr
 
+	if err := command.Run(); err != nil {
 		entry.pr.State, entry.ci.State = layout.Pending, layout.Pending
 
-		return entry
+		if commandCtx.Err() != nil {
+			err = commandCtx.Err()
+		}
+
+		return entry, ghFailure(
+			"gh_failed",
+			target,
+			&ghCommandError{err: err, detail: lastLine(stderr.String())},
+		)
 	}
 
 	var results []ghPullRequest
 	if err := json.Unmarshal([]byte(output.String()), &results); err != nil {
-		logGHFailure(ctx, "gh_output_invalid", err)
-
 		entry.pr.State, entry.ci.State = layout.Pending, layout.Pending
 
-		return entry
+		return entry, ghFailure("gh_output_invalid", target, err)
 	}
 
 	if len(results) == 0 || results[0].Number <= 0 {
-		return entry
+		return entry, nil
 	}
 
 	result := results[0]
 	entry.pr = ghCell("#"+strconv.Itoa(result.Number), "", layout.Present)
 	entry.ci = classifyGHChecks(result.Checks)
 
-	return entry
+	return entry, nil
+}
+
+func ghFailure(code string, target ghTarget, err error) error {
+	return oops.In("tui").
+		Code(code).
+		With("operation", "query_pull_request", "directory", target.directory).
+		Wrap(err)
+}
+
+func (e *ghCommandError) Error() string {
+	if e.detail == "" {
+		return "gh pr list failed: " + e.err.Error()
+	}
+
+	return "gh pr list failed: " + e.detail
+}
+
+func (e *ghCommandError) Unwrap() error {
+	return e.err
+}
+
+func lastLine(text string) string {
+	line := ""
+
+	for candidate := range strings.Lines(text) {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			line = trimmed
+		}
+	}
+
+	return line
 }
 
 func classifyGHChecks(checks []ghCheck) layout.Cell {
@@ -336,18 +420,4 @@ func ghCheckPending(check ghCheck) bool {
 	}
 
 	return strings.ToUpper(check.Status) != "COMPLETED"
-}
-
-func logGHFailure(ctx context.Context, reason string, err error) {
-	if ctx.Err() != nil {
-		return
-	}
-
-	zerolog.Ctx(ctx).Warn().
-		Str("component", "tui").
-		Str("operation", "query_pull_request").
-		Str("status", "degraded").
-		Str("reason", reason).
-		Func(logging.Cause(err)).
-		Msg("pull request state could not be read")
 }

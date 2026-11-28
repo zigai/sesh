@@ -52,10 +52,11 @@ type Runner struct {
 }
 
 type entry struct {
-	request  uint64
-	inFlight bool
-	cancel   context.CancelFunc
-	snapshot Snapshot
+	request     uint64
+	inFlight    bool
+	tickPending bool
+	cancel      context.CancelFunc
+	snapshot    Snapshot
 }
 
 func Definitions() []Definition {
@@ -126,6 +127,24 @@ func (r *Runner) Complete(id ID, request uint64, rows Rows) bool {
 	current.snapshot = Snapshot{Version: current.snapshot.Version + 1, Rows: cloneRows(rows)}
 
 	return true
+}
+
+// ArmTick reports whether the caller should schedule the provider's next tick. It returns false
+// while an earlier tick is still pending, so loads started outside the tick loop do not start
+// another one.
+func (r *Runner) ArmTick(id ID) bool {
+	current := r.get(id)
+	if current.tickPending {
+		return false
+	}
+
+	current.tickPending = true
+
+	return true
+}
+
+func (r *Runner) TickFired(id ID) {
+	r.get(id).tickPending = false
 }
 
 func (r *Runner) Publish(id ID, rows Rows) uint64 {
@@ -199,10 +218,11 @@ func (r *Runner) get(id ID) *entry {
 	}
 
 	current := &entry{
-		request:  0,
-		inFlight: false,
-		cancel:   nil,
-		snapshot: Snapshot{Version: 0, Rows: nil},
+		request:     0,
+		inFlight:    false,
+		tickPending: false,
+		cancel:      nil,
+		snapshot:    Snapshot{Version: 0, Rows: nil},
 	}
 	r.entries[id] = current
 

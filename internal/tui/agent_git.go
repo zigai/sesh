@@ -28,7 +28,7 @@ func (m *Model) agentGitEnabled() bool {
 }
 
 func (m *Model) agentGitTickCommand() tea.Cmd {
-	if !m.agentGitEnabled() {
+	if !m.agentGitEnabled() || !m.providerRunner.ArmTick(providers.Git) {
 		return nil
 	}
 
@@ -111,7 +111,6 @@ func (m *Model) handleAgentGit(msg agentGitResultMsg) tea.Cmd {
 	}
 
 	m.agentGit = msg.entries
-	m.providerRunner.Invalidate(providers.GH)
 
 	selected := m.selectedSessionIdentity()
 

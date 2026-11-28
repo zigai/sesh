@@ -1220,7 +1220,6 @@ func (m *Model) refreshSessions() tea.Cmd {
 	m.loadingSessions = true
 	m.invalidateAgentGit()
 	m.providerRunner.Invalidate(providers.Resource)
-	m.providerRunner.Invalidate(providers.GH)
 
 	return func() tea.Msg {
 		if !m.lifecycle.BeginWorker() {

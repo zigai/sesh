@@ -29,7 +29,8 @@ func (m *Model) resourceEnabled() bool {
 }
 
 func (m *Model) resourceTickCommand() tea.Cmd {
-	if !m.resourceEnabled() || !providers.ResourceSupported {
+	if !m.resourceEnabled() || !providers.ResourceSupported ||
+		!m.providerRunner.ArmTick(providers.Resource) {
 		return nil
 	}
 
