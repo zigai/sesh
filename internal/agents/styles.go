@@ -354,6 +354,11 @@ func (c *TmuxStyleController) checkOptionEdited(
 			Str("operation", operation).
 			Str("status", "skipped").
 			Str("reason", "user_option_changed").
+			Str("window_id", string(window.ID())).
+			Str("option", name).
+			Str("applied", applied).
+			Bool("current_set", current.Present).
+			Str("current", current.Value).
 			Msg("agent window style update skipped to preserve manual edit")
 
 		return true
@@ -583,6 +588,10 @@ func (c *TmuxStyleController) restoreOption(
 				Str("operation", "clear_window_style").
 				Str("status", "skipped").
 				Str("reason", "user_option_changed").
+				Str("window_id", string(window.ID())).
+				Str("option", name).
+				Str("applied", applied).
+				Str("current", current.Value).
 				Msg("agent window style release skipped")
 		}
 
