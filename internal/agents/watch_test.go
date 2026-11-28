@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/zigai/aht/v2/pkg/aht"
+	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/agents"
 )
@@ -342,6 +344,40 @@ func TestRunStatusTrackerReturnsAndLogsCleanupFailure(t *testing.T) {
 		if got := record[field]; got != want {
 			t.Fatalf("log field %q = %#v, want %#v: %#v", field, got, want, record)
 		}
+	}
+}
+
+func TestRunStatusTrackerSucceedsWhenTmuxServerExitedBeforeCleanup(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+
+	ctx, cancel := context.WithCancel(zerolog.New(&output).WithContext(t.Context()))
+	source := newScriptedSource()
+	handler := &recordingHandler{
+		clearErr: fmt.Errorf("read window ownership: %w", gotmux.ErrNoServer),
+	}
+	opts := agents.DefaultWatchOptions()
+	opts.Quiet = true
+	done := make(chan error, 1)
+
+	go func() { done <- agents.RunStatusTracker(ctx, source, handler, opts, true) }()
+
+	waitForCalls(t, source.callCh, 1)
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunStatusTracker error = %v, want success after the server exited", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for tracker cleanup")
+	}
+
+	if strings.Contains(output.String(), `"level":"warn"`) ||
+		strings.Contains(output.String(), `"level":"error"`) {
+		t.Fatalf("cleanup after server exit logged a failure: %s", output.String())
 	}
 }
 

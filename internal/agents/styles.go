@@ -199,6 +199,10 @@ func (c *TmuxStyleController) ClearOwned(ctx context.Context) (retErr error) {
 		window := info.Handle()
 
 		owned, ownedErr := c.isOwned(ctx, window)
+		if errors.Is(ownedErr, gotmux.ErrNoServer) {
+			return ownedErr
+		}
+
 		if ownedErr != nil {
 			failures = append(failures, ownedErr)
 
@@ -214,6 +218,10 @@ func (c *TmuxStyleController) ClearOwned(ctx context.Context) (retErr error) {
 		c.mu.Unlock()
 
 		if err := c.releaseWindow(ctx, window); err != nil {
+			if errors.Is(err, gotmux.ErrNoServer) {
+				return err
+			}
+
 			failures = append(failures, err)
 		}
 	}

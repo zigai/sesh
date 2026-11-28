@@ -215,6 +215,27 @@ func TestWindowStyleClearOwnedFromFreshProcess(t *testing.T) {
 	}
 }
 
+func TestWindowStyleClearOwnedReportsExitedServer(t *testing.T) {
+	server, _, current := newTmuxFixture(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	if err := agents.NewTmuxStyleController(server, true, true).
+		SetWindowStyle(ctx, current.WindowID, "fg=blue,bold"); err != nil {
+		t.Fatalf("SetWindowStyle failed: %v", err)
+	}
+
+	if err := server.Kill(ctx); err != nil {
+		t.Fatalf("killing tmux server: %v", err)
+	}
+
+	err := agents.NewTmuxStyleController(server, true, true).ClearOwned(ctx)
+	if !errors.Is(err, gotmux.ErrNoServer) {
+		t.Fatalf("ClearOwned error = %v, want ErrNoServer", err)
+	}
+}
+
 func TestWindowStyleClearOwnedLeavesForeignStylesAlone(t *testing.T) {
 	server, _, current := newTmuxFixture(t)
 

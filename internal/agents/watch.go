@@ -4,12 +4,14 @@ package agents
 
 import (
 	"context"
+	"errors"
 	"math"
 	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	"github.com/zigai/aht/v2/pkg/aht"
+	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/logging"
 )
@@ -195,7 +197,20 @@ func RunStatusTracker(
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultShutdownTimeout)
 	defer cancel()
 
-	if err := handler.ClearAll(shutdownCtx); err != nil {
+	err := handler.ClearAll(shutdownCtx)
+	if errors.Is(err, gotmux.ErrNoServer) {
+		// Window styles live in the server, so they ended with it.
+		zerolog.Ctx(shutdownCtx).Info().
+			Str("component", "agents").
+			Str("operation", "clear_styles").
+			Str("status", "skipped").
+			Str("reason", "tmux_server_exited").
+			Msg("agent window style cleanup skipped")
+
+		return nil
+	}
+
+	if err != nil {
 		zerolog.Ctx(shutdownCtx).Warn().
 			Str("component", "agents").
 			Str("operation", "clear_styles").
