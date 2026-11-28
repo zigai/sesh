@@ -144,7 +144,13 @@ func TestProductionExecutorResumeAfterPartialFailure(t *testing.T) {
 		t.Fatal("expected the resumed attempt to adopt confirmed steps")
 	}
 
-	if _, err := ImportScopedState(ctx, targetServer, plan, resumed.Receipts); err != nil {
+	if _, err := ImportScopedState(
+		ctx,
+		targetServer,
+		plan,
+		resumed.Receipts,
+		Ownership{},
+	); err != nil {
 		t.Fatalf("ImportScopedState failed: %v", err)
 	}
 
@@ -274,7 +280,13 @@ func executeAndVerifyOnTarget(
 		t.Fatalf("production executor failed: %v", err)
 	}
 
-	if _, err := ImportScopedState(ctx, targetServer, plan, report.Receipts); err != nil {
+	if _, err := ImportScopedState(
+		ctx,
+		targetServer,
+		plan,
+		report.Receipts,
+		Ownership{},
+	); err != nil {
 		t.Fatalf("ImportScopedState failed: %v", err)
 	}
 

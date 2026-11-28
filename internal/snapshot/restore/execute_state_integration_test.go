@@ -17,6 +17,7 @@ import (
 	gotmux "github.com/zigai/gotmux/tmux"
 	"github.com/zigai/gotmux/tmuxtest"
 
+	"github.com/zigai/sesh/internal/agents"
 	"github.com/zigai/sesh/internal/snapshot/capture"
 	"github.com/zigai/sesh/internal/snapshot/model"
 	"github.com/zigai/sesh/internal/snapshot/store"
@@ -136,7 +137,7 @@ func TestExecutorImportsScopedStateFaithfully(t *testing.T) {
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	importReport, err := ImportScopedState(ctx, targetServer, plan, report.Receipts)
+	importReport, err := ImportScopedState(ctx, targetServer, plan, report.Receipts, Ownership{})
 	if err != nil {
 		t.Fatalf("ImportScopedState failed: %v", err)
 	}
@@ -233,7 +234,7 @@ func TestExecutorNeverMutatesGlobalScopes(t *testing.T) {
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	importReport, err := ImportScopedState(ctx, targetServer, plan, report.Receipts)
+	importReport, err := ImportScopedState(ctx, targetServer, plan, report.Receipts, Ownership{})
 	if err != nil {
 		t.Fatalf("ImportScopedState failed: %v", err)
 	}
@@ -412,6 +413,24 @@ func restoreSessionWithScopedState(
 ) (Plan, map[string]string) {
 	t.Helper()
 
+	plan, receipts := executeSessionRestore(t, ctx, sourceServer, targetServer, source, name)
+
+	if _, err := ImportScopedState(ctx, targetServer, plan, receipts, Ownership{}); err != nil {
+		t.Fatalf("ImportScopedState failed: %v", err)
+	}
+
+	return plan, receipts
+}
+
+func executeSessionRestore(
+	t *testing.T,
+	ctx context.Context,
+	sourceServer *gotmux.Server, targetServer *gotmux.Server,
+	source gotmux.Session,
+	name string,
+) (Plan, map[string]string) {
+	t.Helper()
+
 	observation, err := capture.Observe(ctx, sourceServer, []gotmux.SessionID{source.ID()})
 	if err != nil {
 		t.Fatalf("capture.Observe failed: %v", err)
@@ -451,11 +470,88 @@ func restoreSessionWithScopedState(
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	if _, err := ImportScopedState(ctx, targetServer, plan, report.Receipts); err != nil {
+	return plan, report.Receipts
+}
+
+func TestScopedImportHandsTrackerStyledWindowBackWithSavedStyle(t *testing.T) {
+	sourceServer := tmuxtest.NewServer(t)
+	targetServer := tmuxtest.NewServer(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	source, err := sourceServer.NewSession(ctx, gotmux.NewSessionOptions{
+		Name:    "styled-source",
+		Program: gotmux.Exec("sleep", "300"),
+		Start:   gotmux.StartPolicyExistingOnly,
+	})
+	if err != nil {
+		t.Fatalf("NewSession failed: %v", err)
+	}
+
+	disableAutomaticRename(t, ctx, source)
+
+	sourceWindows, _, err := source.WindowInfos(ctx)
+	if err != nil || len(sourceWindows) != 1 {
+		t.Fatalf("source windows = %v, err = %v", sourceWindows, err)
+	}
+
+	if err := sourceWindows[0].Handle().
+		Options().
+		Set(ctx, "window-status-style", "fg=red"); err != nil {
+		t.Fatalf("setting saved window style failed: %v", err)
+	}
+
+	plan, receipts := executeSessionRestore(
+		t,
+		ctx,
+		sourceServer,
+		targetServer,
+		source,
+		"styled-source",
+	)
+
+	target, err := targetServer.FindSession(ctx, "styled-source")
+	if err != nil {
+		t.Fatalf("FindSession failed: %v", err)
+	}
+
+	targetWindows, _, err := target.WindowInfos(ctx)
+	if err != nil || len(targetWindows) != 1 {
+		t.Fatalf("target windows = %v, err = %v", targetWindows, err)
+	}
+
+	window := targetWindows[0].Handle()
+	windowID := string(window.ID())
+	tracker := agents.NewTmuxStyleController(targetServer, true, false)
+
+	// The agent tracker runs during restore and styles a window as soon as its agent pane exists.
+	if err := tracker.SetWindowStyle(ctx, windowID, "fg=blue"); err != nil {
+		t.Fatalf("styling restored window failed: %v", err)
+	}
+
+	marker, trackerOptions := agents.StyledWindowOptions()
+	ownership := Ownership{TrackerMarker: marker, TrackerOptions: trackerOptions}
+
+	if _, err := ImportScopedState(ctx, targetServer, plan, receipts, ownership); err != nil {
 		t.Fatalf("ImportScopedState failed: %v", err)
 	}
 
-	return plan, report.Receipts
+	if err := tracker.SetWindowStyle(ctx, windowID, "fg=green"); err != nil {
+		t.Fatalf("restyling restored window failed: %v", err)
+	}
+
+	if got := readLocalOptions(t, ctx, window.Options())["window-status-style"]; got != "fg=green" {
+		t.Fatalf("window style after agent update = %q, want the tracker's fg=green", got)
+	}
+
+	if err := tracker.ClearWindowStyle(ctx, windowID); err != nil {
+		t.Fatalf("releasing restored window failed: %v", err)
+	}
+
+	if got := readLocalOptions(t, ctx, window.Options())["window-status-style"]; got != "fg=red" {
+		t.Fatalf("window style after release = %q, want the saved fg=red", got)
+	}
 }
 
 func assertRestoreVerified(
@@ -597,7 +693,7 @@ func restorePaneIndexPlan(
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	if _, err := ImportScopedState(ctx, server, plan, report.Receipts); err != nil {
+	if _, err := ImportScopedState(ctx, server, plan, report.Receipts, Ownership{}); err != nil {
 		t.Fatalf("ImportScopedState failed: %v", err)
 	}
 
@@ -1111,7 +1207,7 @@ func executeInheritedRestore(
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	importReport, err := ImportScopedState(ctx, server, plan, report.Receipts)
+	importReport, err := ImportScopedState(ctx, server, plan, report.Receipts, Ownership{})
 	if err != nil {
 		t.Fatalf("ImportScopedState failed: %v", err)
 	}
@@ -2332,7 +2428,13 @@ func TestResumedExternallyChangedScopedStateSurfacesConflict(t *testing.T) {
 		t.Fatalf("Execute failed: %v", err)
 	}
 
-	if _, err := ImportScopedState(ctx, targetServer, plan, report.Receipts); err != nil {
+	if _, err := ImportScopedState(
+		ctx,
+		targetServer,
+		plan,
+		report.Receipts,
+		Ownership{},
+	); err != nil {
 		t.Fatalf("ImportScopedState failed: %v", err)
 	}
 

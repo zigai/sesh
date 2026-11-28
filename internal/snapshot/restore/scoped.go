@@ -57,6 +57,7 @@ func ImportScopedState(
 	server *gotmux.Server,
 	plan Plan,
 	receipts map[string]string,
+	ownership Ownership,
 ) (ImportReport, error) {
 	report := ImportReport{
 		Sessions:    0,
@@ -84,7 +85,7 @@ func ImportScopedState(
 		return report, err
 	}
 
-	if err := importWindowScopes(ctx, server, plan, identities, &report); err != nil {
+	if err := importWindowScopes(ctx, server, plan, identities, ownership, &report); err != nil {
 		return report, err
 	}
 
@@ -275,6 +276,7 @@ func importWindowScopes(
 	server *gotmux.Server,
 	plan Plan,
 	identities RuntimeIdentities,
+	ownership Ownership,
 	report *ImportReport,
 ) error {
 	for _, window := range plan.SourceGraph.Windows {
@@ -286,6 +288,17 @@ func importWindowScopes(
 		handle, err := server.Window(ctx, runtimeID)
 		if err != nil {
 			return resolveFailure("window", err)
+		}
+
+		// A window the agent tracker styled during restore goes back unowned, so the saved styles
+		// become what the tracker restores later instead of an edit it must preserve.
+		if err := releaseTrackerOptions(
+			ctx,
+			handle.Options(),
+			window.Options,
+			ownership,
+		); err != nil {
+			return err
 		}
 
 		applied, err := applyOptions(ctx, window.Options, handle.Options(), true)
@@ -304,6 +317,55 @@ func importWindowScopes(
 
 		report.Windows++
 		report.Options += applied
+	}
+
+	return nil
+}
+
+func releaseTrackerOptions(
+	ctx context.Context,
+	scope optionScope,
+	expected []model.Option,
+	ownership Ownership,
+) error {
+	if ownership.TrackerMarker == "" {
+		return nil
+	}
+
+	local, err := scope.ListWith(ctx, gotmux.ListOptionOptions{Inherited: false, Hooks: true})
+	if err != nil {
+		return oops.In("snapshot.restore").
+			Code("restore_failed").
+			With("operation", "import_options", "reason", "scope_list_failed").
+			Wrap(err)
+	}
+
+	live := optionEntries(local)
+	wanted := wantedOptions(expected, true)
+
+	_, liveMarked := live[ownership.TrackerMarker]
+	_, savedMarked := wanted[ownership.TrackerMarker]
+
+	if !liveMarked || savedMarked {
+		return nil
+	}
+
+	// The marker goes first: a marker without its prior record reads as corrupt ownership.
+	for _, name := range append([]string{ownership.TrackerMarker}, ownership.TrackerOptions...) {
+		if _, set := live[name]; !set {
+			continue
+		}
+
+		if _, saved := wanted[name]; saved {
+			continue
+		}
+
+		if err := scope.Unset(ctx, name); err != nil {
+			return oops.In("snapshot.restore").
+				Code("operation_uncertain").
+				With("operation", "import_options", "reason", "option_unset_outcome_unknown").
+				Wrap(err)
+		}
 	}
 
 	return nil

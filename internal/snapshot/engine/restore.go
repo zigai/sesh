@@ -1308,7 +1308,13 @@ func runScopedImport(
 		return staticMissing, false, err
 	}
 
-	importReport, importErr := restore.ImportScopedState(ctx, server, plan, receipts)
+	importReport, importErr := restore.ImportScopedState(
+		ctx,
+		server,
+		plan,
+		receipts,
+		agentStyleOwnership(),
+	)
 	missing := mergeRequirements(staticMissing, importReport.Missing)
 
 	if importErr != nil {
