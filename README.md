@@ -25,7 +25,7 @@
 go install github.com/zigai/sesh/cmd/sesh@latest
 ```
 
-Requires Linux, tmux 3.6+, Go 1.27.4+, and [AHT](https://github.com/zigai/aht) for agent features.
+Requires Linux or macOS, tmux 3.6+, Go 1.27.4+, and [AHT](https://github.com/zigai/aht) for agent features.
 
 ## Quick start
 
