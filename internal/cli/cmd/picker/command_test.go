@@ -629,7 +629,7 @@ func TestPickerHarnessSessionLabelFallbacks(t *testing.T) {
 		{
 			name:  "registry identifier",
 			agent: agents.AgentSession{ID: " registry-id ", SessionPath: "/"},
-			want:  "registry:registry-id",
+			want:  "registry-id",
 		},
 		{name: "unknown", agent: agents.AgentSession{}, want: "unknown"},
 	} {

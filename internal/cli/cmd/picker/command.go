@@ -1298,7 +1298,7 @@ func harnessSessionLabel(agent session.AgentSession) string {
 	}
 
 	if id := strings.TrimSpace(agent.RegistryID); id != "" {
-		return "registry:" + id
+		return id
 	}
 
 	return "unknown"
