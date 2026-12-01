@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	LibraryVersion            = "v0.9.0"
+	LibraryVersion            = "v0.9.2"
 	interactiveCommandTimeout = 24 * time.Hour
 
 	OutputBytes = model.MaxArtifactBytes

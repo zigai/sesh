@@ -27,8 +27,8 @@ import (
 )
 
 const (
-	artifactExpectedGotmuxVersion = "v0.9.0"
-	artifactExpectedGotmuxSum     = "h1:xwXIagcvkRZrJsPtpf4nwZ9C77OpvxX4c/rIUAGCC54="
+	artifactExpectedGotmuxVersion = "v0.9.2"
+	artifactExpectedGotmuxSum     = "h1:gkoGwhVRitXOVrA1P0vO0KeqUhg/qwf9XU1TLaUG4WU="
 	exitCodeGeneral               = 1
 	jsonSchemaVersion             = 2
 )
