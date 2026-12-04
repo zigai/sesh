@@ -432,24 +432,29 @@ func (d *pickerDaemon) handleTaskPopup(
 	}
 
 	plan, err := local.PrepareTaskPopupExec(ctx, app.TaskPopupExecRequest{
-		OuterSocket:  envLookup(hello.Env, task.PopupOuterSocketEnv),
-		OuterClient:  envLookup(hello.Env, task.PopupOuterClientEnv),
-		OuterSession: envLookup(hello.Env, task.PopupOuterSessionEnv),
-		OuterWindow:  envLookup(hello.Env, task.PopupOuterWindowEnv),
-		OuterDir:     outerDir,
-		OuterTerm:    envLookup(hello.Env, task.PopupOuterTermEnv),
-		OuterTask:    envLookup(hello.Env, task.PopupOuterTaskEnv),
-		PopupTTY:     popupTTY,
-		TmuxEnv:      tmuxEnv,
-		Width:        int(hello.Width),
-		Height:       int(hello.Height),
+		OuterSocket:        envLookup(hello.Env, task.PopupOuterSocketEnv),
+		OuterClient:        envLookup(hello.Env, task.PopupOuterClientEnv),
+		OuterSession:       envLookup(hello.Env, task.PopupOuterSessionEnv),
+		OuterWindow:        envLookup(hello.Env, task.PopupOuterWindowEnv),
+		OuterDir:           outerDir,
+		OuterTerm:          envLookup(hello.Env, task.PopupOuterTermEnv),
+		OuterTask:          envLookup(hello.Env, task.PopupOuterTaskEnv),
+		PopupTTY:           popupTTY,
+		TmuxEnv:            tmuxEnv,
+		Width:              int(hello.Width),
+		Height:             int(hello.Height),
+		ExistingServerOnly: true,
 	})
 	if err != nil {
-		zerolog.Ctx(ctx).Warn().
-			Str("component", "picker").
-			Str("operation", "daemon_task_popup").
-			Func(logging.Cause(err)).
-			Msg("failed to prepare daemon task popup; falling back")
+		// Fall back silently when the popup tmux server is not running yet so the
+		// display-popup child starts it outside the picker daemon's service cgroup.
+		if !errors.Is(err, gotmux.ErrNoServer) {
+			zerolog.Ctx(ctx).Warn().
+				Str("component", "picker").
+				Str("operation", "daemon_task_popup").
+				Func(logging.Cause(err)).
+				Msg("failed to prepare daemon task popup; falling back")
+		}
 
 		_ = pickeripc.WriteFrame(conn, pickeripc.FrameFallback, nil)
 

@@ -59,6 +59,8 @@ type TaskPopupExecRequest struct {
 	TmuxEnv      string
 	Width        int
 	Height       int
+	//exhaustruct:optional
+	ExistingServerOnly bool
 }
 
 type TaskPopupExecPlan struct {
@@ -734,10 +736,11 @@ func (local *Local) resolvePopupExecTarget(
 		}
 
 		return task.PopupTarget{
-			SessionName: task.PopupSessionName(record.ID),
-			Directory:   record.Directory,
-			TaskID:      record.ID,
-			Env:         task.Env(record),
+			SessionName:        task.PopupSessionName(record.ID),
+			Directory:          record.Directory,
+			TaskID:             record.ID,
+			Env:                task.Env(record),
+			ExistingServerOnly: req.ExistingServerOnly,
 		}, nil
 	}
 
@@ -751,10 +754,11 @@ func (local *Local) resolvePopupExecTarget(
 	)
 
 	return task.PopupTarget{
-		SessionName: name,
-		Directory:   dir,
-		TaskID:      "",
-		Env:         nil,
+		SessionName:        name,
+		Directory:          dir,
+		TaskID:             "",
+		Env:                nil,
+		ExistingServerOnly: req.ExistingServerOnly,
 	}, nil
 }
 

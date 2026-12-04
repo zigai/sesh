@@ -53,6 +53,8 @@ type PopupTarget struct {
 	Directory   string
 	TaskID      string
 	Env         map[string]string
+	//exhaustruct:optional
+	ExistingServerOnly bool
 }
 
 type PopupHandoff struct {
@@ -268,9 +270,6 @@ func EnsurePopupSessionTarget(
 		ServerUserOptions:    serverOpts,
 		GlobalSessionOptions: nil,
 	})
-	if readErr != nil && !errors.Is(readErr, gotmux.ErrNoServer) {
-		return gotmux.Session{}, taskError("open_task_popup", readErr)
-	}
 
 	existing, inMode, err := resolveOrCreatePopupSession(
 		ctx,
@@ -398,7 +397,11 @@ func resolveOrCreatePopupSession(
 	readRes gotmux.ReadResult,
 	readErr error,
 ) (gotmux.Session, bool, error) {
-	if readErr == nil && len(readRes.Sessions) > 0 {
+	if readErr != nil {
+		if target.ExistingServerOnly || !errors.Is(readErr, gotmux.ErrNoServer) {
+			return gotmux.Session{}, false, taskError("open_task_popup", readErr)
+		}
+	} else if len(readRes.Sessions) > 0 {
 		return readRes.Sessions[0].Handle(), popupPaneInMode(readRes.Panes), nil
 	}
 
@@ -466,6 +469,11 @@ func createPopupSession(
 
 	maps.Copy(tmuxEnv, target.Env)
 
+	startPolicy := gotmux.StartPolicyAllowStart
+	if target.ExistingServerOnly {
+		startPolicy = gotmux.StartPolicyExistingOnly
+	}
+
 	created, err := popup.NewSession(ctx, gotmux.NewSessionOptions{
 		Name:    target.SessionName,
 		Dir:     target.Directory,
@@ -474,7 +482,7 @@ func createPopupSession(
 		Env:     nil,
 		TmuxEnv: tmuxEnv,
 		Size:    size,
-		Start:   gotmux.StartPolicyAllowStart,
+		Start:   startPolicy,
 		Group:   "",
 	})
 	if err != nil {

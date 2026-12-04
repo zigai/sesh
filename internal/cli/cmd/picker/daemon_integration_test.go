@@ -5,6 +5,7 @@ package picker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -389,60 +390,151 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 
 		waitForIPCSocket(t, taskSock)
 
-		// 1. Direct IPC handshake returns FrameExec targeting win-<hash>-42.
+		windows, err := server.Windows(ctx)
+		if err != nil {
+			t.Fatalf("list outer windows: %v", err)
+		}
+
+		if len(windows) < 2 {
+			t.Fatalf("outer windows = %d; want at least 2", len(windows))
+		}
+
+		liveWin1 := string(windows[0].ID)
+		liveWin2 := string(windows[1].ID)
+
+		// 1. Cold start: when no popup tmux server is running yet, the daemon
+		// returns FrameFallback without spawning the popup server inside its
+		// own process/service cgroup.
 		master, slave := ptytest.Open(t)
 		_ = master
 
-		conn := dialIPC(t, taskSock)
-		defer func() { _ = conn.Close() }()
-
 		workDir := t.TempDir()
 
-		hello := pickeripc.Hello{
-			BuildID: "v-test-build",
-			Width:   110,
-			Height:  32,
-			Args: []string{
-				"task",
-				"popup-exec",
-				"--socket",
-				taskWorkspace.Socket,
-				"--no-config",
-			},
-			Env: []string{
-				"SESH_OUTER_SOCKET=" + taskWorkspace.Socket,
-				"SESH_OUTER_CLIENT=/dev/pts/1",
-				"SESH_OUTER_SESSION=" + string(origin.ID),
-				"SESH_OUTER_WINDOW=@42",
-				"SESH_OUTER_DIR=" + workDir,
-				"SESH_OUTER_TERM=tmux-256color",
-				"SESH_POPUP_TTY=/dev/pts/99",
-			},
-		}
-		if err := pickeripc.WriteHello(conn, hello, int(slave.Fd()), int(slave.Fd())); err != nil {
-			t.Fatal(err)
+		sendPopupHello := func(windowID string) (byte, []byte) {
+			t.Helper()
+
+			conn := dialIPC(t, taskSock)
+			defer func() { _ = conn.Close() }()
+
+			hello := pickeripc.Hello{
+				BuildID: "v-test-build",
+				Width:   110,
+				Height:  32,
+				Args: []string{
+					"task",
+					"popup-exec",
+					"--socket",
+					taskWorkspace.Socket,
+					"--no-config",
+				},
+				Env: []string{
+					"SESH_OUTER_SOCKET=" + taskWorkspace.Socket,
+					"SESH_OUTER_CLIENT=/dev/pts/1",
+					"SESH_OUTER_SESSION=" + string(origin.ID),
+					"SESH_OUTER_WINDOW=" + windowID,
+					"SESH_OUTER_DIR=" + workDir,
+					"SESH_OUTER_TERM=tmux-256color",
+					"SESH_POPUP_TTY=/dev/pts/99",
+				},
+			}
+			if err := pickeripc.WriteHello(
+				conn,
+				hello,
+				int(slave.Fd()),
+				int(slave.Fd()),
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			kind, payload, err := pickeripc.ReadFrame(conn)
+			if err != nil {
+				t.Fatalf("ReadFrame(%s): %v", windowID, err)
+			}
+
+			return kind, payload
 		}
 
-		kind, payload, err := pickeripc.ReadFrame(conn)
-		if err != nil || kind != pickeripc.FrameExec {
-			t.Fatalf("reply = %d, %v; want FrameExec (%d)", kind, err, pickeripc.FrameExec)
+		coldKind, _ := sendPopupHello(liveWin1)
+		if coldKind != pickeripc.FrameFallback {
+			t.Fatalf(
+				"cold-start reply = %d; want FrameFallback (%d)",
+				coldKind,
+				pickeripc.FrameFallback,
+			)
 		}
 
-		plan, err := pickeripc.DecodeExec(payload)
+		popupSrv, err := tmuxserver.OpenNamed(
+			server.Endpoint().SocketPath,
+			popupSocket,
+			"/dev/null",
+		)
 		if err != nil {
-			t.Fatalf("DecodeExec: %v", err)
+			t.Fatalf("open popup server: %v", err)
 		}
 
-		wantSession := task.WindowPopupSessionName(taskWorkspace.Socket, "@42")
+		if _, err := popupSrv.Sessions(ctx); !errors.Is(err, gotmux.ErrNoServer) {
+			t.Fatalf("popup server sessions after cold-start IPC = %v; want ErrNoServer", err)
+		}
 
-		joined := strings.Join(plan.Argv, " ")
-		for _, want := range []string{"-L " + popupSocket, "attach-session -d -t =" + wantSession} {
-			if !strings.Contains(joined, want) {
-				t.Fatalf("exec argv = %q, missing %q", joined, want)
+		// 2. Fallback path (outside the picker daemon) starts the popup server.
+		fallbackLocal := app.NewLocal(app.LocalOptions{
+			Config:      cfg,
+			Server:      server,
+			HistoryPath: taskWorkspace.History,
+			TaskLedger:  taskWorkspace.Tasks,
+			WorkState:   taskWorkspace.Work,
+			WorktreeDir: taskWorkspace.WorktreeDir,
+		})
+		if _, err := fallbackLocal.PrepareTaskPopupExec(ctx, app.TaskPopupExecRequest{
+			OuterSocket:  taskWorkspace.Socket,
+			OuterClient:  "/dev/pts/1",
+			OuterSession: string(origin.ID),
+			OuterWindow:  liveWin1,
+			OuterDir:     workDir,
+			OuterTerm:    "tmux-256color",
+			PopupTTY:     "/dev/pts/99",
+			Width:        110,
+			Height:       32,
+		}); err != nil {
+			t.Fatalf("fallback PrepareTaskPopupExec: %v", err)
+		}
+
+		// 3. Warm IPC handshakes return FrameExec for both the existing window
+		// session (liveWin1) and a brand-new window session (liveWin2) on the running server.
+		wantSession1 := task.WindowPopupSessionName(taskWorkspace.Socket, liveWin1)
+		wantSession2 := task.WindowPopupSessionName(taskWorkspace.Socket, liveWin2)
+
+		for _, tc := range []struct {
+			windowID string
+			session  string
+		}{
+			{windowID: liveWin1, session: wantSession1},
+			{windowID: liveWin2, session: wantSession2},
+		} {
+			kind, payload := sendPopupHello(tc.windowID)
+			if kind != pickeripc.FrameExec {
+				t.Fatalf(
+					"warm reply(%s) = %d; want FrameExec (%d)",
+					tc.windowID,
+					kind,
+					pickeripc.FrameExec,
+				)
+			}
+
+			plan, err := pickeripc.DecodeExec(payload)
+			if err != nil {
+				t.Fatalf("DecodeExec(%s): %v", tc.windowID, err)
+			}
+
+			joined := strings.Join(plan.Argv, " ")
+			for _, want := range []string{"-L " + popupSocket, "attach-session -d -t =" + tc.session} {
+				if !strings.Contains(joined, want) {
+					t.Fatalf("exec argv(%s) = %q, missing %q", tc.windowID, joined, want)
+				}
 			}
 		}
 
-		// 2. C shim receives FrameExec, execs tmux attach-session, and detaches on C-p.
+		// 4. C shim receives FrameExec, execs tmux attach-session, and detaches on C-p.
 		shimPath := compilePopupShimForTest(t, "v-test-build")
 		shimMaster, shimSlave := ptytest.Open(t)
 		shimCmd := exec.CommandContext(
@@ -466,7 +558,7 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 			"SESH_OUTER_SOCKET="+taskWorkspace.Socket,
 			"SESH_OUTER_CLIENT=/dev/pts/1",
 			"SESH_OUTER_SESSION="+string(origin.ID),
-			"SESH_OUTER_WINDOW=@42",
+			"SESH_OUTER_WINDOW="+liveWin1,
 			"SESH_OUTER_DIR="+workDir,
 			"SESH_OUTER_TERM=xterm-ghostty",
 		)
@@ -476,15 +568,6 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 		}
 
 		_ = shimSlave.Close()
-
-		popupSrv, err := tmuxserver.OpenNamed(
-			server.Endpoint().SocketPath,
-			popupSocket,
-			"/dev/null",
-		)
-		if err != nil {
-			t.Fatalf("open popup server: %v", err)
-		}
 
 		attached := false
 
@@ -516,7 +599,15 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 			t.Fatalf("C shim task popup exited with error: %v", err)
 		}
 
-		// 3. Orphan pruning removes dead @42 session while preserving task-* sessions.
+		// 5. Orphan pruning removes dead @999 session while preserving live window and task-* sessions.
+		orphanSession := task.WindowPopupSessionName(taskWorkspace.Socket, "@999")
+		if _, err := popupSrv.NewSession(
+			ctx,
+			gotmux.NewSessionOptions{Name: orphanSession, Program: gotmux.Exec("sleep", "60")},
+		); err != nil {
+			t.Fatal(err)
+		}
+
 		if _, err := popupSrv.NewSession(
 			ctx,
 			gotmux.NewSessionOptions{Name: "task-keep", Program: gotmux.Exec("sleep", "60")},
@@ -534,20 +625,29 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 		}
 
 		haveOrphan := false
+		haveLive1 := false
+		haveLive2 := false
 		haveTask := false
 
 		for _, s := range sessions {
-			if s.Name == wantSession {
+			switch s.Name {
+			case orphanSession:
 				haveOrphan = true
-			}
-
-			if s.Name == "task-keep" {
+			case wantSession1:
+				haveLive1 = true
+			case wantSession2:
+				haveLive2 = true
+			case "task-keep":
 				haveTask = true
 			}
 		}
 
 		if haveOrphan {
-			t.Fatalf("orphan popup session %q was not pruned", wantSession)
+			t.Fatalf("orphan popup session %q was not pruned", orphanSession)
+		}
+
+		if !haveLive1 || !haveLive2 {
+			t.Fatalf("live window popup sessions pruned (live1=%v, live2=%v)", haveLive1, haveLive2)
 		}
 
 		if !haveTask {
