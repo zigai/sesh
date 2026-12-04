@@ -61,6 +61,11 @@ type inboxHost struct {
 	label    string
 	tasks    []task.Live
 	work     []work.Item
+
+	//exhaustruct:optional
+	workByConversation map[string]work.Item
+	//exhaustruct:optional
+	workByTask map[string]work.Item
 }
 
 type inboxItem struct {
@@ -291,8 +296,18 @@ func (m *Model) inboxHosts() []inboxHost {
 		TmuxSessionCreatedAt: time.Time{},
 	}
 
+	localByConv, localByTask := indexHostWork(m.work)
+
 	hosts := []inboxHost{
-		{origin: session.OriginLocal, identity: local, label: "", tasks: m.tasks, work: m.work},
+		{
+			origin:             session.OriginLocal,
+			identity:           local,
+			label:              "",
+			tasks:              m.tasks,
+			work:               m.work,
+			workByConversation: localByConv,
+			workByTask:         localByTask,
+		},
 	}
 	if !remoteSessionsEnabled(m.config, m.deps) {
 		return hosts
@@ -308,6 +323,7 @@ func (m *Model) inboxHosts() []inboxHost {
 			label = connection.ID
 		}
 
+		connByConv, connByTask := indexHostWork(connection.Work)
 		hosts = append(hosts, inboxHost{
 			origin: session.OriginSSH,
 			identity: session.RuntimeIdentity{
@@ -321,9 +337,11 @@ func (m *Model) inboxHosts() []inboxHost {
 				TmuxServerStartedAt:  time.Time{},
 				TmuxSessionCreatedAt: time.Time{},
 			},
-			label: label,
-			tasks: connection.Tasks,
-			work:  connection.Work,
+			label:              label,
+			tasks:              connection.Tasks,
+			work:               connection.Work,
+			workByConversation: connByConv,
+			workByTask:         connByTask,
 		})
 	}
 

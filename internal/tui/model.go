@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -130,29 +131,31 @@ type (
 )
 
 type Model struct {
-	sessions                     []session.Session
-	displaySessions              []session.Session
-	filtered                     []session.Session
-	listRows                     []popupListRow
-	selectableRows               []popupListRow
-	focusedSession               string
-	sessionPrefixPending         bool
-	tabMove                      *tabMoveState
-	movedAgentSelection          *sessionIdentity
-	agentRelocations             []agentRelocation
-	tabMoveObservation           uint64
-	state                        *session.State
-	config                       *config.Config
-	sessionKeys                  sessionKeyRules
-	actionBindings               []action.Binding
-	cursor                       int
-	agentCursor                  int
-	listTop                      int
-	listViewportPolicy           listViewportPolicy
-	showHelp                     bool
-	width                        int
-	height                       int
-	terminal                     *os.File
+	sessions             []session.Session
+	displaySessions      []session.Session
+	filtered             []session.Session
+	listRows             []popupListRow
+	selectableRows       []popupListRow
+	focusedSession       string
+	sessionPrefixPending bool
+	tabMove              *tabMoveState
+	movedAgentSelection  *sessionIdentity
+	agentRelocations     []agentRelocation
+	tabMoveObservation   uint64
+	state                *session.State
+	config               *config.Config
+	sessionKeys          sessionKeyRules
+	actionBindings       []action.Binding
+	cursor               int
+	agentCursor          int
+	listTop              int
+	listViewportPolicy   listViewportPolicy
+	showHelp             bool
+	width                int
+	height               int
+	terminal             *os.File
+	//exhaustruct:optional
+	execRunner                   func(*exec.Cmd, func(error) tea.Msg) tea.Cmd
 	mode                         uiMode
 	displayMode                  displayMode
 	initialAgentSelectionPending bool
@@ -224,6 +227,9 @@ type Model struct {
 	menu                         *rowMenu
 	inbox                        inbox.State
 	inboxErr                     error
+	inboxDataPending             bool
+	inboxRevision                uint64
+	sessionLoadGeneration        uint64
 	evidence                     map[string]evidenceEntry
 	evidenceLoading              bool
 	inboxGroup                   string
@@ -455,6 +461,9 @@ func buildModel(
 		menu:                      nil,
 		inbox:                     inbox.State{Version: 0, Snoozes: nil, Unseen: nil},
 		inboxErr:                  nil,
+		inboxDataPending:          false,
+		inboxRevision:             0,
+		sessionLoadGeneration:     0,
 		evidence:                  map[string]evidenceEntry{},
 		evidenceLoading:           false,
 		inboxGroup:                cfg.Inbox.Group,
@@ -515,6 +524,10 @@ func (m *Model) SetTerminal(terminal *os.File) {
 	m.terminal = terminal
 }
 
+func (m *Model) SetExecRunner(runner func(*exec.Cmd, func(error) tea.Msg) tea.Cmd) {
+	m.execRunner = runner
+}
+
 func (m *Model) SetSize(width int, height int) {
 	if m == nil || width <= 0 || height <= 0 {
 		return
@@ -548,6 +561,8 @@ func (m *Model) SetInitialSessions(sessions []session.Session) {
 		inbox:             inbox.State{Version: 0, Snoozes: nil, Unseen: nil},
 		inboxLoaded:       false,
 		inboxErr:          nil,
+		inboxRevision:     0,
+		loadGeneration:    0,
 		agentGit:          m.agentGit,
 		customFieldCache:  nil,
 		remoteCatalog:     RemoteCatalog{GeneratedAt: time.Time{}, Connections: nil},
@@ -656,12 +671,14 @@ func (m *Model) Init() tea.Cmd {
 		commands = append(commands, command, m.waitRemoteCatalogUpdateCommand())
 	}
 
-	if command := m.startAgentSummaryWatchCommand(); command != nil {
-		commands = append(commands, command)
-	}
+	if !m.loadingSessions {
+		if command := m.startAgentSummaryWatchCommand(); command != nil {
+			commands = append(commands, command)
+		}
 
-	if m.agentSummaryWatchStarted {
-		commands = append(commands, m.waitAgentSummaryUpdateCommand())
+		if m.agentSummaryWatchStarted {
+			commands = append(commands, m.waitAgentSummaryUpdateCommand())
+		}
 	}
 
 	if m.config.AgentSessions.Enabled && m.config.AgentSessions.PopupCounts {
@@ -1055,6 +1072,12 @@ func (m *Model) handleResultMessage(msg tea.Msg) func() (tea.Model, tea.Cmd) {
 			m.handleInboxUpdated(msg)
 
 			return m, nil
+		}
+	case inboxDataLoadedMsg:
+		return func() (tea.Model, tea.Cmd) {
+			cmd := m.handleInboxDataLoaded(msg)
+
+			return m, cmd
 		}
 	case evidenceResultMsg:
 		return func() (tea.Model, tea.Cmd) {

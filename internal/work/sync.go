@@ -51,13 +51,36 @@ type ghPR struct {
 	ClosedAt  time.Time `json:"closedAt"`
 }
 
+type cachedPRResult struct {
+	pr  PRLink
+	err error
+}
+
+type prFinder struct {
+	defaultBranches map[string]string
+	hasRemotes      map[string]bool
+	branchPRs       map[string]cachedPRResult
+	viewedPRs       map[string]cachedPRResult
+}
+
 func Sync(ctx context.Context, store Store) (bool, error) {
 	state, err := store.Load(ctx)
 	if err != nil {
 		return false, err
 	}
 
-	refreshed := refreshItems(ctx, state.Items, findPRs)
+	finder := newPRFinder()
+	refreshed := refreshItems(ctx, state.Items, finder.find)
+
+	now := time.Now()
+	probe := State{Version: state.Version, LastID: state.LastID, Items: slices.Clone(state.Items)}
+	wouldChange := probe.apply(refreshed, now)
+	wouldChange = probe.Prune(now.Add(-finishedRetention)) || wouldChange
+
+	if !wouldChange {
+		return false, nil
+	}
+
 	changed := false
 
 	_, err = store.Update(ctx, func(state *State) error {
@@ -107,11 +130,25 @@ func refreshItems(
 	find func(context.Context, Item, string) ([]PRLink, error),
 ) map[string]refresh {
 	refreshed := make(map[string]refresh, len(items))
+	dirGone := make(map[string]bool)
+	dirBranch := make(map[string]string)
 	ghWorks := true
 
 	for _, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
+
 		update := refresh{directory: item.Directory, gone: false, branch: item.Branch, found: nil}
-		if _, err := os.Stat(item.Directory); errors.Is(err, os.ErrNotExist) {
+
+		gone, checked := dirGone[item.Directory]
+		if !checked {
+			_, err := os.Stat(item.Directory)
+			gone = errors.Is(err, os.ErrNotExist)
+			dirGone[item.Directory] = gone
+		}
+
+		if gone {
 			update.gone = true
 			refreshed[item.ID] = update
 
@@ -122,7 +159,13 @@ func refreshItems(
 			continue
 		}
 
-		update.branch = branchOf(ctx, item.Directory)
+		branch, haveBranch := dirBranch[item.Directory]
+		if !haveBranch {
+			branch = branchOf(ctx, item.Directory)
+			dirBranch[item.Directory] = branch
+		}
+
+		update.branch = branch
 
 		if ghWorks && !item.prsOwnedByTask() {
 			var err error
@@ -166,11 +209,68 @@ func syncOnTicks(ctx context.Context, store Store, ticks <-chan time.Time) {
 	}
 }
 
-func findPRs(ctx context.Context, item Item, branch string) ([]PRLink, error) {
+func newPRFinder() *prFinder {
+	return &prFinder{
+		defaultBranches: make(map[string]string),
+		hasRemotes:      make(map[string]bool),
+		branchPRs:       make(map[string]cachedPRResult),
+		viewedPRs:       make(map[string]cachedPRResult),
+	}
+}
+
+func (f *prFinder) hasRemote(ctx context.Context, dir string) bool {
+	if cached, ok := f.hasRemotes[dir]; ok {
+		return cached
+	}
+
+	out, err := git.Output(ctx, dir, "remote")
+	present := err == nil && strings.TrimSpace(out) != ""
+	f.hasRemotes[dir] = present
+
+	return present
+}
+
+func (f *prFinder) defaultBranch(ctx context.Context, dir string) string {
+	if branch, ok := f.defaultBranches[dir]; ok {
+		return branch
+	}
+
+	branch := defaultBranch(ctx, dir)
+	f.defaultBranches[dir] = branch
+
+	return branch
+}
+
+func (f *prFinder) branchPR(ctx context.Context, dir string, branch string) (PRLink, error) {
+	key := dir + "\x00" + branch
+	if cached, ok := f.branchPRs[key]; ok {
+		return cached.pr, cached.err
+	}
+
+	pr, err := branchPR(ctx, dir, branch)
+	f.branchPRs[key] = cachedPRResult{pr: pr, err: err}
+
+	return pr, err
+}
+
+func (f *prFinder) viewPR(ctx context.Context, dir string, number int) (PRLink, error) {
+	key := dir + "\x00" + strconv.Itoa(number)
+	if cached, ok := f.viewedPRs[key]; ok {
+		return cached.pr, cached.err
+	}
+
+	pr, err := ViewPR(ctx, dir, number)
+	f.viewedPRs[key] = cachedPRResult{pr: pr, err: err}
+
+	return pr, err
+}
+
+func (f *prFinder) find(ctx context.Context, item Item, branch string) ([]PRLink, error) {
 	var found []PRLink
 
-	if branch != "" && branch != defaultBranch(ctx, item.Directory) {
-		pr, err := branchPR(ctx, item.Directory, branch)
+	if branch != "" && f.hasRemote(ctx, item.Directory) &&
+		branch != f.defaultBranch(ctx, item.Directory) {
+		pr, err := f.branchPR(ctx, item.Directory, branch)
 		if err != nil {
 			return nil, err
 		}
@@ -186,7 +286,7 @@ func findPRs(ctx context.Context, item Item, branch string) ([]PRLink, error) {
 			continue
 		}
 
-		pr, err := ViewPR(ctx, item.Directory, linked.Number)
+		pr, err := f.viewPR(ctx, item.Directory, linked.Number)
 		if err != nil {
 			return nil, err
 		}

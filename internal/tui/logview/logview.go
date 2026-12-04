@@ -24,7 +24,6 @@ const (
 	logTimeLayout          = "2006-01-02 15:04:05"
 	logLevelAlignmentWidth = 5
 	DefaultLogLines        = 50
-	defaultLogLines        = DefaultLogLines
 	MaxLogRecordBytes      = 4 << 20
 	maxLogRecordBytes      = MaxLogRecordBytes
 

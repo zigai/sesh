@@ -433,6 +433,24 @@ func repoWithoutRemote(t *testing.T, name string) string {
 	return dir
 }
 
+func addTestRemote(t *testing.T, dir string) {
+	t.Helper()
+
+	command := exec.CommandContext(
+		t.Context(),
+		"git",
+		"-C",
+		dir,
+		"remote",
+		"add",
+		"origin",
+		"https://example.test/org/repo.git",
+	)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v: %s", err, output)
+	}
+}
+
 func TestAFailingPullRequestLookupInOneRepositoryStillLinksTheNextOne(t *testing.T) {
 	installGH(t, `case "$PWD" in */local-only) echo 'no git remotes found' >&2; exit 1 ;; esac
 printf '%s' '[{"number":9,"state":"OPEN","url":"https://example.test/pull/9","isCrossRepository":false}]'
@@ -440,10 +458,12 @@ printf '%s' '[{"number":9,"state":"OPEN","url":"https://example.test/pull/9","is
 
 	local := linkedItem()
 	local.Directory = repoWithoutRemote(t, "local-only")
+	addTestRemote(t, local.Directory)
 
 	hosted := linkedItem()
 	hosted.ID, hosted.Conversation, hosted.Resume = "w2", "c2", []string{"claude", "--resume", "c2"}
 	hosted.Directory = repoWithoutRemote(t, "hosted")
+	addTestRemote(t, hosted.Directory)
 
 	store := NewStore(filepath.Join(t.TempDir(), "state", "work.json"))
 	if _, err := store.Update(t.Context(), func(state *State) error {
@@ -493,7 +513,7 @@ func TestAMissingGHStopsPullRequestLookupsForLaterItems(t *testing.T) {
 		func(ctx context.Context, item Item, branch string) ([]PRLink, error) {
 			lookups++
 
-			return findPRs(ctx, item, branch)
+			return newPRFinder().find(ctx, item, branch)
 		},
 	)
 

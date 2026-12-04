@@ -190,27 +190,52 @@ func compareRecency(left inboxItem, right inboxItem) int {
 	return right.agent.StatusSince.Compare(left.agent.StatusSince)
 }
 
+func indexHostWork(items []work.Item) (map[string]work.Item, map[string]work.Item) {
+	byConv := make(map[string]work.Item, len(items))
+	byTask := make(map[string]work.Item)
+
+	for _, recorded := range items {
+		if recorded.Conversation != "" {
+			key := recorded.Harness + "\x00" + recorded.Conversation
+			if prev, exists := byConv[key]; !exists || recorded.TurnAtUnix > prev.TurnAtUnix {
+				byConv[key] = recorded
+			}
+		}
+
+		if recorded.Task != "" {
+			if prev, exists := byTask[recorded.Task]; !exists ||
+				recorded.TurnAtUnix > prev.TurnAtUnix {
+				byTask[recorded.Task] = recorded
+			}
+		}
+	}
+
+	return byConv, byTask
+}
+
 func recordedWork(
 	host inboxHost,
 	agent session.AgentSession,
 	live task.Live,
 	kind inboxItemKind,
 ) work.Item {
-	found := work.EmptyItem()
-
-	for _, recorded := range host.work {
-		matches := recorded.Harness == agent.Harness && recorded.Conversation == agent.SessionID &&
-			agent.SessionID != ""
-		if kind == inboxTaskRow {
-			matches = recorded.Task == live.Record.ID
+	if kind == inboxTaskRow {
+		if live.Record.ID != "" {
+			if found, ok := host.workByTask[live.Record.ID]; ok {
+				return found
+			}
 		}
 
-		if matches && (found.ID == "" || recorded.TurnAtUnix > found.TurnAtUnix) {
-			found = recorded
+		return work.EmptyItem()
+	}
+
+	if agent.SessionID != "" {
+		if found, ok := host.workByConversation[agent.Harness+"\x00"+agent.SessionID]; ok {
+			return found
 		}
 	}
 
-	return found
+	return work.EmptyItem()
 }
 
 func (m *Model) resumeClosedItem(item inboxItem) func() (tea.Model, tea.Cmd) {
@@ -381,7 +406,7 @@ func (m *Model) unlinkPR(
 }
 
 func (m *Model) syncWorkCommand() tea.Cmd {
-	if m.deps.Work == nil || m.workSynced || len(m.work) == 0 {
+	if m.displayMode != displayModeInbox || m.deps.Work == nil || m.workSynced || len(m.work) == 0 {
 		return nil
 	}
 
@@ -400,18 +425,6 @@ func (m *Model) syncWorkCommand() tea.Cmd {
 
 		return workSyncMsg{changed: changed && err == nil}
 	}
-}
-
-func (m *Model) unfinishedWorkDirectories() []string {
-	directories := make([]string, 0, len(m.work))
-
-	for _, recorded := range m.work {
-		if !recorded.Finished() {
-			directories = append(directories, recorded.Directory)
-		}
-	}
-
-	return directories
 }
 
 func linkedPRs(recorded work.Item) string {

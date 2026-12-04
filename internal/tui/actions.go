@@ -195,14 +195,6 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 	}
 }
 
-func (m *Model) sessionActionCommand(
-	operation tuiLogOperation,
-	target session.Session,
-	run func(context.Context) (EnterOutcome, error),
-) tea.Cmd {
-	return m.sessionActionCommandWithAgentView(operation, target, nil, run)
-}
-
 func (m *Model) sessionActionCommandWithAgentView(
 	operation tuiLogOperation,
 	target session.Session,
@@ -297,7 +289,7 @@ func (m *Model) persistSessionState(
 	identity := target.SemanticIdentity()
 
 	if err := m.saveState(ctx, func(current *session.State) {
-		current.RecordSwitchIdentity(identity)
+		current.RecordSwitch(identity)
 
 		if agentView != nil {
 			current.RecordAgentView(agentView.identity, agentView.paneID)
@@ -396,7 +388,7 @@ func (m *Model) recordPersistedSessionState(msg sessionActionResultMsg) {
 		return
 	}
 
-	m.state.RecordSwitchIdentity(msg.target.SemanticIdentity())
+	m.state.RecordSwitch(msg.target.SemanticIdentity())
 
 	if msg.agentView != nil {
 		m.state.RecordAgentView(msg.agentView.identity, msg.agentView.paneID)

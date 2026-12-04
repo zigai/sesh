@@ -481,12 +481,12 @@ func (m *Model) followAction(msg actionResultMsg) tea.Cmd {
 		renamed.Name = output.Name
 
 		m.recordActionState(
-			func(current *session.State) { current.RenameSessionIdentity(previous, renamed) },
+			func(current *session.State) { current.RenameSession(previous, renamed) },
 		)
 	case action.DeletedSession:
 		deleted := msg.request.subject.Sessions[0].SemanticIdentity()
 
-		m.recordActionState(func(current *session.State) { current.DeleteSessionIdentity(deleted) })
+		m.recordActionState(func(current *session.State) { current.DeleteSession(deleted) })
 	case action.StartedTaskMerge, action.StartedTaskAction:
 		return tea.Batch(m.refreshSessions(), m.taskRunTickCommand(true))
 	case action.ResumedAgent:

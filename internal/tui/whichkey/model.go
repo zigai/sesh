@@ -3,57 +3,78 @@ package whichkey
 import (
 	"context"
 	"errors"
-	"fmt"
+	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 	"github.com/samber/oops"
 
 	"github.com/zigai/sesh/internal/config"
+	"github.com/zigai/sesh/internal/tui"
 )
 
 const (
-	whichKeyFrameMargin      = 2
-	whichKeyMinDimension     = 8
-	whichKeyPaddingY         = 1
-	whichKeyPaddingX         = 2
-	whichKeyHeaderFooterRows = 5
-	whichKeyPageSizeOffset   = 8
-	whichKeyDescSpacing      = 3
-	whichKeyDefaultWidth     = 12
+	minFrameWidth   = 16
+	minFrameHeight  = 6
+	wheelStepDelta  = 3
+	maxQueryRunes   = 256
+	tabBarRowY      = 2
+	listTopRowY     = 3
+	reservedRows    = 4
+	compactMinBody  = 6
+	compactReserved = 3
+)
+
+const (
+	priorityPrefix     = 0
+	priorityRoot       = 1
+	priorityCopyModeVi = 2
+	priorityCopyMode   = 3
+	priorityOtherTable = 4
 )
 
 var errNilSource = errors.New("loading tmux key bindings: binding source is nil")
 
 type Binding struct {
+	Table       string
 	Key         string
 	Description string
 	Command     string
+	Repeat      bool
 }
 
 type Source interface {
 	ListKeyBindings(ctx context.Context, table string) ([]Binding, error)
 }
 
+type tabSpan struct {
+	table string
+	start int
+	end   int
+}
+
 type Model struct {
-	config       *config.Config
-	table        string
-	source       Source
-	lifecycle    *lifecycle
-	bindings     []Binding
-	filtered     []Binding
-	cursor       int
-	query        string
-	searching    bool
-	loading      bool
-	err          error
-	width        int
-	height       int
-	runAfterQuit string
+	chrome      tui.Chrome
+	input       textinput.Model
+	queryTable  string
+	activeTable string
+	tables      []string
+	tabCounts   map[string]int
+	source      Source
+	lifecycle   *lifecycle
+	bindings    []Binding
+	filtered    []Binding
+	cursor      int
+	listTop     int
+	loading     bool
+	err         error
+	status      string
+	width       int
+	height      int
+	selected    Binding
+	hasSelected bool
 }
 
 type keyLoadMsg struct {
@@ -61,59 +82,112 @@ type keyLoadMsg struct {
 	err      error
 }
 
+func (b Binding) Runnable() bool {
+	if strings.TrimSpace(b.Key) == "" || strings.TrimSpace(b.Command) == "" {
+		return false
+	}
+
+	if isCopyModeTable(b.Table) || isMouseKey(b.Key) {
+		return false
+	}
+
+	return true
+}
+
+func (b Binding) UnrunnableReason() string {
+	switch {
+	case isCopyModeTable(b.Table):
+		return "Copy-mode bindings only run inside copy mode"
+	case isMouseKey(b.Key):
+		return "Mouse bindings cannot be run from the keyboard"
+	default:
+		return "This key binding cannot be run directly"
+	}
+}
+
 func NewModel(ctx context.Context, cfg *config.Config, source Source, table string) *Model {
 	if cfg == nil {
 		cfg = config.DefaultConfig()
 	}
 
-	if table == "" {
-		table = "prefix"
+	chrome := tui.NewChrome(cfg)
+	input := chrome.NewTextInput()
+	input.CharLimit = maxQueryRunes
+	input.Focus()
+
+	queryTable := strings.TrimSpace(table)
+	activeTable := AllTables
+
+	if queryTable != "" && !strings.EqualFold(queryTable, AllTables) {
+		activeTable = queryTable
 	}
 
 	return &Model{
-		config:       cfg,
-		table:        table,
-		source:       source,
-		lifecycle:    newLifecycle(ctx),
-		bindings:     []Binding{},
-		filtered:     []Binding{},
-		cursor:       0,
-		query:        "",
-		searching:    false,
-		loading:      false,
-		err:          nil,
-		width:        0,
-		height:       0,
-		runAfterQuit: "",
+		chrome:      chrome,
+		input:       input,
+		queryTable:  queryTable,
+		activeTable: activeTable,
+		tables:      []string{activeTable},
+		tabCounts:   map[string]int{},
+		source:      source,
+		lifecycle:   newLifecycle(ctx),
+		bindings:    []Binding{},
+		filtered:    []Binding{},
+		cursor:      0,
+		listTop:     0,
+		loading:     false,
+		err:         nil,
+		status:      "",
+		width:       0,
+		height:      0,
+		selected:    Binding{Table: "", Key: "", Description: "", Command: "", Repeat: false},
+		hasSelected: false,
 	}
+}
+
+func (m *Model) SetSize(width int, height int) {
+	m.width = width
+	m.height = height
+	m.keepCursorVisible()
 }
 
 func (m *Model) Init() tea.Cmd {
 	m.loading = true
 
-	return tea.Batch(tea.RequestWindowSize, m.loadKeysCommand())
+	return tea.Batch(tea.RequestWindowSize, textinput.Blink, m.loadKeysCommand())
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
+		m.SetSize(msg.Width, msg.Height)
+
+		return m, nil
 	case keyLoadMsg:
 		m.loading = false
 		m.err = msg.err
-		m.bindings = msg.bindings
+		m.bindings = normalizeLoadedBindings(msg.bindings, m.queryTable)
+		m.rebuildTables()
 		m.filter()
+
+		return m, nil
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+	case tea.MouseWheelMsg:
+		m.handleWheel(msg.Mouse())
+
+		return m, nil
+	case tea.MouseClickMsg:
+		return m.handleClick(msg.Mouse())
 	}
 
-	return m, nil
+	return m.updateInput(msg)
 }
 
 func (m *Model) View() tea.View {
 	view := tea.NewView(m.render())
 	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
 
 	return view
 }
@@ -126,8 +200,20 @@ func (m *Model) Close() {
 	m.lifecycle.Close()
 }
 
+func (m *Model) SelectedBinding() (Binding, bool) {
+	if m == nil || !m.hasSelected {
+		return Binding{Table: "", Key: "", Description: "", Command: "", Repeat: false}, false
+	}
+
+	return m.selected, true
+}
+
 func (m *Model) DeferredCommand() string {
-	return m.runAfterQuit
+	if m == nil || !m.hasSelected {
+		return ""
+	}
+
+	return m.selected.Command
 }
 
 func (m *Model) LoadError() error {
@@ -152,7 +238,7 @@ func (m *Model) loadKeysCommand() tea.Cmd {
 			}
 		}
 
-		bindings, err := m.source.ListKeyBindings(m.lifecycle, m.table)
+		bindings, err := m.source.ListKeyBindings(m.lifecycle, m.queryTable)
 
 		return keyLoadMsg{bindings: bindings, err: err}
 	}
@@ -168,48 +254,44 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.runSelected()
 	}
 
+	if key == "tab" {
+		m.cycleTable(1)
+
+		return m, nil
+	}
+
+	if key == "shift+tab" {
+		m.cycleTable(-1)
+
+		return m, nil
+	}
+
 	if m.handleMoveKey(key) {
-		return m, nil
-	}
-
-	if key == "ctrl+f" {
-		m.searching = true
+		m.status = ""
 
 		return m, nil
 	}
 
-	if m.handleSearchKey(msg, key) {
-		return m, nil
-	}
-
-	if binding, ok := m.bindingForKey(key); ok {
-		m.runAfterQuit = binding.Command
-
-		return m, tea.Quit
-	}
-
-	return m, nil
-}
-
-func isCloseKey(key string) bool {
-	return key == "esc" || key == "ctrl+c" || key == "ctrl+o"
+	return m.updateInput(msg)
 }
 
 func (m *Model) handleMoveKey(key string) bool {
 	switch key {
-	case "up", "ctrl+p":
+	case "up", "ctrl+p", "ctrl+k":
 		m.move(-1)
-	case "down", "ctrl+n":
+	case "down", "ctrl+n", "ctrl+j":
 		m.move(1)
 	case "pgup":
-		m.movePage(-m.pageSize())
+		m.movePage(-m.listHeight())
 	case "pgdown":
-		m.movePage(m.pageSize())
+		m.movePage(m.listHeight())
 	case "home":
 		m.cursor = 0
+		m.keepCursorVisible()
 	case "end":
 		if len(m.filtered) > 0 {
 			m.cursor = len(m.filtered) - 1
+			m.keepCursorVisible()
 		}
 	default:
 		return false
@@ -218,32 +300,104 @@ func (m *Model) handleMoveKey(key string) bool {
 	return true
 }
 
-func (m *Model) handleSearchKey(msg tea.KeyPressMsg, key string) bool {
-	if key == "backspace" {
-		m.deleteQueryRune()
+func (m *Model) updateInput(msg tea.Msg) (tea.Model, tea.Cmd) {
+	query := m.input.Value()
 
-		return true
-	}
+	var cmd tea.Cmd
 
-	if !m.searching {
-		return false
-	}
-
-	if msg.Key().Text != "" {
-		m.query += msg.Key().Text
+	m.input, cmd = m.input.Update(msg)
+	if m.input.Value() != query {
+		m.status = ""
 		m.filter()
 	}
 
-	return true
+	return m, cmd
 }
 
-func (m *Model) deleteQueryRune() {
-	if m.query == "" {
+func (m *Model) handleWheel(mouse tea.Mouse) {
+	switch mouse.Button {
+	case tea.MouseWheelUp:
+		m.movePage(-wheelStepDelta)
+	case tea.MouseWheelDown:
+		m.movePage(wheelStepDelta)
+	case tea.MouseNone,
+		tea.MouseLeft,
+		tea.MouseMiddle,
+		tea.MouseRight,
+		tea.MouseWheelLeft,
+		tea.MouseWheelRight,
+		tea.MouseBackward,
+		tea.MouseForward,
+		tea.MouseButton10,
+		tea.MouseButton11:
+	}
+}
+
+func (m *Model) handleClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
+	if mouse.Button != tea.MouseLeft {
+		return m, nil
+	}
+
+	bodyWidth := m.chrome.BodyWidth(m.width)
+	if mouse.X < frameLeftInset || mouse.X >= frameLeftInset+bodyWidth {
+		return m, nil
+	}
+
+	if mouse.Y == tabBarRowY {
+		m.selectTabAt(mouse.X)
+
+		return m, nil
+	}
+
+	row := mouse.Y - listTopRowY
+	index := m.listTop + row
+
+	if row < 0 || row >= m.listHeight() || index < 0 || index >= len(m.filtered) {
+		return m, nil
+	}
+
+	m.cursor = index
+	m.keepCursorVisible()
+
+	return m.runSelected()
+}
+
+func (m *Model) selectTabAt(x int) {
+	// Frame left border + padding occupies two columns before body column 0.
+	bodyX := x - frameLeftInset
+	for _, span := range m.tabSpans() {
+		if bodyX >= span.start && bodyX < span.end {
+			m.setActiveTable(span.table)
+
+			return
+		}
+	}
+}
+
+func (m *Model) cycleTable(delta int) {
+	if len(m.tables) <= 1 {
 		return
 	}
 
-	_, size := utf8.DecodeLastRuneInString(m.query)
-	m.query = m.query[:len(m.query)-size]
+	index := max(slices.Index(m.tables, m.activeTable), 0)
+
+	next := (index + delta) % len(m.tables)
+	if next < 0 {
+		next += len(m.tables)
+	}
+
+	m.setActiveTable(m.tables[next])
+}
+
+func (m *Model) setActiveTable(table string) {
+	if table == m.activeTable {
+		return
+	}
+
+	m.activeTable = table
+	m.status = ""
+	m.cursor = 0
+	m.listTop = 0
 	m.filter()
 }
 
@@ -252,24 +406,23 @@ func (m *Model) runSelected() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	m.runAfterQuit = m.filtered[m.cursor].Command
+	chosen := m.filtered[m.cursor]
+	if !chosen.Runnable() {
+		m.status = chosen.UnrunnableReason()
 
-	return m, tea.Quit
-}
-
-func (m *Model) bindingForKey(key string) (Binding, bool) {
-	for _, binding := range m.bindings {
-		if normalizeKey(binding.Key) == normalizeKey(key) {
-			return binding, true
-		}
+		return m, nil
 	}
 
-	return Binding{Key: "", Description: "", Command: ""}, false
+	m.selected = chosen
+	m.hasSelected = true
+
+	return m, tea.Quit
 }
 
 func (m *Model) move(delta int) {
 	if len(m.filtered) == 0 {
 		m.cursor = 0
+		m.listTop = 0
 
 		return
 	}
@@ -278,48 +431,125 @@ func (m *Model) move(delta int) {
 	if m.cursor < 0 {
 		m.cursor += len(m.filtered)
 	}
+
+	m.keepCursorVisible()
 }
 
 func (m *Model) movePage(delta int) {
 	if len(m.filtered) == 0 {
 		m.cursor = 0
+		m.listTop = 0
 
 		return
 	}
 
 	m.cursor = min(max(m.cursor+delta, 0), len(m.filtered)-1)
+	m.keepCursorVisible()
 }
 
-func (m *Model) pageSize() int {
-	return max(m.height-whichKeyPageSizeOffset, 1)
+func (m *Model) keepCursorVisible() {
+	height := m.listHeight()
+	if m.cursor < m.listTop {
+		m.listTop = m.cursor
+	}
+
+	if m.cursor >= m.listTop+height {
+		m.listTop = m.cursor - height + 1
+	}
+
+	m.listTop = min(max(m.listTop, 0), max(len(m.filtered)-height, 0))
+}
+
+func (m *Model) listHeight() int {
+	bodyHeight := m.chrome.BodyHeight(m.height)
+	reserved := reservedRows
+
+	if bodyHeight < compactMinBody {
+		reserved = compactReserved
+	}
+
+	return max(bodyHeight-reserved, 1)
+}
+
+func (m *Model) showDetailRow() bool {
+	return m.chrome.BodyHeight(m.height) >= compactMinBody
+}
+
+func (m *Model) rebuildTables() {
+	seen := make(map[string]bool)
+	found := make([]string, 0)
+
+	for _, binding := range m.bindings {
+		if binding.Table == "" || seen[binding.Table] {
+			continue
+		}
+
+		seen[binding.Table] = true
+		found = append(found, binding.Table)
+	}
+
+	slices.SortFunc(found, compareTables)
+
+	switch len(found) {
+	case 0:
+		m.tables = []string{AllTables}
+		m.activeTable = AllTables
+	case 1:
+		m.tables = found
+		m.activeTable = found[0]
+	default:
+		m.tables = append([]string{AllTables}, found...)
+		if !slices.Contains(m.tables, m.activeTable) {
+			m.activeTable = AllTables
+		}
+	}
 }
 
 func (m *Model) filter() {
-	if strings.TrimSpace(m.query) == "" {
-		m.filtered = append([]Binding(nil), m.bindings...)
-		m.clampCursor()
+	query := strings.TrimSpace(m.input.Value())
+	matched := m.matchQuery(query)
 
-		return
+	counts := make(map[string]int, len(m.tables))
+	counts[AllTables] = len(matched)
+
+	filtered := make([]Binding, 0, len(matched))
+	for _, binding := range matched {
+		counts[binding.Table]++
+		if m.activeTable == AllTables || binding.Table == m.activeTable {
+			filtered = append(filtered, binding)
+		}
+	}
+
+	m.tabCounts = counts
+	m.filtered = filtered
+	m.clampCursor()
+	m.keepCursorVisible()
+}
+
+func (m *Model) matchQuery(query string) []Binding {
+	if query == "" {
+		return m.bindings
 	}
 
 	values := make([]string, len(m.bindings))
 	for i, binding := range m.bindings {
-		values[i] = binding.Key + " " + binding.Description + " " + binding.Command
+		values[i] = binding.Table + " " + binding.Key + " " + binding.Description + " " + binding.Command
 	}
 
-	matches := fuzzy.Find(m.query, values)
+	matches := fuzzy.Find(query, values)
 
-	m.filtered = make([]Binding, 0, len(matches))
+	matched := make([]Binding, 0, len(matches))
 	for _, match := range matches {
-		m.filtered = append(m.filtered, m.bindings[match.Index])
+		matched = append(matched, m.bindings[match.Index])
 	}
 
-	m.clampCursor()
+	return matched
 }
 
 func (m *Model) clampCursor() {
 	if len(m.filtered) == 0 {
 		m.cursor = 0
+		m.listTop = 0
 
 		return
 	}
@@ -329,146 +559,41 @@ func (m *Model) clampCursor() {
 	}
 }
 
-func (m *Model) render() string {
-	width := max(m.width-whichKeyFrameMargin, 0)
+func normalizeLoadedBindings(bindings []Binding, fallbackTable string) []Binding {
+	fallback := normalizedQueryTable(fallbackTable)
+	out := make([]Binding, len(bindings))
 
-	height := max(m.height-whichKeyFrameMargin, 0)
-	if width < whichKeyMinDimension || height < whichKeyMinDimension {
-		return truncateStyledWidth("Tmux Keys", max(m.width, 0))
-	}
-
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color(m.config.Theme.Border)).
-		Padding(whichKeyPaddingY, whichKeyPaddingX)
-	frameWidth, frameHeight := box.GetFrameSize()
-	contentWidth := max(width-frameWidth, 1)
-	contentHeight := max(height-frameHeight, 1)
-
-	title := m.titleStyle().Render("Tmux Keys")
-	subtitle := m.dimStyle().Render("table: " + m.table)
-	header := layoutLine(title, subtitle, contentWidth)
-
-	body := make([]string, 0, contentHeight)
-	body = append(body, header, m.searchLine(contentWidth), "")
-	body = append(
-		body,
-		m.renderRows(contentWidth, max(contentHeight-whichKeyHeaderFooterRows, 1))...,
-	)
-	body = append(body, "", m.footer(contentWidth))
-
-	box = box.Width(width).Height(height)
-
-	return box.Render(strings.Join(body, "\n"))
-}
-
-func (m *Model) searchLine(width int) string {
-	prefix := m.dimStyle().Render("/")
-
-	query := m.query
-	if query == "" && !m.searching {
-		query = m.dimStyle().Render("press ctrl+f to filter")
-	}
-
-	return truncateStyledWidth(prefix+" "+query, width)
-}
-
-func (m *Model) renderRows(width int, height int) []string {
-	if m.loading {
-		return []string{m.dimStyle().Render("Loading key bindings...")}
-	}
-
-	if m.err != nil {
-		return []string{m.errorStyle().Render("Unable to load key bindings: " + m.err.Error())}
-	}
-
-	if len(m.filtered) == 0 {
-		return []string{m.dimStyle().Render("No matching key bindings")}
-	}
-
-	top := 0
-	if m.cursor >= height {
-		top = m.cursor - height + 1
-	}
-
-	lines := make([]string, 0, height)
-
-	for row := range height {
-		index := top + row
-		if index >= len(m.filtered) {
-			lines = append(lines, "")
-
-			continue
+	for i, binding := range bindings {
+		if binding.Table == "" {
+			binding.Table = fallback
 		}
 
-		lines = append(lines, m.renderRow(width, index, m.filtered[index]))
+		if binding.Description == "" {
+			binding.Description = binding.Command
+		}
+
+		out[i] = binding
 	}
 
-	return lines
+	return out
 }
 
-func (m *Model) renderRow(width int, index int, binding Binding) string {
-	keyWidth := whichKeyDefaultWidth
-	key := truncateStyledWidth(binding.Key, keyWidth)
-	key = lipgloss.NewStyle().Width(keyWidth).Render(key)
+func isCloseKey(key string) bool {
+	return key == "esc" || key == "ctrl+c" || key == "ctrl+o"
+}
 
-	descWidth := max(width-keyWidth-whichKeyDescSpacing, 1)
-	desc := truncateStyledWidth(binding.Description, descWidth)
+func isCopyModeTable(table string) bool {
+	return table == "copy-mode" || table == "copy-mode-vi"
+}
 
-	style := lipgloss.NewStyle()
-	if index == m.cursor {
-		style = style.
-			Foreground(lipgloss.Color("252")).
-			Background(lipgloss.Color(m.config.Theme.Selected))
-		key = m.keyStyle().Render(key)
-	} else {
-		key = m.keyStyle().Render(key)
-		desc = m.descStyle().Render(desc)
+func isMouseKey(key string) bool {
+	for _, token := range []string{"Mouse", "Wheel", "DoubleClick", "TripleClick", "SecondClick"} {
+		if strings.Contains(key, token) {
+			return true
+		}
 	}
 
-	return style.Width(width).Render(key + "  " + desc)
-}
-
-func (m *Model) footer(width int) string {
-	left := m.dimStyle().Render("enter run")
-	right := m.dimStyle().Render("esc close")
-
-	if len(m.filtered) > 0 {
-		left = m.dimStyle().Render(fmt.Sprintf("%d/%d", m.cursor+1, len(m.filtered)))
-	}
-
-	return layoutLine(left, right, width)
-}
-
-func (m *Model) titleStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(m.config.Theme.Primary)).Bold(true)
-}
-
-func (m *Model) keyStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(m.config.Theme.Secondary)).Bold(true)
-}
-
-func (m *Model) descStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
-}
-
-func (m *Model) dimStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(m.config.Theme.Muted))
-}
-
-func (m *Model) errorStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(m.config.Theme.Error))
-}
-
-func layoutLine(left string, right string, width int) string {
-	leftWidth := lipgloss.Width(left)
-
-	rightWidth := lipgloss.Width(right)
-	if leftWidth+rightWidth >= width {
-		return truncateStyledWidth(left, width)
-	}
-
-	return left + strings.Repeat(" ", width-leftWidth-rightWidth) + right
+	return false
 }
 
 func keySpecFromMsg(msg tea.KeyPressMsg) string {
@@ -477,24 +602,4 @@ func keySpecFromMsg(msg tea.KeyPressMsg) string {
 	}
 
 	return msg.String()
-}
-
-func normalizeKey(value string) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	value = strings.ReplaceAll(value, "c-", "ctrl+")
-
-	value = strings.ReplaceAll(value, "m-", "alt+")
-	if value == "space" {
-		return " "
-	}
-
-	return value
-}
-
-func truncateStyledWidth(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-
-	return ansi.Truncate(s, width, "")
 }

@@ -42,17 +42,16 @@ const (
 )
 
 const (
-	ansiReset                   = "\x1b[0m"
-	ansiBold                    = "\x1b[1m"
-	ansiDefaultName             = "\x1b[38;5;252m"
-	ansiDefaultSelected         = "\x1b[1;38;5;255;48;2;42;42;42m"
-	ansiDefaultSelectedBg       = "\x1b[48;2;42;42;42m"
-	ansiDefaultBorder           = "\x1b[38;2;58;61;69m"
-	ansiDefaultVerticalBorder   = ansiDefaultBorder + "│" + ansiReset
-	ansiDefaultMuted            = "\x1b[38;2;108;112;134m"
-	ansiDefaultPrompt           = "\x1b[1;38;5;252m"
-	ansiDefaultSelectedBar      = "\x1b[1;94;48;2;42;42;42m" + defaultSelectionBar + "\x1b[m"
-	ansiDefaultSelectedBarGlyph = "\x1b[1;94;48;2;42;42;42m▌\x1b[m"
+	ansiReset                 = "\x1b[0m"
+	ansiBold                  = "\x1b[1m"
+	ansiDefaultName           = "\x1b[38;5;252m"
+	ansiDefaultSelected       = "\x1b[1;38;5;255;48;2;42;42;42m"
+	ansiDefaultSelectedBg     = "\x1b[48;2;42;42;42m"
+	ansiDefaultBorder         = "\x1b[38;2;58;61;69m"
+	ansiDefaultVerticalBorder = ansiDefaultBorder + "│" + ansiReset
+	ansiDefaultMuted          = "\x1b[38;2;108;112;134m"
+	ansiDefaultPrompt         = "\x1b[1;38;5;252m"
+	ansiDefaultSelectedBar    = "\x1b[1;94;48;2;42;42;42m" + defaultSelectionBar + "\x1b[m"
 )
 
 const (
@@ -102,11 +101,8 @@ type sessionRowStyles struct {
 	fastDefaultTheme bool
 	name             lipgloss.Style
 	nameSeq          string
-	selectedName     lipgloss.Style
 	selectedNameSeq  string
 	selectedBar      string
-	selectedBarGlyph string
-	selectedPad      lipgloss.Style
 	selectedBgSeq    string
 	blankPrefix      string
 	blankLine        string
@@ -423,55 +419,6 @@ func (m *Model) renderLoadingState(width int) string {
 		Render(line)
 }
 
-func (m *Model) renderList(width int, height int) string {
-	layout := m.calcSessionLayout(width)
-
-	if height <= 0 {
-		return ""
-	}
-
-	styles := m.sessionRowStyles(layout)
-
-	var out strings.Builder
-	out.Grow((width + listBufferPadding) * height)
-
-	rowCount := 0
-
-	if m.popupStartup == popupStartupLoading || len(m.filtered) == 0 {
-		if m.loadingSessions || m.popupStartup == popupStartupLoading {
-			out.WriteString(m.renderLoadingState(width))
-		} else {
-			out.WriteString(m.renderEmptyState(width))
-		}
-
-		rowCount = 1
-	} else {
-		var values sessionFormatValues
-
-		visible := m.visibleListRows(height)
-
-		for _, listRow := range visible {
-			if rowCount > 0 {
-				out.WriteByte('\n')
-			}
-
-			m.writePopupListRow(&out, layout, styles, listRow, &values)
-
-			rowCount++
-		}
-	}
-
-	for ; rowCount < height; rowCount++ {
-		if out.Len() > 0 {
-			out.WriteByte('\n')
-		}
-
-		out.WriteString(styles.blankLine)
-	}
-
-	return out.String()
-}
-
 func (m *Model) writeListFramedSection(
 	out *strings.Builder,
 	width int,
@@ -651,14 +598,6 @@ func (m *Model) calcSessionLayout(width int) sessionTableLayout {
 	return layout
 }
 
-func (m *Model) renderSessionRow(
-	layout sessionTableLayout,
-	s session.Session,
-	selected bool,
-) string {
-	return m.renderSessionRowWithStyles(layout, m.sessionRowStyles(layout), s, selected)
-}
-
 func (m *Model) sessionRowStyles(layout sessionTableLayout) sessionRowStyles {
 	return rowStyles(m.config, layout.prefixWidth, layout.width)
 }
@@ -673,11 +612,8 @@ func rowStyles(cfg *config.Config, prefixWidth int, width int) sessionRowStyles 
 		return sessionRowStyles{
 			name:             lipgloss.Style{},
 			nameSeq:          ansiDefaultName,
-			selectedName:     lipgloss.Style{},
 			selectedNameSeq:  ansiDefaultSelected,
-			selectedPad:      lipgloss.Style{},
 			selectedBar:      ansiDefaultSelectedBar,
-			selectedBarGlyph: ansiDefaultSelectedBarGlyph,
 			selectedBgSeq:    ansiDefaultSelectedBg,
 			mutedStyle:       lipgloss.Style{},
 			selectedMuted:    lipgloss.Style{},
@@ -709,19 +645,12 @@ func rowStyles(cfg *config.Config, prefixWidth int, width int) sessionRowStyles 
 		fastDefaultTheme: false,
 		name:             nameStyle,
 		nameSeq:          extractStylePrefix(nameStyle),
-		selectedName:     selectedNameStyle,
 		selectedNameSeq:  extractStylePrefix(selectedNameStyle),
 		selectedBar: lipgloss.NewStyle().
 			Foreground(lipgloss.Color(shortcutKeyColor)).
 			Background(selectedBg).
 			Bold(true).
 			Render(defaultSelectionBar),
-		selectedBarGlyph: lipgloss.NewStyle().
-			Foreground(lipgloss.Color(shortcutKeyColor)).
-			Background(selectedBg).
-			Bold(true).
-			Render("▌"),
-		selectedPad:   selectedPad,
 		selectedBgSeq: extractStylePrefix(selectedPad),
 		blankPrefix:   blankPrefix,
 		blankLine:     blankLine,
@@ -758,21 +687,6 @@ func defaultMutedTheme(cfg *config.Config) bool {
 	return strings.EqualFold(cfg.Theme.Muted, "#6c7086")
 }
 
-func (m *Model) renderSessionRowWithStyles(
-	layout sessionTableLayout,
-	styles sessionRowStyles,
-	s session.Session,
-	selected bool,
-) string {
-	var values sessionFormatValues
-
-	var out strings.Builder
-	out.Grow(layout.width)
-	m.writeSessionRowWithStyles(&out, layout, styles, s, selected, &values)
-
-	return out.String()
-}
-
 func (m *Model) writeSessionRowWithStyles(
 	out *strings.Builder,
 	layout sessionTableLayout,
@@ -792,37 +706,6 @@ func (m *Model) writeSessionRowWithStyles(
 		selected,
 		values,
 	)
-}
-
-func (m *Model) FormatSessionRow(row session.Session) string {
-	layout := m.calcSessionLayout(max(m.contentWidth()-statusWidthInset, defaultSessionMinWidth))
-	return m.renderSessionRow(layout, row, false)
-}
-
-func (m *Model) FormatAgentRow(row session.Session, agent session.AgentSession) string {
-	layout := m.calcSessionLayout(max(m.contentWidth()-statusWidthInset, defaultSessionMinWidth))
-
-	var values sessionFormatValues
-
-	var out strings.Builder
-	out.Grow(layout.width)
-	m.writeFormattedSessionRow(
-		&out,
-		layout,
-		m.sessionRowStyles(layout),
-		row,
-		agent,
-		true,
-		false,
-		false,
-		&values,
-	)
-
-	return out.String()
-}
-
-func (m *Model) RenderView() string {
-	return m.viewContent()
 }
 
 func (m *Model) writeFormattedSessionRow(
@@ -995,7 +878,7 @@ func (m *Model) hasActiveAgentView(row session.Session, agent session.AgentSessi
 		if row.Origin == session.OriginSSH {
 			lastSwitch = m.state.GetLastRemoteSwitch(row.SemanticIdentity())
 		} else {
-			lastSwitch = m.state.GetLastSwitchIdentity(row.SemanticIdentity())
+			lastSwitch = m.state.GetLastSwitch(row.SemanticIdentity())
 		}
 
 		if lastSwitch >= agent.StatusSince.Unix() {

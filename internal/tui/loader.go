@@ -51,6 +51,8 @@ type sessionLoadResultMsg struct {
 	inbox             inbox.State
 	inboxLoaded       bool
 	inboxErr          error
+	inboxRevision     uint64
+	loadGeneration    uint64
 	agentGit          map[string]agentGitCacheEntry
 	customFieldCache  map[string]map[string]fields.CacheEntry
 	remoteCatalog     RemoteCatalog
@@ -65,13 +67,30 @@ type sessionLoadTiming struct {
 	agentParts AgentLoadTiming
 }
 
+type inboxDataLoadedMsg struct {
+	tasks          []task.Live
+	tasksLoaded    bool
+	tasksErr       error
+	work           []work.Item
+	workLoaded     bool
+	workErr        error
+	inbox          inbox.State
+	inboxLoaded    bool
+	inboxErr       error
+	inboxRevision  uint64
+	loadGeneration uint64
+}
+
 type refreshMsg struct{}
 
 func (m *Model) loadSessions() error {
+	m.sessionLoadGeneration++
 	result := loadSessionRows(m.operationContext(), m.config, m.deps, m.agentRelocations...)
 	result.remoteObservation = m.remoteCatalogObservation
 	result.agentObservation = m.agentSummaryObservation
 	result.moveObservation = m.tabMoveObservation
+	result.inboxRevision = m.inboxRevision
+	result.loadGeneration = m.sessionLoadGeneration
 
 	if result.catalogErr != nil && len(result.sessions) == 0 {
 		logTUILoadTransition(
@@ -117,6 +136,16 @@ func loadSessionRows(
 	deps Services,
 	moves ...agentRelocation,
 ) sessionLoadResultMsg {
+	return loadSessionRowsWithOptions(ctx, cfg, deps, inboxModeEnabled(cfg), moves...)
+}
+
+func loadSessionRowsWithOptions(
+	ctx context.Context,
+	cfg *config.Config,
+	deps Services,
+	includeInbox bool,
+	moves ...agentRelocation,
+) sessionLoadResultMsg {
 	var (
 		catalogResult   session.CatalogResult
 		catalogErr      error
@@ -134,9 +163,9 @@ func loadSessionRows(
 		inboxErr        error
 	)
 
-	tasksLoaded := inboxModeEnabled(cfg) && deps.Tasks != nil
-	inboxLoaded := inboxModeEnabled(cfg) && deps.Inbox != nil
-	workLoaded := inboxModeEnabled(cfg) && deps.Work != nil
+	tasksLoaded := includeInbox && deps.Tasks != nil
+	inboxLoaded := includeInbox && deps.Inbox != nil
+	workLoaded := includeInbox && deps.Work != nil
 
 	var (
 		loaders sync.WaitGroup
@@ -215,6 +244,8 @@ func loadSessionRows(
 			inbox:             inbox.State{Version: 0, Snoozes: nil, Unseen: nil},
 			inboxLoaded:       false,
 			inboxErr:          nil,
+			inboxRevision:     0,
+			loadGeneration:    0,
 			agentGit:          nil,
 			customFieldCache:  nil,
 			remoteCatalog:     RemoteCatalog{GeneratedAt: time.Time{}, Connections: nil},
@@ -250,6 +281,8 @@ func loadSessionRows(
 		inbox:             inboxState,
 		inboxLoaded:       inboxLoaded,
 		inboxErr:          inboxErr,
+		inboxRevision:     0,
+		loadGeneration:    0,
 		agentGit:          nil,
 		customFieldCache:  nil,
 		remoteCatalog:     remoteCatalog,
@@ -263,10 +296,11 @@ func loadInitialSessionRows(
 	ctx context.Context,
 	cfg *config.Config,
 	deps Services,
+	includeInbox bool,
 ) sessionLoadResultMsg {
 	deps.OriginBridge = nil
 
-	return loadSessionRows(ctx, cfg, deps)
+	return loadSessionRowsWithOptions(ctx, cfg, deps, includeInbox)
 }
 
 func applyAgentSummaries(
@@ -581,7 +615,12 @@ func (m *Model) applySessionRows(result sessionLoadResultMsg) []agentViewStateUp
 }
 
 func (m *Model) applyLoadedTasks(result sessionLoadResultMsg) {
-	if result.inboxLoaded {
+	staleLoad := result.loadGeneration != 0 && result.loadGeneration < m.sessionLoadGeneration
+	if staleLoad {
+		return
+	}
+
+	if result.inboxLoaded && result.inboxRevision == m.inboxRevision {
 		m.inboxErr = result.inboxErr
 		if result.inboxErr == nil {
 			m.inbox = result.inbox
@@ -940,11 +979,15 @@ func (m *Model) loadInitialSessionsCommand() tea.Cmd {
 	ctx := m.operationContext()
 	cfg := m.config
 	deps := m.deps
+	includeInbox := m.displayMode == displayModeInbox && inboxModeEnabled(cfg)
 	gitEnabled := m.agentGitEnabled()
 	cachePath := agentGitCachePath()
 	customFieldNames := m.customFieldNames()
+	m.sessionLoadGeneration++
+	loadGeneration := m.sessionLoadGeneration
 	remoteObservation := m.remoteCatalogObservation
 	agentObservation := m.agentSummaryObservation
+	inboxRevision := m.inboxRevision
 
 	return func() tea.Msg {
 		if !m.lifecycle.BeginWorker() {
@@ -952,22 +995,142 @@ func (m *Model) loadInitialSessionsCommand() tea.Cmd {
 		}
 		defer m.lifecycle.EndWorker()
 
-		result := loadInitialSessionRows(ctx, cfg, deps)
-		if finisher, ok := deps.Catalog.(InitialLoadFinisher); ok {
-			finisher.FinishInitialLoad()
+		var (
+			result           sessionLoadResultMsg
+			agentGit         map[string]agentGitCacheEntry
+			customFieldCache map[string]map[string]fields.CacheEntry
+			loaders          sync.WaitGroup
+		)
+
+		loaders.Go(func() {
+			result = loadInitialSessionRows(ctx, cfg, deps, includeInbox)
+			if finisher, ok := deps.Catalog.(InitialLoadFinisher); ok {
+				finisher.FinishInitialLoad()
+			}
+		})
+
+		if gitEnabled {
+			loaders.Go(func() {
+				agentGit = readAgentGitCache(cachePath)
+			})
 		}
+
+		if len(customFieldNames) > 0 {
+			loaders.Go(func() {
+				customFieldCache = readCustomFieldCaches(customFieldNames)
+			})
+		}
+
+		loaders.Wait()
 
 		result.remoteObservation = remoteObservation
-
 		result.agentObservation = agentObservation
-		if gitEnabled {
-			result.agentGit = readAgentGitCache(cachePath)
-		}
-
-		result.customFieldCache = readCustomFieldCaches(customFieldNames)
+		result.inboxRevision = inboxRevision
+		result.loadGeneration = loadGeneration
+		result.agentGit = agentGit
+		result.customFieldCache = customFieldCache
 
 		return result
 	}
+}
+
+func (m *Model) loadInboxDataCommand() tea.Cmd {
+	if !inboxModeEnabled(m.config) || m.inboxDataPending {
+		return nil
+	}
+
+	if m.deps.Tasks == nil && m.deps.Work == nil && m.deps.Inbox == nil {
+		return nil
+	}
+
+	m.inboxDataPending = true
+	ctx := m.operationContext()
+	deps := m.deps
+	inboxRevision := m.inboxRevision
+	loadGeneration := m.sessionLoadGeneration
+
+	return func() tea.Msg {
+		if !m.lifecycle.BeginWorker() {
+			return nil
+		}
+		defer m.lifecycle.EndWorker()
+
+		var (
+			msg     inboxDataLoadedMsg
+			loaders sync.WaitGroup
+		)
+
+		msg.inboxRevision = inboxRevision
+		msg.loadGeneration = loadGeneration
+
+		if deps.Tasks != nil {
+			msg.tasksLoaded = true
+
+			loaders.Go(func() {
+				msg.tasks, msg.tasksErr = deps.Tasks.LoadTasks(ctx)
+			})
+		}
+
+		if deps.Work != nil {
+			msg.workLoaded = true
+
+			loaders.Go(func() {
+				msg.work, msg.workErr = deps.Work.LoadWork(ctx)
+			})
+		}
+
+		if deps.Inbox != nil {
+			msg.inboxLoaded = true
+
+			loaders.Go(func() {
+				msg.inbox, msg.inboxErr = deps.Inbox.LoadInbox(ctx)
+			})
+		}
+
+		loaders.Wait()
+
+		return msg
+	}
+}
+
+func (m *Model) handleInboxDataLoaded(msg inboxDataLoadedMsg) tea.Cmd {
+	m.inboxDataPending = false
+
+	if msg.loadGeneration != m.sessionLoadGeneration {
+		return nil
+	}
+
+	if msg.inboxLoaded && msg.inboxRevision == m.inboxRevision {
+		m.inboxErr = msg.inboxErr
+		if msg.inboxErr == nil {
+			m.inbox = msg.inbox
+		}
+	}
+
+	if msg.workLoaded && msg.workErr == nil {
+		m.work = msg.work
+	}
+
+	if msg.tasksLoaded {
+		m.tasksErr = msg.tasksErr
+		if msg.tasksErr == nil {
+			m.tasks = msg.tasks
+		}
+	}
+
+	if m.displayMode == displayModeInbox {
+		selected := m.selectedSessionIdentity()
+		m.refreshDisplaySessions()
+		m.filterSessions()
+		m.restoreSelectedSession(selected)
+	}
+
+	return tea.Batch(
+		m.loadAgentGitCommand(),
+		m.syncTasksCommand(),
+		m.syncWorkCommand(),
+		m.taskRunTickCommand(false),
+	)
 }
 
 func (m *Model) loadOriginSessionsCommand() tea.Cmd {
@@ -1144,41 +1307,13 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 	}
 
 	if msg.catalogErr != nil && len(msg.sessions) == 0 {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadCatalog,
-			m.sessionLoadErr,
-			msg.catalogErr,
-			tuiLogOutcomeFailure,
-		)
-		m.sessionLoadErr = msg.catalogErr
-		m.setErrorStatusf("Failed to load sessions: %v", msg.catalogErr)
-		m.loadingSessions = false
-
-		return nil
+		return m.handleCatalogLoadFailure(msg.catalogErr)
 	}
 
-	if msg.catalogErr != nil {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadCatalog,
-			m.sessionLoadErr,
-			msg.catalogErr,
-			tuiLogOutcomeDegradation,
-		)
-		m.sessionLoadErr = msg.catalogErr
-	} else if m.sessionLoadErr != nil {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadCatalog,
-			m.sessionLoadErr,
-			nil,
-			tuiLogOutcomeDegradation,
-		)
-		m.sessionLoadErr = nil
-	}
+	m.recordCatalogLoadDegradation(msg.catalogErr)
 
-	cachedGit := m.loadingSessions && msg.agentGit != nil
+	wasLoading := m.loadingSessions
+	cachedGit := wasLoading && msg.agentGit != nil
 
 	m.seedCustomFieldCaches(msg.customFieldCache)
 
@@ -1199,6 +1334,10 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 		m.assignLoadedSessionKeys(msg.catalogErr == nil && msg.status != session.StatusPartial),
 	}
 
+	if wasLoading {
+		commands = append(commands, m.initialLoadFollowups(msg)...)
+	}
+
 	if msg.agentSummaryErr != nil && m.acceptsLoadedAgents(msg) {
 		m.agentSummaryErr = msg.agentSummaryErr
 		m.applyAgentSummaryStatus(msg.agentSummaryErr)
@@ -1208,13 +1347,91 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 	return tea.Batch(commands...)
 }
 
+func (m *Model) recordCatalogLoadDegradation(err error) {
+	if err != nil {
+		logTUILoadTransition(
+			m.operationContext(),
+			tuiOperationLoadCatalog,
+			m.sessionLoadErr,
+			err,
+			tuiLogOutcomeDegradation,
+		)
+		m.sessionLoadErr = err
+
+		return
+	}
+
+	if m.sessionLoadErr != nil {
+		logTUILoadTransition(
+			m.operationContext(),
+			tuiOperationLoadCatalog,
+			m.sessionLoadErr,
+			nil,
+			tuiLogOutcomeDegradation,
+		)
+		m.sessionLoadErr = nil
+	}
+}
+
+func (m *Model) handleCatalogLoadFailure(catalogErr error) tea.Cmd {
+	logTUILoadTransition(
+		m.operationContext(),
+		tuiOperationLoadCatalog,
+		m.sessionLoadErr,
+		catalogErr,
+		tuiLogOutcomeFailure,
+	)
+
+	wasLoading := m.loadingSessions
+	m.sessionLoadErr = catalogErr
+	m.setErrorStatusf("Failed to load sessions: %v", catalogErr)
+	m.loadingSessions = false
+
+	if !wasLoading {
+		return nil
+	}
+
+	cmds := m.startDeferredAgentWatchCommands()
+	if len(cmds) == 0 {
+		return nil
+	}
+
+	return tea.Batch(cmds...)
+}
+
+func (m *Model) startDeferredAgentWatchCommands() []tea.Cmd {
+	command := m.startAgentSummaryWatchCommand()
+	if command == nil {
+		return nil
+	}
+
+	return []tea.Cmd{command, m.waitAgentSummaryUpdateCommand()}
+}
+
+func (m *Model) initialLoadFollowups(msg sessionLoadResultMsg) []tea.Cmd {
+	var followups []tea.Cmd
+
+	if !msg.tasksLoaded && !msg.workLoaded && !msg.inboxLoaded {
+		if cmd := m.loadInboxDataCommand(); cmd != nil {
+			followups = append(followups, cmd)
+		}
+	}
+
+	followups = append(followups, m.startDeferredAgentWatchCommands()...)
+
+	return followups
+}
+
 func (m *Model) refreshSessions() tea.Cmd {
 	ctx := m.operationContext()
 	cfg := m.config
 	deps := m.deps
+	m.sessionLoadGeneration++
+	loadGeneration := m.sessionLoadGeneration
 	remoteObservation := m.remoteCatalogObservation
 	agentObservation := m.agentSummaryObservation
 	moveObservation := m.tabMoveObservation
+	inboxRevision := m.inboxRevision
 	moves := slices.Clone(m.agentRelocations)
 
 	m.loadingSessions = true
@@ -1231,6 +1448,8 @@ func (m *Model) refreshSessions() tea.Cmd {
 		result.remoteObservation = remoteObservation
 		result.agentObservation = agentObservation
 		result.moveObservation = moveObservation
+		result.inboxRevision = inboxRevision
+		result.loadGeneration = loadGeneration
 
 		return result
 	}

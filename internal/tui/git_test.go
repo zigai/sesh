@@ -72,6 +72,7 @@ func gitTestModel(t *testing.T) *Model {
 		t.Fatalf("NewPopupModel() error = %v", err)
 	}
 
+	model.displayMode = displayModeAgents
 	model.applySessionRows(
 		sessionLoadResultMsg{sessions: gitTestSessions(), status: session.StatusComplete},
 	)
@@ -585,6 +586,7 @@ func TestParseGitStatusCountsConflictsAndDirtyWorktree(t *testing.T) {
 		branch:    "main",
 		tracking:  gitTracking{ahead: 2, behind: 3, known: true},
 		dirty:     true,
+		hasHead:   true,
 		conflicts: 2,
 	}
 	if status != want {
@@ -592,7 +594,7 @@ func TestParseGitStatusCountsConflictsAndDirtyWorktree(t *testing.T) {
 	}
 
 	clean := parseGitStatus("# branch.oid 0123\n# branch.head (detached)")
-	if clean != (gitStatus{}) {
+	if clean != (gitStatus{hasHead: true}) {
 		t.Fatalf("clean detached status = %+v, want no branch, tracking or changes", clean)
 	}
 }

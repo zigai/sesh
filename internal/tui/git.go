@@ -49,6 +49,7 @@ type gitStatus struct {
 	branch    string
 	tracking  gitTracking
 	dirty     bool
+	hasHead   bool
 	conflicts int
 }
 
@@ -107,9 +108,12 @@ func scanGitMetadata(
 	group.Wait()
 
 	worktrees := make([]string, 0, len(locations))
+	commonDirs := make(map[string]string, len(locations))
+
 	for _, location := range locations {
 		if location.worktree != "" {
 			worktrees = append(worktrees, location.worktree)
+			commonDirs[location.worktree] = location.commonDir
 		}
 	}
 
@@ -119,8 +123,10 @@ func scanGitMetadata(
 	stateFailures := make([]error, len(worktrees))
 
 	for index, worktree := range worktrees {
+		commonDir := commonDirs[worktree]
+
 		group.Go(
-			func() { states[index], stateFailures[index] = runner.readWorktree(ctx, worktree) },
+			func() { states[index], stateFailures[index] = runner.readWorktree(ctx, worktree, commonDir) },
 		)
 	}
 
@@ -218,7 +224,11 @@ func (r gitRunner) locate(ctx context.Context, directory string) (gitLocation, e
 	return gitLocation{worktree: paths[0], gitDir: paths[1], commonDir: paths[2]}, nil
 }
 
-func (r gitRunner) readWorktree(ctx context.Context, worktree string) (gitWorktreeState, error) {
+func (r gitRunner) readWorktree(
+	ctx context.Context,
+	worktree string,
+	commonDir string,
+) (gitWorktreeState, error) {
 	var (
 		state    gitWorktreeState
 		failures [5]error
@@ -226,13 +236,44 @@ func (r gitRunner) readWorktree(ctx context.Context, worktree string) (gitWorktr
 	)
 
 	group.Go(func() { state.status, failures[0] = r.status(ctx, worktree) })
-	group.Go(func() { state.changes, failures[1] = r.changes(ctx, worktree) })
 	group.Go(func() { state.hasRemote, failures[2] = r.hasRemote(ctx, worktree) })
-	group.Go(func() { state.stash, failures[3] = r.stashCount(ctx, worktree) })
-	group.Go(func() { state.unmerged, failures[4] = r.unmerged(ctx, worktree) })
+
+	if hasStashFile(commonDir) {
+		group.Go(func() { state.stash, failures[3] = r.stashCount(ctx, worktree) })
+	}
+
 	group.Wait()
 
+	var follow sync.WaitGroup
+
+	switch {
+	case state.status.dirty:
+		follow.Go(func() { state.changes, failures[1] = r.changes(ctx, worktree) })
+	case state.status.hasHead:
+		state.changes = "+0 -0"
+	}
+
+	if state.hasRemote {
+		follow.Go(func() { state.unmerged, failures[4] = r.unmerged(ctx, worktree) })
+	}
+
+	follow.Wait()
+
 	return state, firstError(failures[:]...)
+}
+
+func hasStashFile(commonDir string) bool {
+	if commonDir == "" {
+		return true
+	}
+
+	if _, err := os.Stat(filepath.Join(commonDir, "refs", "stash")); err == nil {
+		return true
+	}
+
+	_, err := os.Stat(filepath.Join(commonDir, "logs", "refs", "stash"))
+
+	return err == nil
 }
 
 func (r gitRunner) status(ctx context.Context, worktree string) (gitStatus, error) {
@@ -269,6 +310,10 @@ func parseGitStatus(output string) gitStatus {
 
 		key, value, _ := strings.Cut(header, " ")
 		switch key {
+		case "branch.oid":
+			if value != "" && value != "(initial)" {
+				status.hasHead = true
+			}
 		case "branch.head":
 			if value != "(detached)" {
 				status.branch = value

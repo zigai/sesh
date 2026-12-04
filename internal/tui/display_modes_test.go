@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
 )
@@ -326,7 +328,13 @@ func TestCycleDisplayModeStaysOpenWhenPersistenceFails(t *testing.T) {
 		)
 	}
 
-	model = updateTestModel(t, model, cmd())
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok && len(batch) > 0 {
+		msg = batch[0]()
+	}
+
+	model = updateTestModel(t, model, msg)
+
 	if model.statusLevel != statusError {
 		t.Fatalf("failed persistence status = %v, want error", model.statusLevel)
 	}

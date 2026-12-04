@@ -1,7 +1,6 @@
 package work
 
 import (
-	"reflect"
 	"slices"
 	"time"
 )
@@ -52,10 +51,25 @@ func (s *State) Observe(sightings []Sighting, now time.Time, checkout Checkout) 
 }
 
 func (s *State) changedBy(sightings []Sighting, now time.Time) bool {
-	probe := *s
-	probe.Items = slices.Clone(s.Items)
+	noopCheckout := func(string) (string, string) { return "", "" }
 
-	return probe.Observe(sightings, now, func(string) (string, string) { return "", "" })
+	for _, seen := range sightings {
+		if seen.Conversation == "" || len(seen.Resume) == 0 || seen.Directory == "" {
+			continue
+		}
+
+		index := s.match(seen)
+		if index < 0 {
+			return true
+		}
+
+		updated := apply(s.Items[index], seen, now, noopCheckout)
+		if !same(updated, s.Items[index]) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (s *State) match(seen Sighting) int {
@@ -125,17 +139,48 @@ func reopenedBy(item Item, seen Sighting) bool {
 }
 
 func same(a Item, b Item) bool {
-	return reflect.DeepEqual(withoutEmptySlices(a), withoutEmptySlices(b))
+	return sameMetadata(a, b) &&
+		sameLocation(a, b) &&
+		sameTimestamps(a, b) &&
+		slices.Equal(a.Resume, b.Resume) &&
+		slices.EqualFunc(a.PRs, b.PRs, samePRLink)
 }
 
-func withoutEmptySlices(item Item) Item {
-	if len(item.Resume) == 0 {
-		item.Resume = nil
-	}
+func sameMetadata(a Item, b Item) bool {
+	return a.ID == b.ID &&
+		a.Harness == b.Harness &&
+		a.Conversation == b.Conversation &&
+		a.SessionPath == b.SessionPath &&
+		a.Title == b.Title &&
+		a.FinishedBy == b.FinishedBy
+}
 
-	if len(item.PRs) == 0 {
-		item.PRs = nil
-	}
+func sameLocation(a Item, b Item) bool {
+	return a.Directory == b.Directory &&
+		a.Project == b.Project &&
+		a.Branch == b.Branch &&
+		a.Task == b.Task &&
+		a.Server == b.Server &&
+		a.Pane == b.Pane &&
+		a.PanePID == b.PanePID
+}
 
-	return item
+func sameTimestamps(a Item, b Item) bool {
+	return a.CreatedAtUnix == b.CreatedAtUnix &&
+		a.TurnAtUnix == b.TurnAtUnix &&
+		a.PromptAtUnix == b.PromptAtUnix &&
+		a.PinnedAtUnix == b.PinnedAtUnix &&
+		a.FinishedAtUnix == b.FinishedAtUnix &&
+		a.ReopenedAtUnix == b.ReopenedAtUnix &&
+		a.UnseenAtUnix == b.UnseenAtUnix
+}
+
+func samePRLink(a PRLink, b PRLink) bool {
+	return a.Number == b.Number &&
+		a.State == b.State &&
+		a.URL == b.URL &&
+		a.Source == b.Source &&
+		a.CreatedAtUnix == b.CreatedAtUnix &&
+		a.EndedAtUnix == b.EndedAtUnix &&
+		slices.Equal(a.Issues, b.Issues)
 }

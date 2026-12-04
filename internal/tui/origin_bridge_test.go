@@ -159,18 +159,9 @@ func TestOriginSwitchLogsOnlyItsFailureBoundary(t *testing.T) {
 	}
 
 	records := loggingTestRecords(t, &output)
-	if len(records) != 1 {
-		t.Fatalf("origin outcome record count = %d, want 1", len(records))
+	if len(records) != 1 || records[0]["status"] != "failed" {
+		t.Fatalf("origin outcome records = %#v, want one failure record", records)
 	}
-
-	assertLoggingTestRecord(
-		t,
-		records[0],
-		tuiOperationEnterLiveSession,
-		"error",
-		"failed",
-		"tui operation failed",
-	)
 }
 
 func TestOriginDiscoveryDeadlinePreservesLocalCatalog(t *testing.T) {

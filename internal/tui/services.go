@@ -129,6 +129,10 @@ type WorkSource interface {
 	SyncWork(ctx context.Context) (bool, error)
 }
 
+type RemoteOpener interface {
+	OpenRemote(ctx context.Context, connectionID string, target string) error
+}
+
 type Services struct {
 	Catalog          CatalogSource
 	Detector         TmuxDetector
@@ -144,6 +148,7 @@ type Services struct {
 	Remote           RemoteCatalogSource
 	RemoteWatcher    RemoteCatalogWatcher
 	RemoteAttach     RemoteAttacher
+	RemoteOpen       RemoteOpener
 	OriginBridge     OriginBridgeService
 	WorkingDirectory WorkingDirectoryService
 	State            StateStore

@@ -44,7 +44,7 @@ func (m *Model) handleDisplayActionKeys(
 			m.clearStatus()
 
 			return func() (tea.Model, tea.Cmd) {
-				cmd := m.saveDisplayStateCommand()
+				cmd := m.cycleDisplayModeCommand()
 
 				return m, cmd
 			}, true
@@ -54,6 +54,12 @@ func (m *Model) handleDisplayActionKeys(
 	case bubbleskey.Matches(pressed, keys.agentSort):
 		if m.cycleAgentSort() {
 			m.clearStatus()
+
+			return func() (tea.Model, tea.Cmd) {
+				tickCmd := m.agentPositionTickCommand()
+
+				return m, tickCmd
+			}, true
 		}
 
 		return func() (tea.Model, tea.Cmd) { return m, nil }, true
@@ -74,6 +80,28 @@ func (m *Model) handleDisplayActionKeys(
 	default:
 		return nil, false
 	}
+}
+
+func (m *Model) cycleDisplayModeCommand() tea.Cmd {
+	candidates := []tea.Cmd{
+		m.saveDisplayStateCommand(),
+		m.loadAgentGitCommand(),
+		m.syncWorkCommand(),
+		m.agentPositionTickCommand(),
+	}
+
+	commands := make([]tea.Cmd, 0, len(candidates))
+	for _, cmd := range candidates {
+		if cmd != nil {
+			commands = append(commands, cmd)
+		}
+	}
+
+	if len(commands) == 1 {
+		return commands[0]
+	}
+
+	return tea.Batch(commands...)
 }
 
 func (m *Model) saveDisplayStateCommand() tea.Cmd {

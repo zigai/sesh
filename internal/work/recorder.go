@@ -4,6 +4,7 @@ package work
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,11 @@ import (
 	"github.com/zigai/sesh/internal/task"
 )
 
+type transcriptStamp struct {
+	size    int64
+	modTime int64
+}
+
 type Recorder struct {
 	store Store
 	panes Panes
@@ -26,6 +32,7 @@ type Recorder struct {
 	mu                 sync.Mutex
 	known              State
 	taskByConversation map[string]string
+	historyTried       map[string]transcriptStamp
 }
 
 type Panes func(context.Context) (task.PaneTasks, error)
@@ -37,6 +44,7 @@ func NewRecorder(store Store, panes Panes) *Recorder {
 		server:             "",
 		known:              emptyState(),
 		taskByConversation: map[string]string{},
+		historyTried:       map[string]transcriptStamp{},
 	}
 }
 
@@ -67,7 +75,7 @@ func (r *Recorder) Record(ctx context.Context, sessions []aht.Session) error {
 		kept = append(kept, seen)
 	}
 
-	titled := withHistory(ctx, kept, r.known)
+	titled := r.withHistory(ctx, kept, r.known)
 
 	state, err := r.store.Update(ctx, func(state *State) error {
 		state.Observe(
@@ -115,7 +123,7 @@ func (r *Recorder) sightings(sessions []aht.Session) []Sighting {
 	return sightings
 }
 
-func withHistory(ctx context.Context, sightings []Sighting, known State) []Sighting {
+func (r *Recorder) withHistory(ctx context.Context, sightings []Sighting, known State) []Sighting {
 	complete := make(map[string]bool, len(known.Items))
 
 	for _, item := range known.Items {
@@ -124,37 +132,83 @@ func withHistory(ctx context.Context, sightings []Sighting, known State) []Sight
 		}
 	}
 
-	for index, seen := range sightings {
-		if complete[seen.Harness+"\x00"+seen.Conversation] || seen.SessionPath == "" {
-			continue
-		}
+	if r.historyTried == nil {
+		r.historyTried = make(map[string]transcriptStamp)
+	}
 
-		catalog := history.Catalog{
-			Sources: []history.Source{
-				{Harness: registry.Harness(seen.Harness), Path: seen.SessionPath},
-			},
-			IndexPath: "",
-			Progress:  nil,
-		}
-
-		var query history.ListQuery
-
-		query.Limit = 1
-
-		listed, err := catalog.List(ctx, query)
-		if err != nil || len(listed.Matches) == 0 {
-			continue
-		}
-
-		conversation := listed.Matches[0].Conversation
-		sightings[index].Title = conversationTitle(conversation)
-
-		if seen.Project == "" {
-			sightings[index].Project = conversation.ProjectRoot
-		}
+	for index := range sightings {
+		r.enrichSightingHistory(ctx, &sightings[index], complete)
 	}
 
 	return sightings
+}
+
+func (r *Recorder) enrichSightingHistory(
+	ctx context.Context,
+	seen *Sighting,
+	complete map[string]bool,
+) {
+	key := seen.Harness + "\x00" + seen.Conversation
+	if complete[key] || seen.SessionPath == "" {
+		return
+	}
+
+	stamp, haveStamp := statTranscript(seen.SessionPath)
+	if haveStamp && r.historyTried[key] == stamp {
+		return
+	}
+
+	conversation, ok := lookupTranscriptConversation(ctx, seen.Harness, seen.SessionPath)
+	if !ok {
+		if haveStamp {
+			r.historyTried[key] = stamp
+		}
+
+		return
+	}
+
+	seen.Title = conversationTitle(conversation)
+	if seen.Project == "" {
+		seen.Project = conversation.ProjectRoot
+	}
+
+	if haveStamp && (seen.Title == "" || seen.Project == "") {
+		r.historyTried[key] = stamp
+	}
+}
+
+func lookupTranscriptConversation(
+	ctx context.Context,
+	harness string,
+	sessionPath string,
+) (history.Conversation, bool) {
+	catalog := history.Catalog{
+		Sources: []history.Source{
+			{Harness: registry.Harness(harness), Path: sessionPath},
+		},
+		IndexPath: "",
+		Progress:  nil,
+	}
+
+	var query history.ListQuery
+
+	query.Limit = 1
+
+	listed, err := catalog.List(ctx, query)
+	if err != nil || len(listed.Matches) == 0 {
+		return history.Conversation{}, false
+	}
+
+	return listed.Matches[0].Conversation, true
+}
+
+func statTranscript(path string) (transcriptStamp, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return transcriptStamp{}, false
+	}
+
+	return transcriptStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}, true
 }
 
 func conversationTitle(conversation history.Conversation) string {

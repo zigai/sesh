@@ -202,7 +202,7 @@ func TestEnterLiveSessionWithActiveAgentRecordsViewedState(t *testing.T) {
 		t.Fatal("live session enter did not record active agent pane viewed state")
 	}
 
-	if got := model.state.GetLastSwitchIdentity(identity); got == 0 {
+	if got := model.state.GetLastSwitch(identity); got == 0 {
 		t.Fatal("live session enter did not record the session switch")
 	}
 }
@@ -718,7 +718,7 @@ func TestDeleteSavedRowRemovesState(t *testing.T) {
 	model.filtered = model.sessions
 
 	identity := model.filtered[0].SemanticIdentity()
-	model.state.RecordSwitchIdentity(identity)
+	model.state.RecordSwitch(identity)
 
 	deleted := ""
 
@@ -745,7 +745,7 @@ func TestDeleteSavedRowRemovesState(t *testing.T) {
 		t.Fatalf("DeleteSavedSession() name = %q, want archive", deleted)
 	}
 
-	if model.state.GetLastSwitchIdentity(identity) != 0 {
+	if model.state.GetLastSwitch(identity) != 0 {
 		t.Fatal("archive switch history was not removed")
 	}
 }
@@ -756,7 +756,7 @@ func TestDeleteLiveDetachedRowKillsAndDeletesSavedRecord(t *testing.T) {
 	model.filtered = model.sessions
 
 	identity := model.filtered[0].SemanticIdentity()
-	model.state.RecordSwitchIdentity(identity)
+	model.state.RecordSwitch(identity)
 
 	killed := ""
 	deleted := ""
@@ -784,7 +784,7 @@ func TestDeleteLiveDetachedRowKillsAndDeletesSavedRecord(t *testing.T) {
 		t.Fatalf("DeleteSavedSession() name = %q, want dev", deleted)
 	}
 
-	if model.state.GetLastSwitchIdentity(identity) != 0 {
+	if model.state.GetLastSwitch(identity) != 0 {
 		t.Fatal("dev switch history was not removed")
 	}
 }

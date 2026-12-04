@@ -21,10 +21,22 @@ type agentGitResultMsg struct {
 }
 
 func (m *Model) agentGitEnabled() bool {
+	if m.mode != modePopup || !agentSummariesEnabled(m.config, m.deps) {
+		return false
+	}
+
 	definition, _ := providers.DefinitionFor(providers.Git)
 
-	return m.mode == modePopup && agentSummariesEnabled(m.config, m.deps) &&
-		m.sessionFormats.agentRowsUseAny(definition.Fields...)
+	switch m.displayMode {
+	case displayModeAgents:
+		return m.sessionFormats.agentsAgent.UsesAny(definition.Fields...)
+	case displayModeInbox:
+		return m.sessionFormats.inbox && m.sessionFormats.inboxAgent.UsesAny(definition.Fields...)
+	case displayModeSesh:
+		return m.sessionFormats.seshSession.UsesAny(definition.Fields...)
+	default:
+		return m.sessionFormats.seshSession.UsesAny(definition.Fields...)
+	}
 }
 
 func (m *Model) agentGitTickCommand() tea.Cmd {
@@ -192,11 +204,31 @@ func (m *Model) agentGitDirectories() []string {
 		}
 	}
 
-	directories = append(directories, m.unfinishedWorkDirectories()...)
+	if m.displayMode == displayModeInbox {
+		directories = append(directories, m.inboxVisibleGitDirectories()...)
+	}
 
 	slices.Sort(directories)
 
 	return slices.Compact(directories)
+}
+
+func (m *Model) inboxVisibleGitDirectories() []string {
+	var directories []string
+
+	for _, row := range m.displaySessions {
+		for _, agent := range row.Agents {
+			if agent.Host != "" {
+				continue
+			}
+
+			if directory := agentGitDirectory(agent); directory != "" {
+				directories = append(directories, directory)
+			}
+		}
+	}
+
+	return directories
 }
 
 func agentGitDirectory(agent session.AgentSession) string {

@@ -504,6 +504,7 @@ func (m *Model) handleInboxUpdated(msg inboxUpdatedMsg) {
 	}
 
 	m.inbox = msg.state
+	m.inboxRevision++
 	selected := m.selectedSessionIdentity()
 
 	m.refreshDisplaySessions()

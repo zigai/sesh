@@ -958,3 +958,97 @@ func testBindings(cfg *config.Config) []action.Binding {
 
 	return bindings
 }
+
+func (m *Model) renderList(width int, height int) string {
+	layout := m.calcSessionLayout(width)
+
+	if height <= 0 {
+		return ""
+	}
+
+	styles := m.sessionRowStyles(layout)
+
+	var out strings.Builder
+	out.Grow((width + listBufferPadding) * height)
+
+	rowCount := 0
+
+	if m.popupStartup == popupStartupLoading || len(m.filtered) == 0 {
+		if m.loadingSessions || m.popupStartup == popupStartupLoading {
+			out.WriteString(m.renderLoadingState(width))
+		} else {
+			out.WriteString(m.renderEmptyState(width))
+		}
+
+		rowCount = 1
+	} else {
+		var values sessionFormatValues
+
+		visible := m.visibleListRows(height)
+
+		for _, listRow := range visible {
+			if rowCount > 0 {
+				out.WriteByte('\n')
+			}
+
+			m.writePopupListRow(&out, layout, styles, listRow, &values)
+
+			rowCount++
+		}
+	}
+
+	for ; rowCount < height; rowCount++ {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+
+		out.WriteString(styles.blankLine)
+	}
+
+	return out.String()
+}
+
+func (m *Model) renderSessionRow(
+	layout sessionTableLayout,
+	s session.Session,
+	selected bool,
+) string {
+	var values sessionFormatValues
+
+	var out strings.Builder
+	out.Grow(layout.width)
+	m.writeSessionRowWithStyles(&out, layout, m.sessionRowStyles(layout), s, selected, &values)
+
+	return out.String()
+}
+
+func (m *Model) FormatSessionRow(row session.Session) string {
+	layout := m.calcSessionLayout(max(m.contentWidth()-statusWidthInset, defaultSessionMinWidth))
+	return m.renderSessionRow(layout, row, false)
+}
+
+func (m *Model) FormatAgentRow(row session.Session, agent session.AgentSession) string {
+	layout := m.calcSessionLayout(max(m.contentWidth()-statusWidthInset, defaultSessionMinWidth))
+
+	var values sessionFormatValues
+
+	var out strings.Builder
+	out.Grow(layout.width)
+	m.writeFormattedSessionRow(
+		&out,
+		layout,
+		m.sessionRowStyles(layout),
+		row,
+		agent,
+		true,
+		false,
+		false,
+		&values,
+	)
+
+	return out.String()
+}
+
+func (m *Model) RenderView() string {
+	return m.viewContent()
+}

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -10,11 +9,6 @@ import (
 
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
-)
-
-const (
-	pickerEvidenceWriteEnvironment = "SESH_WRITE_TUI_EVIDENCE"
-	pickerEvidenceDirectory        = "../../.agents/tui-evidence"
 )
 
 func TestPickerRichAgentVisualContract(t *testing.T) {
@@ -91,61 +85,6 @@ func TestPickerRichAgentDialogsPreserveUnderlyingVisualContract(t *testing.T) {
 	confirm := viewString(model.View())
 	assertVisualViewport(t, confirm, 80, 24)
 	assertVisualText(t, stripANSI(confirm), "Confirm", "Kill session", "Yes", "No")
-}
-
-func TestWritePickerVisualEvidence(t *testing.T) {
-	if os.Getenv(pickerEvidenceWriteEnvironment) != "1" {
-		t.Skip("set " + pickerEvidenceWriteEnvironment + "=1 to write ANSI evidence")
-	}
-
-	if err := os.MkdirAll(pickerEvidenceDirectory, 0o700); err != nil {
-		t.Fatalf("create evidence directory: %v", err)
-	}
-
-	root, err := os.OpenRoot(pickerEvidenceDirectory)
-	if err != nil {
-		t.Fatalf("open evidence directory: %v", err)
-	}
-
-	t.Cleanup(func() {
-		if closeErr := root.Close(); closeErr != nil {
-			t.Errorf("close evidence directory: %v", closeErr)
-		}
-	})
-
-	model := newRichAgentVisualModel(t)
-	fixtures := []struct {
-		name    string
-		width   int
-		height  int
-		confirm bool
-		help    bool
-	}{
-		{name: "picker-agents-160x45.ansi", width: 160, height: 45},
-		{name: "picker-agents-80x24.ansi", width: 80, height: 24},
-		{name: "picker-help-80x24.ansi", width: 80, height: 24, help: true},
-		{name: "picker-kill-80x24.ansi", width: 80, height: 24, confirm: true},
-	}
-
-	for _, fixture := range fixtures {
-		model.width = fixture.width
-		model.height = fixture.height
-		model.closeActionDialog()
-
-		if fixture.confirm {
-			openTestKillConfirm(model)
-		}
-
-		model.showHelp = fixture.help
-
-		if err := root.WriteFile(
-			fixture.name,
-			[]byte(viewString(model.View())),
-			0o600,
-		); err != nil {
-			t.Fatalf("write %s: %v", fixture.name, err)
-		}
-	}
 }
 
 func newRichAgentVisualModel(t *testing.T) *Model {

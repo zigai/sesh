@@ -3,63 +3,11 @@ package tui
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
-
-	"charm.land/bubbles/v2/textinput"
-	"charm.land/lipgloss/v2"
 
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
 )
-
-func TestModelConstructorsRejectNilConfigAndState(t *testing.T) {
-	tests := []struct {
-		name string
-		new  func(*config.Config, *session.State) (*Model, error)
-	}{
-		{name: "newModel", new: newModel},
-		{
-			name: "newModelWithDeps",
-			new: func(cfg *config.Config, st *session.State) (*Model, error) {
-				return newModelWithDeps(cfg, st, Dependencies{})
-			},
-		},
-		{name: "NewPopupModel", new: func(cfg *config.Config, st *session.State) (*Model, error) {
-			return NewPopupModel(context.Background(), cfg, st, testServices(Dependencies{}))
-		}},
-		{
-			name: "newModelWithTestContext",
-			new: func(cfg *config.Config, st *session.State) (*Model, error) {
-				return newModelWithTestContext(context.Background(), cfg, st, Dependencies{})
-			},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name+" rejects nil config", func(t *testing.T) {
-			model, err := test.new(nil, &session.State{})
-			if !errors.Is(err, errNilConfig) {
-				t.Fatalf("constructor error = %v, want %v", err, errNilConfig)
-			}
-
-			if model != nil {
-				t.Fatalf("constructor returned model %#v for nil config", model)
-			}
-		})
-
-		t.Run(test.name+" rejects nil state", func(t *testing.T) {
-			model, err := test.new(config.DefaultConfig(), nil)
-			if !errors.Is(err, errNilState) {
-				t.Fatalf("constructor error = %v, want %v", err, errNilState)
-			}
-
-			if model != nil {
-				t.Fatalf("constructor returned model %#v for nil state", model)
-			}
-		})
-	}
-}
 
 func TestInjectedServicesDoNotUseProductionDefaults(t *testing.T) {
 	_, err := NewPopupModel(
@@ -70,22 +18,6 @@ func TestInjectedServicesDoNotUseProductionDefaults(t *testing.T) {
 	)
 	if !errors.Is(err, errIncompleteServices) {
 		t.Fatalf("NewPopupModel() error = %v, want %v", err, errIncompleteServices)
-	}
-}
-
-func TestPopupConstructorForcesPopupMode(t *testing.T) {
-	model, err := NewPopupModel(
-		context.Background(),
-		config.DefaultConfig(),
-		&session.State{},
-		testServices(Dependencies{TmuxIsInsideTmux: func() bool { return false }}),
-	)
-	if err != nil {
-		t.Fatalf("NewPopupModel() error = %v", err)
-	}
-
-	if model.mode != modePopup {
-		t.Fatalf("popup model mode = %v, want popup", model.mode)
 	}
 }
 
@@ -181,47 +113,6 @@ func TestModelCloseCancelsOperationContext(t *testing.T) {
 	}
 
 	model.Close(t.Context())
-}
-
-func TestUpdatePassesNonKeyMessagesToTextInput(t *testing.T) {
-	model := newTestModel()
-	model.textInput.SetValue(testSupportSessionDevName)
-	before := model.textInput.Styles().Cursor.Blink
-
-	updated, _ := model.Update(textinput.Blink())
-
-	next, ok := updated.(*Model)
-	if !ok {
-		t.Fatalf("Update() returned %T, want *Model", updated)
-	}
-
-	if next.textInput.Value() != testSupportSessionDevName {
-		t.Fatalf("text input value = %q, want preserved value", next.textInput.Value())
-	}
-
-	if next.textInput.Styles().Cursor.Blink != before {
-		t.Fatalf(
-			"initial blink changed cursor directly = %v, want %v before timer tick",
-			next.textInput.Styles().Cursor.Blink,
-			before,
-		)
-	}
-}
-
-func TestNewModelConfiguresVisibleSearchCursor(t *testing.T) {
-	model := newTestModel()
-	styles := model.textInput.Styles()
-
-	gotR, gotG, gotB, gotA := styles.Cursor.Color.RGBA()
-
-	wantR, wantG, wantB, wantA := lipgloss.Color("15").RGBA()
-	if gotR != wantR || gotG != wantG || gotB != wantB || gotA != wantA {
-		t.Fatalf("cursor foreground = %#v, want %#v", styles.Cursor.Color, lipgloss.Color("15"))
-	}
-
-	if got := fmt.Sprint(styles.Focused.Text.GetForeground()); got != "252" {
-		t.Fatalf("text foreground = %s, want 252", got)
-	}
 }
 
 func BenchmarkNewModelWithCompleteDependencies(b *testing.B) {

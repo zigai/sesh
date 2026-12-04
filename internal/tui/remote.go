@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	RemoteHealthOK       = "ok"
 	RemoteHealthDegraded = "degraded"
 	RemoteHealthUnknown  = "unknown"
 )

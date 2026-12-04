@@ -962,7 +962,28 @@ func TestInboxTriesAnUnreadableReportAgainOnlyAfterTheNextTurn(t *testing.T) {
 	}
 }
 
-func TestInboxDoesNotReadTheReportsOfRemoteAgents(t *testing.T) {
+type fakeRemoteOpener struct {
+	calls []struct {
+		connectionID string
+		target       string
+	}
+	err error
+}
+
+func (opener *fakeRemoteOpener) OpenRemote(
+	_ context.Context,
+	connectionID string,
+	target string,
+) error {
+	opener.calls = append(opener.calls, struct {
+		connectionID string
+		target       string
+	}{connectionID: connectionID, target: target})
+
+	return opener.err
+}
+
+func TestInboxReadsAndOpensRemoteAgentEvidence(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Remote.Enabled = true
 	cfg.Remote.Connections = []config.RemoteConnectionConfig{
@@ -996,12 +1017,57 @@ func TestInboxDoesNotReadTheReportsOfRemoteAgents(t *testing.T) {
 	model.displayMode = displayModeInbox
 	refreshInbox(model)
 
-	reports := &fakeReports{reports: nil}
+	reports := &fakeReports{reports: map[string]string{
+		remoteAgent.SessionID: "Done.\n\n**Evidence**\n- `shots/proof.png`\n",
+	}}
+	opener := &fakeRemoteOpener{}
 	model.deps.Evidence = reports
+	model.deps.RemoteOpen = opener
 	loadEvidence(t, model)
 
-	if len(reports.reads) != 0 {
-		t.Fatalf("reports read = %v, want none for another machine's agent", reports.reads)
+	if !slices.Equal(reports.reads, []string{remoteAgent.SessionID}) {
+		t.Fatalf("reports read = %v, want remote agent report read once", reports.reads)
+	}
+
+	selectInboxRow(t, model, "there")
+	runHandler(t, model, model.invokeAction(action.InboxEvidence.ID, action.Values{}))
+
+	if model.menu == nil || len(model.menu.entries) != 1 {
+		t.Fatalf("evidence menu = %+v, want 1 remote item", model.menu)
+	}
+
+	_, cmd := model.menu.entries[0].run()
+	if cmd == nil {
+		t.Fatal("opening remote evidence returned nil command")
+	}
+
+	updateTestModel(t, model, cmd())
+
+	wantTarget := remoteAgent.CWD + "/shots/proof.png"
+	if len(opener.calls) != 1 || opener.calls[0].connectionID != inboxTestHost ||
+		opener.calls[0].target != wantTarget {
+		t.Fatalf(
+			"remote opener calls = %+v, want (%q, %q)",
+			opener.calls,
+			inboxTestHost,
+			wantTarget,
+		)
+	}
+}
+
+func TestInboxSkipsRemoteEvidenceWhenRemoteDisabled(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Remote.Enabled = false
+
+	remoteAgent := inboxTestAgent("there", "%1", session.AgentStatusIdle, time.Now())
+	remoteAgent.Host = inboxTestHost
+	remoteAgent.SessionPath = "/history/there.jsonl"
+
+	model := newInboxTestModel(t, nil, []session.AgentSession{remoteAgent})
+	model.config = cfg
+
+	if model.evidenceWanted(remoteAgent) {
+		t.Fatal("evidenceWanted() = true for remote agent while remote is disabled")
 	}
 }
 

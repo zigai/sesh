@@ -89,16 +89,29 @@ func (c Chrome) TreeRowSpans(
 	selected bool,
 	width int,
 ) string {
+	var lead []Span
+	if tree != "" {
+		lead = []Span{{Text: tree, Role: SpanMuted}}
+	}
+
+	return c.LeadRowSpans(lead, name, spans, selected, width)
+}
+
+func (c Chrome) LeadRowSpans(
+	lead []Span,
+	name string,
+	spans []Span,
+	selected bool,
+	width int,
+) string {
 	styles := rowStyles(c.cfg, inputGutterWidth(), width)
-	treeWidth := lipgloss.Width(tree)
-
+	leadWidth := SpansWidth(lead)
 	rightWidth := SpansWidth(spans)
-
-	nameWidth := max(width-inputGutterWidth()-treeWidth-rightWidth-1, 1)
+	nameWidth := max(width-inputGutterWidth()-leadWidth-rightWidth-1, 1)
 
 	if rightWidth == 0 || nameWidth < minSearchWidth {
 		rightWidth = 0
-		nameWidth = max(width-inputGutterWidth()-treeWidth, 1)
+		nameWidth = max(width-inputGutterWidth()-leadWidth, 1)
 	}
 
 	name = display.Truncate(name, nameWidth)
@@ -106,16 +119,13 @@ func (c Chrome) TreeRowSpans(
 
 	var out strings.Builder
 
-	switch {
-	case selected && tree != "":
-		out.WriteString(styles.selectedBar + c.selectedMuted(tree))
-	case selected:
+	if selected {
 		out.WriteString(styles.selectedBar)
-	case tree != "":
-		out.WriteString(styles.blankPrefix + c.Muted(tree))
-	default:
+	} else {
 		out.WriteString(styles.blankPrefix)
 	}
+
+	c.writeSpans(&out, lead, selected)
 
 	nameSeq := styles.nameSeq
 	selectedSeq := styles.selectedNameSeq

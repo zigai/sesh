@@ -9,6 +9,8 @@ import (
 	"github.com/zigai/sesh/internal/session"
 )
 
+const agentPositionPollInterval = 2 * time.Second
+
 type agentPositionTickMsg struct{}
 
 type agentPositionsMsg struct {
@@ -17,11 +19,15 @@ type agentPositionsMsg struct {
 }
 
 func (m *Model) agentPositionTickCommand() tea.Cmd {
-	if m.mode != modePopup || m.deps.Panes == nil || !agentSummariesEnabled(m.config, m.deps) {
+	if m.mode != modePopup || m.displayMode != displayModeAgents || m.agentSort == agentSortName ||
+		m.deps.Panes == nil || !agentSummariesEnabled(m.config, m.deps) {
 		return nil
 	}
 
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return agentPositionTickMsg{} })
+	return tea.Tick(
+		agentPositionPollInterval,
+		func(time.Time) tea.Msg { return agentPositionTickMsg{} },
+	)
 }
 
 func (m *Model) loadAgentPositionsCommand() tea.Cmd {
@@ -53,7 +59,8 @@ func (m *Model) applyAgentPositions(msg agentPositionsMsg) {
 		return
 	}
 
-	selected := m.selectedSessionIdentity()
+	changed := false
+
 	for index := range m.sessions {
 		row := &m.sessions[index]
 		if row.Origin == session.OriginSSH || row.Origin == session.OriginBridge ||
@@ -77,12 +84,26 @@ func (m *Model) applyAgentPositions(msg agentPositionsMsg) {
 			Agents:            row.Agents,
 		}
 
-		for index := range summary.Agents {
-			applyPanePosition(&summary, &summary.Agents[index], msg.panes)
+		for agentIndex := range summary.Agents {
+			before := summary.Agents[agentIndex]
+			applyPanePosition(&summary, &summary.Agents[agentIndex], msg.panes)
+
+			if summary.Agents[agentIndex].PositionKnown != before.PositionKnown ||
+				summary.Agents[agentIndex].WindowIndex != before.WindowIndex ||
+				summary.Agents[agentIndex].PaneLeft != before.PaneLeft ||
+				summary.Agents[agentIndex].PaneTop != before.PaneTop {
+				changed = true
+			}
 		}
 
 		row.Agents = summary.Agents
 	}
+
+	if !changed {
+		return
+	}
+
+	selected := m.selectedSessionIdentity()
 
 	m.refreshDisplaySessions()
 	m.filterSessions()

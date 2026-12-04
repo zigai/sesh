@@ -25,6 +25,11 @@ type EvidenceSource interface {
 	LastReport(ctx context.Context, agent session.AgentSession) (string, error)
 }
 
+type ExecRequestMsg struct {
+	Cmd      *exec.Cmd
+	Callback func(error) tea.Msg
+}
+
 type evidenceEntry struct {
 	turnEndedAt time.Time
 	items       []inbox.Evidence
@@ -37,7 +42,11 @@ type evidenceResultMsg struct {
 
 func (m *Model) evidenceWanted(agent session.AgentSession) bool {
 	key := conversationKey(agent)
-	if key == "" || agent.Host != "" || agent.SessionPath == "" || agent.StatusSince.IsZero() {
+	if key == "" || agent.SessionPath == "" || agent.StatusSince.IsZero() {
+		return false
+	}
+
+	if agent.Host != "" && !m.config.Remote.Enabled {
 		return false
 	}
 
@@ -196,7 +205,7 @@ func (m *Model) openEvidenceMenu(item inboxItem) func() (tea.Model, tea.Cmd) {
 				item.agent.CWD,
 			),
 			key: string(evidence.Kind),
-			run: m.openEvidence(evidence, item.agent.CWD),
+			run: m.openEvidence(evidence, item.agent.Host, item.agent.CWD),
 		})
 	}
 
@@ -206,8 +215,36 @@ func (m *Model) openEvidenceMenu(item inboxItem) func() (tea.Model, tea.Cmd) {
 	})
 }
 
-func (m *Model) openEvidence(evidence inbox.Evidence, dir string) func() (tea.Model, tea.Cmd) {
+func (m *Model) openEvidence(
+	evidence inbox.Evidence,
+	host string,
+	dir string,
+) func() (tea.Model, tea.Cmd) {
 	target := evidence.Target
+	if host != "" {
+		if evidence.Kind == inbox.EvidenceURL {
+			return m.runOpener("", "xdg-open", target)
+		}
+
+		if m.deps.RemoteOpen != nil {
+			opener := m.deps.RemoteOpen
+			ctx := m.operationContext()
+
+			return func() (tea.Model, tea.Cmd) {
+				return m, func() tea.Msg {
+					if !m.lifecycle.BeginWorker() {
+						return nil
+					}
+					defer m.lifecycle.EndWorker()
+
+					return openedMsg{err: opener.OpenRemote(ctx, host, target)}
+				}
+			}
+		}
+
+		return m.runOpener("", "xdg-open", target)
+	}
+
 	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(target, "~/") {
 		target = filepath.Join(home, target[2:])
 	}
@@ -224,6 +261,11 @@ func (m *Model) openEvidence(evidence inbox.Evidence, dir string) func() (tea.Mo
 	}
 
 	return func() (tea.Model, tea.Cmd) {
-		return m, tea.ExecProcess(command, func(err error) tea.Msg { return openedMsg{err: err} })
+		callback := func(err error) tea.Msg { return openedMsg{err: err} }
+		if runner := m.execRunner; runner != nil {
+			return m, runner(command, callback)
+		}
+
+		return m, tea.ExecProcess(command, callback)
 	}
 }

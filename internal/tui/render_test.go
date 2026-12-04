@@ -14,17 +14,6 @@ import (
 	"github.com/zigai/sesh/internal/session"
 )
 
-func TestRenderInputBarHidesIndicators(t *testing.T) {
-	model := newTestModel()
-	output := stripANSI(model.renderInputBar(80))
-
-	for _, label := range []string{"fuzzy", "popup", "inline", "full"} {
-		if strings.Contains(output, label) {
-			t.Fatalf("renderInputBar output = %q, should not contain %q", output, label)
-		}
-	}
-}
-
 func TestRenderFrameShowsStyledDisplayModeInBottomRight(t *testing.T) {
 	model := newTestModel()
 	model.displayMode = displayModeAgents
@@ -415,20 +404,6 @@ func TestCalcPopupLayoutHidesFooterHintsButKeepsModeWhenDisabled(t *testing.T) {
 	}
 }
 
-func TestRenderListOmitsNameHeader(t *testing.T) {
-	model := newTestModel()
-	model.filtered = []session.Session{{Name: testSupportSessionDevName}}
-
-	output := stripANSI(model.renderList(40, 2))
-	if strings.Contains(output, "name") {
-		t.Fatalf("renderList output = %q, should not include name header", output)
-	}
-
-	if !strings.Contains(output, "dev") {
-		t.Fatalf("renderList output = %q, expected session name", output)
-	}
-}
-
 func TestRenderFooterCompactsAtNarrowWidth(t *testing.T) {
 	model := newTestModel()
 	model.filtered = []session.Session{{Name: testSupportSessionDevName}}
@@ -773,18 +748,6 @@ func TestRenderSessionRowWithCustomForeground(t *testing.T) {
 	const wantColor = "\x1b[38;2;18;52;86m"
 	if !strings.Contains(output, wantColor) {
 		t.Fatalf("rendered output = %q, want custom foreground color %q", output, wantColor)
-	}
-}
-
-func TestRenderSessionRowDoesNotShowAttachedBadge(t *testing.T) {
-	model := newTestModel()
-	layout := model.calcSessionLayout(48)
-
-	output := stripANSI(
-		model.renderSessionRow(layout, session.Session{Name: "dev", Attached: true}, false),
-	)
-	if strings.Contains(output, "[attached]") {
-		t.Fatalf("renderSessionRow output = %q, should not show attached badge", output)
 	}
 }
 

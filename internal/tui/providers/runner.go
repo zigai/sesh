@@ -16,7 +16,7 @@ const (
 	Resource        ID = "resource"
 	GH              ID = "gh"
 	AHT             ID = "aht"
-	gitPollInterval    = 2 * time.Second
+	gitPollInterval    = 10 * time.Second
 )
 
 const (
