@@ -202,8 +202,8 @@ func TestLogRendererAppliesStylesAndEscapesTerminalControlCharacters(t *testing.
 	}
 
 	wantStyledParts := []string{
-		lipgloss.NewStyle().Foreground(lipgloss.Color("243")).Render("2026-08-06 15:45:52"),
-		lipgloss.NewStyle().Foreground(lipgloss.Color("192")).Bold(true).Render("WARN "),
+		lipgloss.NewStyle().Foreground(lipgloss.BrightBlack).Render("2026-08-06 15:45:52"),
+		lipgloss.NewStyle().Foreground(lipgloss.Yellow).Bold(true).Render("WARN "),
 		lipgloss.NewStyle().Bold(true).Faint(true).Render("doctor:"),
 		lipgloss.NewStyle().Faint(true).Render("reason") +
 			lipgloss.NewStyle().Faint(true).Render("=") + "save_failed",
