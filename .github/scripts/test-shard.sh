@@ -1,29 +1,30 @@
 #!/bin/sh
 # Print the packages assigned to one shard of the test matrix.
 #
-#   usage: test-shard.sh OS INDEX COUNT < packages.txt
+#   usage: test-shard.sh TIMINGS INDEX COUNT < packages.txt
 #
-# OS is linux or macos. INDEX is 1-based. Packages are assigned longest first
-# to the least loaded shard, using the measured durations in test-timings.txt.
+# TIMINGS holds "package seconds" lines from test-timings.sh; a missing file
+# gives every package the same weight. INDEX is 1-based. Packages are assigned
+# longest first to the least loaded shard.
 set -eu
 
-os=${1:?pass linux or macos}
+timings=${1:?pass the timings file}
 index=${2:?pass the 1-based shard index}
 count=${3:?pass the shard count}
-timings=$(dirname "$0")/../test-timings.txt
+[ -f "$timings" ] || timings=/dev/null
 
-awk -v os="$os" -v want="$index" -v shards="$count" '
-    FNR == NR {
-        if ($0 ~ /^#/ || NF < 3) { next }
-        weight[$1] = (os == "macos") ? $3 : $2
-        next
+awk -v timings="$timings" '
+    BEGIN {
+        while ((getline line < timings) > 0) {
+            if (split(line, field) >= 2) { weight[field[1]] = field[2] }
+        }
     }
     {
         package = $1
         seconds = ($1 in weight) ? weight[$1] : 60
         print seconds, package
     }
-' "$timings" - | sort -rn | awk -v want="$index" -v shards="$count" '
+' | LC_ALL=C sort -rn | awk -v want="$index" -v shards="$count" '
     {
         seconds = $1
         package = $2

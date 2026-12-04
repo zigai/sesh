@@ -61,12 +61,18 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+      - name: Restore test timings
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.txt
+          key: test-timings-linux-${{ github.run_id }}
+          restore-keys: test-timings-linux-
       - name: Select this shard's packages
         env:
           SHARD: ${{ matrix.shard }}
         run: |
           go list -tags=integration ./... >"$RUNNER_TEMP/packages.txt"
-          sh .github/scripts/test-shard.sh linux "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
+          sh .github/scripts/test-shard.sh "$RUNNER_TEMP/test-timings.txt" "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
       - name: Restore pinned tmux
         id: tmux
         uses: actions/cache@v4
@@ -95,7 +101,47 @@ jobs:
       - name: Select the pinned tmux
         run: echo "$HOME/.sesh-tmux/bin" >> "$GITHUB_PATH"
       - name: Run tests and required isolated integration with race detection
-        run: xargs go test -race -count=1 -shuffle=on -timeout=5m -tags=integration <"$RUNNER_TEMP/shard.txt"
+        id: test
+        shell: bash
+        run: xargs go test -race -count=1 -shuffle=on -timeout=5m -tags=integration <"$RUNNER_TEMP/shard.txt" | tee "$RUNNER_TEMP/test-output.txt"
+      - name: Record test timings
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: sh .github/scripts/test-timings.sh record <"$RUNNER_TEMP/test-output.txt" >"$RUNNER_TEMP/shard-timings.txt"
+      - name: Upload test timings
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings-linux-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-timings.txt
+          retention-days: 1
+
+  test-timings-linux:
+    needs: test-linux
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Restore test timings
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.txt
+          key: test-timings-linux-${{ github.run_id }}
+          restore-keys: test-timings-linux-
+      - name: Download shard timings
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-timings-linux-*
+          path: ${{ runner.temp }}/shards
+      - name: Merge shard timings
+        run: |
+          sh .github/scripts/test-timings.sh merge "$RUNNER_TEMP/test-timings.txt" "$RUNNER_TEMP"/shards/*/shard-timings.txt >"$RUNNER_TEMP/merged.txt"
+          mv "$RUNNER_TEMP/merged.txt" "$RUNNER_TEMP/test-timings.txt"
+      - name: Save test timings
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.txt
+          key: test-timings-linux-${{ github.run_id }}-${{ github.run_attempt }}
 
   test-macos:
     strategy:
@@ -114,12 +160,18 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+      - name: Restore test timings
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.txt
+          key: test-timings-macos-${{ github.run_id }}
+          restore-keys: test-timings-macos-
       - name: Select this shard's packages
         env:
           SHARD: ${{ matrix.shard }}
         run: |
           go list -tags=integration ./... >"$RUNNER_TEMP/packages.txt"
-          sh .github/scripts/test-shard.sh macos "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
+          sh .github/scripts/test-shard.sh "$RUNNER_TEMP/test-timings.txt" "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
       - name: Restore pinned tmux
         id: tmux
         uses: actions/cache@v4
@@ -142,7 +194,19 @@ jobs:
           go mod tidy -diff
           go mod verify
       - name: Run tests and required isolated integration with race detection
-        run: xargs go test -race -count=1 -shuffle=on -timeout=5m -tags=integration <"$RUNNER_TEMP/shard.txt"
+        id: test
+        shell: bash
+        run: xargs go test -race -count=1 -shuffle=on -timeout=5m -tags=integration <"$RUNNER_TEMP/shard.txt" | tee "$RUNNER_TEMP/test-output.txt"
+      - name: Record test timings
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: sh .github/scripts/test-timings.sh record <"$RUNNER_TEMP/test-output.txt" >"$RUNNER_TEMP/shard-timings.txt"
+      - name: Upload test timings
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings-macos-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-timings.txt
+          retention-days: 1
       - name: Check macOS process observation without cgo
         if: matrix.shard == 1
         env:
@@ -155,3 +219,31 @@ jobs:
         if: matrix.shard == 1
         working-directory: ${{ runner.temp }}
         run: ./sesh --version && ./sesh --help
+
+  test-timings-macos:
+    needs: test-macos
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Restore test timings
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.txt
+          key: test-timings-macos-${{ github.run_id }}
+          restore-keys: test-timings-macos-
+      - name: Download shard timings
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-timings-macos-*
+          path: ${{ runner.temp }}/shards
+      - name: Merge shard timings
+        run: |
+          sh .github/scripts/test-timings.sh merge "$RUNNER_TEMP/test-timings.txt" "$RUNNER_TEMP"/shards/*/shard-timings.txt >"$RUNNER_TEMP/merged.txt"
+          mv "$RUNNER_TEMP/merged.txt" "$RUNNER_TEMP/test-timings.txt"
+      - name: Save test timings
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/test-timings.txt
+          key: test-timings-macos-${{ github.run_id }}-${{ github.run_attempt }}
