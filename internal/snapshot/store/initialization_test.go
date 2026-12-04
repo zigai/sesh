@@ -16,6 +16,8 @@ import (
 )
 
 func TestInitializationNormalBrandNew(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -73,6 +75,8 @@ func verifyInitLayout(t *testing.T, path string) {
 }
 
 func TestInitializationDeterministicFaultBoundaries(t *testing.T) {
+	t.Parallel()
+
 	phases := []string{
 		faultInitRecorded,
 		faultInitGenerationsCreated,
@@ -132,6 +136,8 @@ func testFaultBoundaryPhase(t *testing.T, phase string) {
 }
 
 func TestInitializationRepeatedInterruption(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	phases := []string{
@@ -176,6 +182,8 @@ func TestInitializationRepeatedInterruption(t *testing.T) {
 }
 
 func TestInitializationConcurrentOpen(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	const count = 4
@@ -221,6 +229,8 @@ func TestInitializationConcurrentOpen(t *testing.T) {
 }
 
 func TestInitializationUnknownFileRejected(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
@@ -246,6 +256,8 @@ func TestInitializationUnknownFileRejected(t *testing.T) {
 }
 
 func TestInitializationUnknownDirectoryRejected(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
@@ -266,6 +278,8 @@ func TestInitializationUnknownDirectoryRejected(t *testing.T) {
 }
 
 func TestInitializationArbitraryTempFileRejected(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
@@ -290,6 +304,8 @@ func TestInitializationArbitraryTempFileRejected(t *testing.T) {
 }
 
 func TestInitializationMalformedTempCatalogRejected(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
@@ -324,6 +340,8 @@ func writeTestInitMarker(t *testing.T, path string) {
 }
 
 func TestInitializationSymlinkedRecordRejected(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
@@ -411,18 +429,24 @@ func testSymlinkDir(t *testing.T, dirName string) {
 }
 
 func TestInitializationWrongDirectoryModeRejected(t *testing.T) {
+	t.Parallel()
+
 	for _, dir := range []string{initializationMarker, "generations", "staging"} {
 		testWrongModeDir(t, dir)
 	}
 }
 
 func TestInitializationSymlinkedDirectoryRejected(t *testing.T) {
+	t.Parallel()
+
 	for _, dir := range []string{initializationMarker, "generations", "staging"} {
 		testSymlinkDir(t, dir)
 	}
 }
 
 func TestEstablishedMissingCatalogPreserved(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	r, err := Open(t.Context(), path)
@@ -472,6 +496,8 @@ func TestEstablishedMissingCatalogPreserved(t *testing.T) {
 }
 
 func TestEstablishedEmptyDirsMissingCatalogPreserved(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	r, err := Open(t.Context(), path)
@@ -498,6 +524,8 @@ func TestEstablishedEmptyDirsMissingCatalogPreserved(t *testing.T) {
 }
 
 func TestEstablishedPlantedRecordCannotOverwriteGenerations(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	r, err := Open(t.Context(), path)
@@ -531,6 +559,8 @@ func TestEstablishedPlantedRecordCannotOverwriteGenerations(t *testing.T) {
 }
 
 func TestEstablishedPlantedRecordCannotOverwriteStaging(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	r, err := Open(t.Context(), path)
@@ -576,6 +606,8 @@ func TestEstablishedPlantedRecordCannotOverwriteStaging(t *testing.T) {
 }
 
 func TestEstablishedRepositoryCorruptCatalogPreserved(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	r, err := Open(t.Context(), path)
@@ -624,6 +656,8 @@ func TestEstablishedRepositoryCorruptCatalogPreserved(t *testing.T) {
 }
 
 func TestInitializationPreservesPartialCatalog(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
@@ -649,6 +683,8 @@ func TestInitializationPreservesPartialCatalog(t *testing.T) {
 }
 
 func TestInitializationUnsafeMarkerPreserved(t *testing.T) {
+	t.Parallel()
+
 	for _, published := range []bool{false, true} {
 		for _, kind := range []string{"file", "nonempty"} {
 			t.Run(
@@ -678,6 +714,8 @@ func TestInitializationUnsafeMarkerPreserved(t *testing.T) {
 }
 
 func TestInitializationUnsafeCatalogTemporaryPreserved(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"symlink", "hardlink", "directory"} {
 		t.Run(kind, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -714,6 +752,8 @@ func TestInitializationUnsafeCatalogTemporaryPreserved(t *testing.T) {
 }
 
 func TestInitializationCancellation(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{faultInitRecorded, faultInitStagingCreated, faultInitCatalogConfirmed} {
 		t.Run(phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -743,6 +783,8 @@ func TestInitializationCancellation(t *testing.T) {
 }
 
 func TestInitializationSyncFailureKeepsMarker(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	_, err := openWithFault(t.Context(), path, func(phase string) error {
@@ -774,6 +816,8 @@ func TestInitializationSyncFailureKeepsMarker(t *testing.T) {
 }
 
 func TestInitializationMarkerWithEstablishedCatalogRejected(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	commitFixture(t, r)
@@ -800,6 +844,8 @@ func TestInitializationMarkerWithEstablishedCatalogRejected(t *testing.T) {
 }
 
 func TestInitializationInterruptedMarkerRemovalRequiresSync(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	_, err := openWithFault(t.Context(), path, func(phase string) error {
@@ -837,6 +883,8 @@ func TestInitializationInterruptedMarkerRemovalRequiresSync(t *testing.T) {
 }
 
 func TestInitializationPublishedMissingDirectoryRejected(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	openRepository(t, path)
 	writeTestInitMarker(t, path)

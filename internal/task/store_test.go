@@ -13,6 +13,8 @@ import (
 var errRejected = errors.New("rejected")
 
 func TestLoadOfAMissingLedgerIsEmpty(t *testing.T) {
+	t.Parallel()
+
 	ledger, err := task.NewStore(filepath.Join(t.TempDir(), "state", "tasks.json")).
 		Load(t.Context())
 	if err != nil {
@@ -25,6 +27,8 @@ func TestLoadOfAMissingLedgerIsEmpty(t *testing.T) {
 }
 
 func TestUpdatePersistsRecordsAndProjectState(t *testing.T) {
+	t.Parallel()
+
 	store := task.NewStore(filepath.Join(t.TempDir(), "state", "tasks.json"))
 
 	_, err := store.Update(t.Context(), func(ledger *task.Ledger) error {
@@ -54,6 +58,8 @@ func TestUpdatePersistsRecordsAndProjectState(t *testing.T) {
 }
 
 func TestConcurrentUpdatesKeepEveryRecordAndUniqueIDs(t *testing.T) {
+	t.Parallel()
+
 	store := task.NewStore(filepath.Join(t.TempDir(), "state", "tasks.json"))
 
 	const writers = 8
@@ -94,6 +100,8 @@ func TestConcurrentUpdatesKeepEveryRecordAndUniqueIDs(t *testing.T) {
 }
 
 func TestRejectedUpdateLeavesTheLedgerUnchanged(t *testing.T) {
+	t.Parallel()
+
 	store := task.NewStore(filepath.Join(t.TempDir(), "state", "tasks.json"))
 
 	if _, err := store.Update(t.Context(), func(ledger *task.Ledger) error {
@@ -124,6 +132,8 @@ func TestRejectedUpdateLeavesTheLedgerUnchanged(t *testing.T) {
 }
 
 func TestCorruptOrUnknownLedgersAreRejected(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		content string

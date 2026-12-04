@@ -16,6 +16,8 @@ import (
 )
 
 func TestCollectionPreservesReplacedRetiredManifest(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := retireGenerations(t, r, 2)[0]
@@ -50,6 +52,8 @@ func TestCollectionPreservesReplacedRetiredManifest(t *testing.T) {
 }
 
 func TestCollectionResumeValidatesArtifactContent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := retireGenerations(t, r, 2)[0]
@@ -81,6 +85,8 @@ func TestCollectionResumeValidatesArtifactContent(t *testing.T) {
 }
 
 func TestCollectionResumeBudgetIncludesManifest(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{collectionPhaseIntentSynced, collectionPhaseArtifactsUnlinked} {
 		t.Run(phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -112,6 +118,8 @@ func TestCollectionResumeBudgetIncludesManifest(t *testing.T) {
 }
 
 func TestCollectionCancellationBeforeManifestRemoval(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := retireGenerations(t, r, 2)[0]
@@ -136,6 +144,8 @@ func TestCollectionCancellationBeforeManifestRemoval(t *testing.T) {
 }
 
 func TestCollectionInterruptedManifestRemovalReportsObservedBytes(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := retireGenerations(t, r, 2)[0]
@@ -159,6 +169,8 @@ func TestCollectionInterruptedManifestRemovalReportsObservedBytes(t *testing.T) 
 }
 
 func TestPublishedAttemptRetainsDigestAfterCollection(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := retireGenerations(t, r, 2)[0]
@@ -181,6 +193,8 @@ func TestPublishedAttemptRetainsDigestAfterCollection(t *testing.T) {
 }
 
 func TestCatalogRejectsMissingAttemptDigest(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	gen := commitCompleteFixture(t, r)
@@ -203,6 +217,8 @@ func TestCatalogRejectsMissingAttemptDigest(t *testing.T) {
 }
 
 func TestCollectionInspectionPreservesUnsafeFileCause(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := retireGenerations(t, r, 2)[0]

@@ -11,6 +11,8 @@ import (
 )
 
 func TestRepositoryHistoriesNeverFallback(t *testing.T) {
+	t.Parallel()
+
 	rapid.Check(t, func(rt *rapid.T) {
 		outcomes := rapid.SliceOfN(rapid.SampledFrom([]string{"committed", "pending", "failed", "incomplete"}), 1, 12).
 			Draw(rt, "outcomes")

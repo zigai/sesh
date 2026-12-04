@@ -20,6 +20,8 @@ import (
 const actionLaunch = "launch"
 
 func TestUncertainActionsCannotBeDispatchedAgain(t *testing.T) {
+	t.Parallel()
+
 	for _, state := range []model.ActionState{actionIssued, actionUnknown, actionConfirmed, actionVerified} {
 		t.Run(string(state), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -97,6 +99,8 @@ func advanceAction(t *testing.T, r *Repository, id string, state model.ActionSta
 }
 
 func TestOnlyNotSentPermitsRedispatch(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 
 	op := pinnedLaunch(t, r)
@@ -117,6 +121,8 @@ func TestOnlyNotSentPermitsRedispatch(t *testing.T) {
 }
 
 func TestConcurrentLaunchDispatchHasOneWinner(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	op := pinnedLaunch(t, r)
@@ -156,6 +162,8 @@ func TestConcurrentLaunchDispatchHasOneWinner(t *testing.T) {
 }
 
 func TestPinAndDeleteAreSerialized(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -208,6 +216,8 @@ func TestPinAndDeleteAreSerialized(t *testing.T) {
 }
 
 func TestReconcileOperationAfterInterruptedRegistration(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{faultCatalogSynced, faultCatalogReplaced} {
 		t.Run(phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -231,6 +241,8 @@ func TestReconcileOperationAfterInterruptedRegistration(t *testing.T) {
 }
 
 func TestReconcileOperationAfterInterruptedUpdate(t *testing.T) {
+	t.Parallel()
+
 	for _, tt := range []struct {
 		name      string
 		before    model.ActionState
@@ -357,6 +369,8 @@ func assertReconciledOperation(t *testing.T, path string, want Operation, missin
 }
 
 func TestReconcileOperationSyncFailurePreservesUncertainty(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	op := pinnedLaunch(t, r)
 	advanceAction(t, r, op.ID, actionUnknown)
@@ -403,6 +417,8 @@ func TestReconcileOperationSyncFailurePreservesUncertainty(t *testing.T) {
 }
 
 func TestReconcileOperationCancellationAndCorruptCatalog(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	op := pinnedLaunch(t, r)
@@ -433,6 +449,8 @@ func TestReconcileOperationCancellationAndCorruptCatalog(t *testing.T) {
 }
 
 func TestReconcileOperationWaitsForWriterLock(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	op := pinnedLaunch(t, r)
 	lock, err := r.root.Lock(t.Context(), "repository.lock")
@@ -464,6 +482,8 @@ func TestReconcileOperationWaitsForWriterLock(t *testing.T) {
 }
 
 func TestReconcileOperationReturnsOwnedState(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	op := pinnedLaunch(t, r)
 	advanceAction(t, r, op.ID, actionUnknown)

@@ -31,8 +31,10 @@ type remoteReloadProcess struct {
 }
 
 func TestRemoteMonitorBinaryReloadRemovesObsoleteConnection(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
-	binary := buildRemoteReloadBinary(t, root)
+	binary := sharedSeshBinary(t)
 	configPath := filepath.Join(root, "config.toml")
 	cacheHome := filepath.Join(root, "cache")
 	stateHome := filepath.Join(root, "state")
@@ -140,30 +142,6 @@ func assertRemoteReloadCatalogRetained(
 
 		time.Sleep(25 * time.Millisecond)
 	}
-}
-
-func buildRemoteReloadBinary(t *testing.T, root string) string {
-	t.Helper()
-
-	binary := filepath.Join(root, "sesh")
-	build := exec.CommandContext(
-		t.Context(),
-		"go",
-		"build",
-		"-mod=readonly",
-		"-o",
-		binary,
-		"../../../cmd/sesh",
-	)
-	build.Dir = "."
-
-	build.Env = append(os.Environ(), "GOWORK=off")
-
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building sesh: %v: %s", err, output)
-	}
-
-	return binary
 }
 
 func startRemoteReloadProcess(

@@ -14,6 +14,8 @@ import (
 )
 
 func TestRewriteDoesNotOverrideLatestSaveOutcome(t *testing.T) {
+	t.Parallel()
+
 	for _, state := range []string{"pending", "failed", "incomplete"} {
 		t.Run(state, func(t *testing.T) {
 			r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
@@ -37,6 +39,8 @@ func TestRewriteDoesNotOverrideLatestSaveOutcome(t *testing.T) {
 }
 
 func TestIncompleteNonCurrentRewriteDoesNotBlockCurrent(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	source := commitFixture(t, r)
 	current := commitMultiSessionFixture(t, r)
@@ -51,6 +55,8 @@ func TestIncompleteNonCurrentRewriteDoesNotBlockCurrent(t *testing.T) {
 }
 
 func TestRewriteReconciliationConfirmsEveryLookup(t *testing.T) {
+	t.Parallel()
+
 	for _, outcome := range []string{"absent", "pending", "completed"} {
 		t.Run(outcome, func(t *testing.T) {
 			r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
@@ -77,6 +83,8 @@ func TestRewriteReconciliationConfirmsEveryLookup(t *testing.T) {
 }
 
 func TestRewriteReconciliationPreservesLateCancellation(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	source := commitMultiSessionFixture(t, r)
 
@@ -105,6 +113,8 @@ func TestRewriteReconciliationPreservesLateCancellation(t *testing.T) {
 }
 
 func TestRewriteCatalogRejectsContradictoryHistory(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{
 		"pending_replacement_exists",
 		"source_failed",
@@ -188,6 +198,8 @@ func TestRewriteCatalogRejectsContradictoryHistory(t *testing.T) {
 }
 
 func TestRewriteRejectsCorruptSourceBeforeRegistration(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -225,6 +237,8 @@ func TestRewriteRejectsCorruptSourceBeforeRegistration(t *testing.T) {
 }
 
 func TestRewriteSequenceExhaustionHasNoEffects(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -272,6 +286,8 @@ func TestRewriteSequenceExhaustionHasNoEffects(t *testing.T) {
 }
 
 func TestRetiringIncompleteCurrentHasNoFallback(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	commitMultiSessionFixture(t, r)
 
@@ -286,6 +302,8 @@ func TestRetiringIncompleteCurrentHasNoFallback(t *testing.T) {
 }
 
 func TestRewriteCatalogSchemaRequiresJournalField(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -307,6 +325,8 @@ func TestRewriteCatalogSchemaRequiresJournalField(t *testing.T) {
 }
 
 func TestRewriteReservesCatalogCapacityBeforeEffects(t *testing.T) {
+	t.Parallel()
+
 	for _, empty := range []bool{false, true} {
 		t.Run(strconv.FormatBool(empty), func(t *testing.T) {
 			checkRewriteCapacity(t, empty)
@@ -315,6 +335,8 @@ func TestRewriteReservesCatalogCapacityBeforeEffects(t *testing.T) {
 }
 
 func TestRewritePublicDiagnostics(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	_, err := r.RemoveSessions(t.Context(), "invalid", newID(), nil)
 	assertRepositoryDiagnostic(t, err, "remove_sessions", "repository_corrupt", ErrCorrupt)
@@ -323,6 +345,8 @@ func TestRewritePublicDiagnostics(t *testing.T) {
 }
 
 func TestRewriteDoesNotOvertakeRegisteredSave(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	source := commitMultiSessionFixture(t, r)
 
@@ -361,6 +385,8 @@ func TestRewriteDoesNotOvertakeRegisteredSave(t *testing.T) {
 }
 
 func TestLateOlderSaveDoesNotUndoCurrentRetirement(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 
 	older, err := r.Begin(t.Context())

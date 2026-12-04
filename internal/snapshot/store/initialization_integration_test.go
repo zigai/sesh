@@ -18,6 +18,8 @@ import (
 )
 
 func TestProcessDeathAtInitializationBoundaries(t *testing.T) {
+	t.Parallel()
+
 	phases := []string{
 		faultInitRecorded,
 		faultInitGenerationsCreated,
@@ -55,6 +57,8 @@ func TestProcessDeathAtInitializationBoundaries(t *testing.T) {
 }
 
 func TestProcessDeathRepeatedInterruption(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	phases := []string{
@@ -86,6 +90,8 @@ func TestProcessDeathRepeatedInterruption(t *testing.T) {
 }
 
 func TestProcessDeathConcurrentOpen(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	const count = 4
@@ -221,6 +227,8 @@ func killInitWorker(t *testing.T, path string, phase string) {
 }
 
 func TestInitializationWorker(t *testing.T) {
+	t.Parallel()
+
 	mode := os.Getenv("SESH_TEST_INIT_WORKER")
 	if mode == "" {
 		t.Skip("subprocess entry point")

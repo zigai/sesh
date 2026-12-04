@@ -63,6 +63,8 @@ func assertGenerationUsageEquals(t *testing.T, r *Repository, genID string, want
 }
 
 func TestUsageEmptyRepository(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -78,6 +80,8 @@ func TestUsageEmptyRepository(t *testing.T) {
 }
 
 func TestUsageExactByteAccounting(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -118,6 +122,8 @@ func TestUsageExactByteAccounting(t *testing.T) {
 }
 
 func TestUsageProtectedBytes(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -167,6 +173,8 @@ func TestUsageProtectedBytes(t *testing.T) {
 }
 
 func TestUsageRejectsTamperedManifestDigest(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	g := commitContentFixture(t, r, []byte("content"))
@@ -190,6 +198,8 @@ func TestUsageRejectsTamperedManifestDigest(t *testing.T) {
 }
 
 func TestUsageRejectsCorruptArtifact(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	g := commitContentFixture(t, r, []byte("valid content"))
@@ -206,6 +216,8 @@ func TestUsageRejectsCorruptArtifact(t *testing.T) {
 }
 
 func TestUsageRejectsTruncatedArtifact(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	g := commitContentFixture(t, r, bytes.Repeat([]byte("payload"), 100))
@@ -231,6 +243,8 @@ func TestUsageRejectsTruncatedArtifact(t *testing.T) {
 }
 
 func TestUsageRejectsOversizedArtifact(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	g := commitContentFixture(t, r, []byte("sample"))
@@ -257,6 +271,8 @@ func TestUsageRejectsOversizedArtifact(t *testing.T) {
 }
 
 func TestUsageRejectsSymlinks(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	g := commitContentFixture(t, r, []byte("data"))
@@ -287,6 +303,8 @@ func TestUsageRejectsSymlinks(t *testing.T) {
 }
 
 func TestUsageRejectsHardlinks(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	g := commitContentFixture(t, r, []byte("data"))
@@ -309,6 +327,8 @@ func TestUsageRejectsHardlinks(t *testing.T) {
 }
 
 func TestUsageRejectsFIFOs(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	g := commitContentFixture(t, r, []byte("data"))
@@ -333,6 +353,8 @@ func TestUsageRejectsFIFOs(t *testing.T) {
 }
 
 func TestUsageOverflowSyntheticInput(t *testing.T) {
+	t.Parallel()
+
 	_, err := safeAdd(math.MaxInt64, 1)
 	if !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("safeAdd(MaxInt64, 1) error = %v, want ErrCorrupt", err)
@@ -360,6 +382,8 @@ func TestUsageOverflowSyntheticInput(t *testing.T) {
 }
 
 func TestUsageContextCancellation(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	commitContentFixture(t, r, []byte("data"))
@@ -374,6 +398,8 @@ func TestUsageContextCancellation(t *testing.T) {
 }
 
 func TestGenerationUsageUnavailable(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 

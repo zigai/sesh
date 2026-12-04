@@ -16,6 +16,8 @@ const (
 )
 
 func TestListBranchesKeepsEveryBranchWhenARepositoryHasTenThousandRemoteBranches(t *testing.T) {
+	t.Parallel()
+
 	root := repositoryWithManyRemoteBranches(t)
 
 	for _, describe := range []bool{false, true} {

@@ -82,6 +82,8 @@ func stagedSaveFixture(t *testing.T, r *Repository) string {
 }
 
 func TestCollectionPreservesInterruptedSaveSources(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	orphan := interruptedSaveFixture(t, r)
@@ -119,6 +121,8 @@ func TestCollectionPreservesInterruptedSaveSources(t *testing.T) {
 }
 
 func TestCollectionPreservesFailedAttemptSources(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	orphan := interruptedSaveFixture(t, r)
@@ -180,6 +184,8 @@ func assertSourcePreserved(t *testing.T, manifest string, before []byte, staging
 }
 
 func TestCollectionPreservesEntriesWithoutAuthorizedEvidence(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -321,6 +327,8 @@ func hardlinkArtifact(t *testing.T, path string, id string) {
 }
 
 func TestCollectionPreservesUnsafeRetiredGenerationEntries(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range unsafeEntryFixtures() {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -469,6 +477,8 @@ func replaceArtifactBytes(t *testing.T, path string, id string) {
 }
 
 func TestCollectionPreservesUnknownRetiredGenerationContent(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range unknownContentFixtures() {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -498,6 +508,8 @@ func TestCollectionPreservesUnknownRetiredGenerationContent(t *testing.T) {
 }
 
 func TestCollectionRejectsUnsafeIntentDirectory(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -531,6 +543,8 @@ func TestCollectionRejectsUnsafeIntentDirectory(t *testing.T) {
 }
 
 func TestCollectionPreservesForeignIntentDirectoryContent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -558,6 +572,8 @@ func TestCollectionPreservesForeignIntentDirectoryContent(t *testing.T) {
 }
 
 func TestCollectionNeverFollowsGenerationSymlinks(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -601,6 +617,8 @@ func TestCollectionNeverFollowsGenerationSymlinks(t *testing.T) {
 }
 
 func TestCollectionPreservesMemberWithOutstandingIntent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -636,6 +654,8 @@ func TestCollectionPreservesMemberWithOutstandingIntent(t *testing.T) {
 }
 
 func TestCollectionPreservesGenerationWithoutIntentRecord(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 

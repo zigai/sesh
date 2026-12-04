@@ -45,6 +45,8 @@ type fixture struct {
 }
 
 func TestStartCreatesAProjectTaskInItsOwnWorktreeAndWindow(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	place := projectPlace(t, f, repo)
@@ -109,6 +111,8 @@ func TestStartCreatesAProjectTaskInItsOwnWorktreeAndWindow(t *testing.T) {
 }
 
 func TestReopenRebuildsALostTaskWindow(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	place := projectPlace(t, f, repo)
@@ -144,6 +148,8 @@ func TestReopenRebuildsALostTaskWindow(t *testing.T) {
 }
 
 func TestReopenResumesASleepingTasksAgent(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	resumed := filepath.Join(f.base, "resumed")
@@ -179,6 +185,8 @@ func TestReopenResumesASleepingTasksAgent(t *testing.T) {
 }
 
 func TestReopenRefusesATaskWhoseDirectoryIsGone(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	place := scratchPlace(t, f, dir)
@@ -220,6 +228,8 @@ func closeTaskWindow(t *testing.T, f fixture, session gotmux.SessionID, id strin
 }
 
 func TestStartSkipsTaskNumbersWhoseBranchOrDirectoryExists(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	runGit(t, repo, "branch", "wt/main/1")
@@ -242,6 +252,8 @@ func TestStartSkipsTaskNumbersWhoseBranchOrDirectoryExists(t *testing.T) {
 }
 
 func TestStartPicksABranchThatDoesNotNestWithAnExistingBranch(t *testing.T) {
+	t.Parallel()
+
 	titled := task.Request{
 		Harness:  sleepHarness,
 		Title:    "main",
@@ -280,6 +292,8 @@ func TestStartPicksABranchThatDoesNotNestWithAnExistingBranch(t *testing.T) {
 }
 
 func TestStartRejectsAHarnessThatIsNotOffered(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	place := projectPlace(t, f, repo)
@@ -293,6 +307,8 @@ func TestStartRejectsAHarnessThatIsNotOffered(t *testing.T) {
 }
 
 func TestStartRecordsAFailedTaskWhenTheWorktreeCannotBeCreated(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := mkdir(t, filepath.Join(f.base, "code", "empty"))
 	runGit(t, repo, "init", "-q", "-b", "main")
@@ -321,6 +337,8 @@ func TestStartRecordsAFailedTaskWhenTheWorktreeCannotBeCreated(t *testing.T) {
 }
 
 func TestStartOutsideAProjectCreatesALooseTaskNextToTheCurrentWindow(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	session := newSession(t, f.server, "scratch", dir)
@@ -365,6 +383,8 @@ func TestStartOutsideAProjectCreatesALooseTaskNextToTheCurrentWindow(t *testing.
 }
 
 func TestStartOutsideAProjectNamesTheWindowAfterTheDirectory(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	place := scratchPlace(t, f, dir)
@@ -381,6 +401,8 @@ func TestStartOutsideAProjectNamesTheWindowAfterTheDirectory(t *testing.T) {
 }
 
 func TestOfferListsEveryCheckoutAndBranchAndMarksTheOnesTasksUse(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	hand := filepath.Join(f.base, "hand")
@@ -448,6 +470,8 @@ func TestOfferListsEveryCheckoutAndBranchAndMarksTheOnesTasksUse(t *testing.T) {
 }
 
 func TestOfferDescribesEachBranchNewestFirst(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 
@@ -514,6 +538,8 @@ func localBranches(locations []task.Location) []string {
 }
 
 func TestChangesCountsTheLinesEachCheckoutsChangesAddAndDelete(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	notes := filepath.Join(repo, "notes.txt")
@@ -561,6 +587,8 @@ func writeFile(t *testing.T, path string, content string) {
 }
 
 func TestOfferStartsANewWorktreeFromTheBranchThePaneIsOn(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	hand := filepath.Join(f.base, "hand")
@@ -591,6 +619,8 @@ func TestOfferStartsANewWorktreeFromTheBranchThePaneIsOn(t *testing.T) {
 }
 
 func TestOfferInAMainCheckoutInsideALinkedWorktreeStartsFromTheMainCheckout(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	moved := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	outer := filepath.Join(f.base, "outer")
@@ -625,6 +655,8 @@ func TestOfferInAMainCheckoutInsideALinkedWorktreeStartsFromTheMainCheckout(t *t
 }
 
 func TestOutsideARepositoryOfferHasNoProject(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	initRepository(t, filepath.Join(f.base, "code", "shop"))
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
@@ -645,6 +677,8 @@ func TestOutsideARepositoryOfferHasNoProject(t *testing.T) {
 }
 
 func TestInARepositoryOutsideAProjectSessionOfferIsTheRepositorys(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	session := newSession(t, f.server, "work", repo)
@@ -668,6 +702,8 @@ func TestInARepositoryOutsideAProjectSessionOfferIsTheRepositorys(t *testing.T) 
 }
 
 func TestInARepositoryOutsideAProjectSessionATaskGetsAWorktreeNextToTheCurrentWindow(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	session := newSession(t, f.server, "work", repo)
@@ -712,6 +748,8 @@ func TestInARepositoryOutsideAProjectSessionATaskGetsAWorktreeNextToTheCurrentWi
 }
 
 func TestStartWithATitleNamesTheTaskAndBranchAndPromptsTheAgent(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	place := projectPlace(t, f, repo)
@@ -749,6 +787,8 @@ func TestStartWithATitleNamesTheTaskAndBranchAndPromptsTheAgent(t *testing.T) {
 }
 
 func TestStartWithABackslashInTheTitleKeepsTheTitleAndNamesTheWindowWithoutIt(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	place := projectPlace(t, f, repo)
@@ -773,6 +813,8 @@ func TestStartWithABackslashInTheTitleKeepsTheTitleAndNamesTheWindowWithoutIt(t 
 }
 
 func TestStartRunsTheHarnessInTheUserShellWithItsFunctions(t *testing.T) {
+	t.Parallel()
+
 	for _, shell := range []struct {
 		name   string
 		rcFile string
@@ -839,6 +881,8 @@ func TestStartRunsTheHarnessInTheUserShellWithItsFunctions(t *testing.T) {
 }
 
 func TestStartWithoutATitlePassesNoPrompt(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 
@@ -856,6 +900,8 @@ func TestStartWithoutATitlePassesNoPrompt(t *testing.T) {
 }
 
 func TestStartANewWorktreeFromAnotherBranch(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	runGit(t, repo, "switch", "-q", "-c", "feature")
@@ -892,6 +938,8 @@ func TestStartANewWorktreeFromAnotherBranch(t *testing.T) {
 }
 
 func TestStartFromARemoteBranchCreatesALocalBranchTrackingIt(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	addRemoteBranch(t, f.base, repo, "review")
@@ -941,6 +989,8 @@ func TestStartFromARemoteBranchCreatesALocalBranchTrackingIt(t *testing.T) {
 }
 
 func TestStartInAnExistingCheckoutLeavesGitAloneAndTakesTheCheckout(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	hand := filepath.Join(f.base, "hand")
@@ -998,6 +1048,8 @@ func TestStartInAnExistingCheckoutLeavesGitAloneAndTakesTheCheckout(t *testing.T
 }
 
 func TestStartFromABranchChecksItOutInANewWorktree(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	runGit(t, repo, "branch", "feature")
@@ -1026,6 +1078,8 @@ func TestStartFromABranchChecksItOutInANewWorktree(t *testing.T) {
 }
 
 func TestStartRefusesALocationTheProjectDoesNotOffer(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	place := projectPlace(t, f, repo)
@@ -1052,6 +1106,8 @@ func TestStartRefusesALocationTheProjectDoesNotOffer(t *testing.T) {
 }
 
 func TestOfferKeepsTheHarnessOrder(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 
@@ -1071,6 +1127,8 @@ func TestOfferKeepsTheHarnessOrder(t *testing.T) {
 }
 
 func TestOpenTabOpensAPlainWindowInThePaneDirectory(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	session := newSession(t, f.server, "scratch", dir)

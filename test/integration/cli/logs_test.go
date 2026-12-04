@@ -64,28 +64,7 @@ type failingRuntimeWriter struct{}
 func (failingRuntimeWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func TestLogsBinaryIntegration(t *testing.T) {
-	binaryDir := t.TempDir()
-	binaryPath := filepath.Join(binaryDir, "sesh")
-
-	repoRoot, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatalf("resolving repo root: %v", err)
-	}
-
-	buildCmd := exec.CommandContext(
-		t.Context(),
-		"go",
-		"build",
-		"-mod=readonly",
-		"-o",
-		binaryPath,
-		"./cmd/sesh",
-	)
-
-	buildCmd.Dir = repoRoot
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\noutput: %s", err, out)
-	}
+	binaryPath := sharedSeshBinary(t)
 
 	tempDir := t.TempDir()
 	logPath := filepath.Join(tempDir, "diagnostic.log")
@@ -408,6 +387,8 @@ func testBinaryClearJSON(t *testing.T, binaryPath string, configPath string, log
 }
 
 func TestLogsFollowRenameAndTruncateContinuity(t *testing.T) {
+	t.Parallel()
+
 	tempDir := t.TempDir()
 	logPath := filepath.Join(tempDir, "continuity.log")
 	rec1 := `{"time":"2026-09-20T12:00:00Z","level":"info","component":"cli","payload":"` + strings.Repeat(
@@ -478,6 +459,8 @@ func TestLogsFollowRenameAndTruncateContinuity(t *testing.T) {
 }
 
 func TestLogsHostileRecordsAndTerminalSanitization(t *testing.T) {
+	t.Parallel()
+
 	tempDir := t.TempDir()
 	logPath := filepath.Join(tempDir, "hostile.log")
 
@@ -527,6 +510,8 @@ func TestLogsHostileRecordsAndTerminalSanitization(t *testing.T) {
 }
 
 func TestLogsBrokenWriterNoRecursion(t *testing.T) {
+	t.Parallel()
+
 	tempDir := t.TempDir()
 	logPath := filepath.Join(tempDir, "broken.log")
 

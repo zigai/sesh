@@ -58,6 +58,8 @@ func commitSnapshotAt(t *testing.T, r *Repository, finishedTime time.Time) Gener
 }
 
 func TestRetentionPolicyCountPruning(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -105,6 +107,8 @@ func TestRetentionPolicyCountPruning(t *testing.T) {
 }
 
 func TestRetentionPolicyAgePruning(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -157,6 +161,8 @@ func TestRetentionPolicyAgePruning(t *testing.T) {
 }
 
 func TestRetentionPolicyComposition(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -198,6 +204,8 @@ func TestRetentionPolicyComposition(t *testing.T) {
 }
 
 func TestRetentionExactCutoffEquality(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -237,6 +245,8 @@ func TestRetentionExactCutoffEquality(t *testing.T) {
 }
 
 func TestRetentionFutureTimestampsAndClockRollback(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -274,6 +284,8 @@ func TestRetentionFutureTimestampsAndClockRollback(t *testing.T) {
 }
 
 func TestRetentionNewestFiveBySequenceNotWallClock(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -307,6 +319,8 @@ func TestRetentionNewestFiveBySequenceNotWallClock(t *testing.T) {
 }
 
 func TestRetentionProtectsCurrentGeneration(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -347,6 +361,8 @@ func TestRetentionProtectsCurrentGeneration(t *testing.T) {
 }
 
 func TestRetentionProtectsActiveRecoveryPins(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -397,6 +413,8 @@ func TestRetentionProtectsActiveRecoveryPins(t *testing.T) {
 }
 
 func TestRetentionPreservesLatestAttemptSafeguards(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -444,6 +462,8 @@ func TestRetentionPreservesLatestAttemptSafeguards(t *testing.T) {
 }
 
 func TestRetentionDisabledSettings(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -491,6 +511,8 @@ func TestRetentionDisabledSettings(t *testing.T) {
 }
 
 func TestRetentionInvalidPolicies(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	now := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
@@ -517,6 +539,8 @@ func TestRetentionInvalidPolicies(t *testing.T) {
 }
 
 func TestRetentionByAgeDoesNotReadManifests(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
 	policy := RetentionPolicy{MaxAge: 1 * time.Hour, MaxCount: 0}
 	path := filepath.Join(t.TempDir(), "repository")
@@ -543,6 +567,8 @@ func TestRetentionByAgeDoesNotReadManifests(t *testing.T) {
 }
 
 func TestRetentionPublicationFaultPreservesUncertainty(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -568,6 +594,8 @@ func TestRetentionPublicationFaultPreservesUncertainty(t *testing.T) {
 }
 
 func TestRetentionCancellationDoesNotReportRemovals(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -588,6 +616,8 @@ func TestRetentionCancellationDoesNotReportRemovals(t *testing.T) {
 }
 
 func TestRetentionCatalogMembershipOnlyNoPhysicalDeletion(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -636,6 +666,8 @@ func TestRetentionCatalogMembershipOnlyNoPhysicalDeletion(t *testing.T) {
 }
 
 func TestConcurrentRetentionPinDelete(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -701,6 +733,8 @@ func TestConcurrentRetentionPinDelete(t *testing.T) {
 }
 
 func TestRetentionNoOpDoesNotPublishOrReplaceCatalog(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -747,6 +781,8 @@ func TestRetentionNoOpDoesNotPublishOrReplaceCatalog(t *testing.T) {
 }
 
 func TestRetentionEmptyRepositoryDoesNotPublish(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
 	emptyPath := filepath.Join(t.TempDir(), "empty-repo")
 	emptyRepo := openRepository(t, emptyPath)
@@ -769,6 +805,8 @@ func TestRetentionEmptyRepositoryDoesNotPublish(t *testing.T) {
 }
 
 func TestRetentionFutureTimestampSubjectToCountPolicy(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -836,6 +874,8 @@ func retireManifestSchema(t *testing.T, r *Repository, path string, id string) {
 }
 
 func TestRetentionRemovesGenerationsWithUnsupportedSchema(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
 	policies := map[string]RetentionPolicy{
 		"age":   {MaxAge: 24 * time.Hour},
@@ -963,6 +1003,8 @@ func assertRemoved(t *testing.T, result RetentionResult, want ...Generation) {
 }
 
 func TestHourlyThinningKeepsEverySaveInsideTheWindow(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	now := time.Date(2026, 9, 19, 12, 30, 0, 0, time.UTC)
 
@@ -981,6 +1023,8 @@ func TestHourlyThinningKeepsEverySaveInsideTheWindow(t *testing.T) {
 }
 
 func TestHourlyThinningKeepsNewestOfEachOldHourAsTimeAdvances(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	now := time.Date(2026, 9, 19, 12, 30, 0, 0, time.UTC)
 	firstHour := time.Date(2026, 9, 17, 8, 0, 0, 0, time.UTC)
@@ -1014,6 +1058,8 @@ func TestHourlyThinningKeepsNewestOfEachOldHourAsTimeAdvances(t *testing.T) {
 }
 
 func TestHourlyThinningOfHourCrossingTheCutoffKeepsItsNewestSave(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	now := time.Date(2026, 9, 19, 12, 30, 0, 0, time.UTC)
 
@@ -1041,6 +1087,8 @@ func TestHourlyThinningOfHourCrossingTheCutoffKeepsItsNewestSave(t *testing.T) {
 }
 
 func TestHourlyThinningPrefersCompleteGeneration(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	now := time.Date(2026, 9, 19, 12, 30, 0, 0, time.UTC)
 	mixedHour := time.Date(2026, 9, 17, 8, 0, 0, 0, time.UTC)
@@ -1062,6 +1110,8 @@ func TestHourlyThinningPrefersCompleteGeneration(t *testing.T) {
 }
 
 func TestHourlyThinningNeverRemovesProtectedGenerations(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	now := time.Date(2026, 9, 19, 12, 30, 0, 0, time.UTC)
 	oldHour := time.Date(2026, 9, 17, 8, 0, 0, 0, time.UTC)
@@ -1108,6 +1158,8 @@ func TestHourlyThinningNeverRemovesProtectedGenerations(t *testing.T) {
 }
 
 func TestAgeLimitRemovesHourlySurvivors(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	now := time.Date(2026, 9, 19, 12, 30, 0, 0, time.UTC)
 
@@ -1132,6 +1184,8 @@ func TestAgeLimitRemovesHourlySurvivors(t *testing.T) {
 }
 
 func TestThinnedGenerationsDoNotUseCountSlots(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	now := time.Date(2026, 9, 19, 12, 30, 0, 0, time.UTC)
 	oldHour := time.Date(2026, 9, 17, 8, 0, 0, 0, time.UTC)

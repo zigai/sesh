@@ -32,6 +32,8 @@ const (
 )
 
 func TestProcessDeathResumeRewriteBoundaries(t *testing.T) {
+	t.Parallel()
+
 	testCases := []struct {
 		name     string
 		boundary string
@@ -201,6 +203,8 @@ func resumeWorkerCmd(
 }
 
 func TestResumeRewriteWorker(t *testing.T) {
+	t.Parallel()
+
 	mode := os.Getenv("SESH_TEST_RESUME_WORKER")
 	if mode == "" {
 		t.Skip("subprocess entry point")

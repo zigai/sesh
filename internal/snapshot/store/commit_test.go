@@ -35,6 +35,8 @@ func commitCompleteFixture(t *testing.T, r *Repository) Generation {
 }
 
 func TestPublicationNeverFallsBack(t *testing.T) {
+	t.Parallel()
+
 	for _, state := range []string{
 		"pending",
 		"failed",
@@ -113,6 +115,8 @@ func stageAttempt(t *testing.T, r *Repository, id string, state string) {
 }
 
 func TestOutOfOrderSaveCompletion(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 
 	older, err := r.Begin(t.Context())

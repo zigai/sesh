@@ -76,6 +76,8 @@ func validFixtureIntent(generation string, sequence uint64) CollectionIntent {
 }
 
 func TestCollectionResumesAfterInterruptionAtEachBoundary(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		phase    string
 		finished bool
@@ -196,6 +198,8 @@ func changedContentFixtures() []struct {
 }
 
 func TestCollectionQuarantinesChangedGenerationContent(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range changedContentFixtures() {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -281,6 +285,8 @@ func assertOnlyIntentRecordsChanged(t *testing.T, before map[string]bool, after 
 }
 
 func TestCollectionQuarantinesContradictoryIntentEvidence(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -330,6 +336,8 @@ func withUnknownIntentMember(t *testing.T, intent CollectionIntent) []byte {
 }
 
 func TestCollectionPreservesUnreadableIntentRecords(t *testing.T) {
+	t.Parallel()
+
 	generation := "0123456789abcdef0123456789abcdef"
 
 	tests := []struct {
@@ -404,6 +412,8 @@ func TestCollectionPreservesUnreadableIntentRecords(t *testing.T) {
 }
 
 func TestCollectionInspectionReportsDurableIntent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -449,6 +459,8 @@ func TestCollectionInspectionReportsDurableIntent(t *testing.T) {
 }
 
 func TestCollectionIntentRecordsAreNotReusable(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 3)
@@ -495,6 +507,8 @@ func TestCollectionIntentRecordsAreNotReusable(t *testing.T) {
 }
 
 func TestCollectionResumesFromAnotherRepositoryHandle(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -526,6 +540,8 @@ func TestCollectionResumesFromAnotherRepositoryHandle(t *testing.T) {
 }
 
 func TestCollectionRecordsPrivateIntentInventory(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -597,6 +613,8 @@ func storedCollectionIntent(t *testing.T, path string, generation string) ([]str
 }
 
 func TestCollectionKeepsIntentIdentityStableAcrossResumes(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)

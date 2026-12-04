@@ -14,6 +14,8 @@ import (
 )
 
 func TestResumeRewriteRacesSavePinsRetentionAndCollection(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)

@@ -17,6 +17,8 @@ import (
 )
 
 func TestCatalogCorruptionFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	for name, mutate := range map[string]func(*Catalog){
 		"unsupported version": func(c *Catalog) { c.Version++ },
 		"missing attempt":     func(c *Catalog) { c.Attempts = nil },
@@ -61,6 +63,8 @@ func TestCatalogCorruptionFailsClosed(t *testing.T) {
 }
 
 func TestCatalogJSONCannotGuessOrFallback(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"unknown", "duplicate", "missing", "null", "trailing", "oversized"} {
 		t.Run(kind, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")

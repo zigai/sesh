@@ -10,6 +10,8 @@ import (
 )
 
 func TestDirPopupSessionNameIsDeterministicAcrossSymlinks(t *testing.T) {
+	t.Parallel()
+
 	base := t.TempDir()
 	realDir := filepath.Join(base, "real")
 
@@ -36,6 +38,8 @@ func TestDirPopupSessionNameIsDeterministicAcrossSymlinks(t *testing.T) {
 }
 
 func TestResolvePopupTermFallbacks(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		in   string
 		want string
@@ -55,6 +59,8 @@ func TestResolvePopupTermFallbacks(t *testing.T) {
 }
 
 func TestScopedPopupSessionName(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	socket := "/tmp/tmux-1000/default"
 

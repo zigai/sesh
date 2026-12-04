@@ -21,6 +21,8 @@ type restoreFixture struct {
 }
 
 func TestRestoreLaunchesKeepsCapturedLaunchesWhenWakingThePrevious(t *testing.T) {
+	t.Parallel()
+
 	f := newRestoreFixture(t)
 
 	launches, err := task.NewRestoreLaunches(f.store, wakePolicy(t, config.WakeOnRestorePrevious), seshBinary).
@@ -48,6 +50,8 @@ func TestRestoreLaunchesKeepsCapturedLaunchesWhenWakingThePrevious(t *testing.T)
 }
 
 func TestRestoreLaunchesStartTaskPanesWithTheTaskEnvironment(t *testing.T) {
+	t.Parallel()
+
 	f := newRestoreFixture(t)
 	f.manifest.Panes[0].Launch.Environment = []model.Variable{
 		{Name: model.Bytes("PATH"), Value: model.Bytes("/bin"), State: "set", Hidden: false},
@@ -88,6 +92,8 @@ func TestRestoreLaunchesStartTaskPanesWithTheTaskEnvironment(t *testing.T) {
 }
 
 func TestRestoreLaunchesRunsTheRecordedCommandOfRestartingTaskPanesOnly(t *testing.T) {
+	t.Parallel()
+
 	f := newRestoreFixture(t)
 
 	restart := func(pane, value string) {
@@ -121,6 +127,8 @@ func TestRestoreLaunchesRunsTheRecordedCommandOfRestartingTaskPanesOnly(t *testi
 }
 
 func TestRestoreLaunchesIgnoresAnUnreadableRestartCommand(t *testing.T) {
+	t.Parallel()
+
 	for _, value := range []string{
 		`not json`,
 		`{"directory":"/w","argv":[]}`,
@@ -148,6 +156,8 @@ func TestRestoreLaunchesIgnoresAnUnreadableRestartCommand(t *testing.T) {
 }
 
 func TestRestoreLaunchesBringsEveryTaskBackAsleepWithNone(t *testing.T) {
+	t.Parallel()
+
 	f := newRestoreFixture(t)
 
 	launches, err := task.NewRestoreLaunches(f.store, wakePolicy(t, config.WakeOnRestoreNone), seshBinary).
@@ -174,6 +184,8 @@ func TestRestoreLaunchesBringsEveryTaskBackAsleepWithNone(t *testing.T) {
 }
 
 func TestRestoreLaunchesResumesOnlyTheNewestTasksWithACount(t *testing.T) {
+	t.Parallel()
+
 	f := newRestoreFixture(t)
 
 	launches, err := task.NewRestoreLaunches(f.store, wakePolicy(t, "2"), seshBinary).
@@ -188,6 +200,8 @@ func TestRestoreLaunchesResumesOnlyTheNewestTasksWithACount(t *testing.T) {
 }
 
 func TestRestoreLaunchesCommitRecordsResumeOnlyForPlannedPanes(t *testing.T) {
+	t.Parallel()
+
 	f := newRestoreFixture(t)
 	launches := task.NewRestoreLaunches(
 		f.store,
@@ -229,6 +243,8 @@ func TestRestoreLaunchesCommitRecordsResumeOnlyForPlannedPanes(t *testing.T) {
 }
 
 func TestRestoreLaunchesReconcilesCapturedAgentStates(t *testing.T) {
+	t.Parallel()
+
 	for _, policy := range []string{config.WakeOnRestorePrevious, config.WakeOnRestoreNone, "1"} {
 		t.Run(policy, func(t *testing.T) {
 			f := newRestoreFixture(t)

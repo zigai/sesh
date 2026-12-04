@@ -24,6 +24,8 @@ type (
 )
 
 func TestSnapshotSaveListHistoryVerifyWorkflow(t *testing.T) {
+	t.Parallel()
+
 	server := newCaptureCLIServer(t)
 
 	socket := server.Endpoint().SocketPath
@@ -335,6 +337,8 @@ func testVerifyWorkflow(t *testing.T, repoDir string, savedGen string) {
 }
 
 func TestSnapshotVerifyReportsCorruptedArtifacts(t *testing.T) {
+	t.Parallel()
+
 	server := newCaptureCLIServer(t)
 	socket := server.Endpoint().SocketPath
 
@@ -453,6 +457,8 @@ func assertExplicitVerifyResult(t *testing.T, verRes snapshotVerifyResultJSON) {
 }
 
 func TestSnapshotVerifyCompleteNativeFixture(t *testing.T) {
+	t.Parallel()
+
 	repoDir := filepath.Join(t.TempDir(), "repo")
 
 	repo, err := store.Open(t.Context(), repoDir)
@@ -610,6 +616,8 @@ func appendFailedAttemptToCatalog(t *testing.T, repoDir string) {
 }
 
 func TestFailedLatestSaveFallsBackToNewestFinishedGeneration(t *testing.T) {
+	t.Parallel()
+
 	server := newCaptureCLIServer(t)
 	socket := server.Endpoint().SocketPath
 
@@ -700,20 +708,9 @@ func TestFailedLatestSaveFallsBackToNewestFinishedGeneration(t *testing.T) {
 }
 
 func TestSubprocessExecution(t *testing.T) {
-	binaryDir := t.TempDir()
-	binaryPath := filepath.Join(binaryDir, "sesh")
+	t.Parallel()
 
-	repoRoot, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatalf("resolving repo root: %v", err)
-	}
-
-	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-o", binaryPath, "./cmd/sesh")
-
-	buildCmd.Dir = repoRoot
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build failed: %v\noutput: %s", err, out)
-	}
+	binaryPath := sharedSeshBinary(t)
 
 	versionCmd := exec.CommandContext(t.Context(), binaryPath, "--version")
 

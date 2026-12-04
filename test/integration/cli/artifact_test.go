@@ -72,6 +72,8 @@ type artifactPaneStructure struct {
 }
 
 func TestBuiltArtifactSavesRestoresAndRejectsCorruptNativeRepository(t *testing.T) {
+	t.Parallel()
+
 	fixture := newArtifactBinaryFixture(t)
 	source, sourceSession, wantStructure := newArtifactSource(t)
 	repository := filepath.Join(t.TempDir(), "repository")
@@ -276,17 +278,11 @@ func waitForTaskActionResult(
 func newArtifactBinaryFixture(t *testing.T) artifactBinaryFixture {
 	t.Helper()
 
-	repositoryRoot, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatalf("resolve repository root: %v", err)
-	}
-
 	root := t.TempDir()
-	binary := filepath.Join(root, "bin", "sesh")
+	binary := sharedSeshBinary(t)
 	workDir := filepath.Join(root, "outside-checkout")
 
 	paths := []string{
-		filepath.Dir(binary),
 		workDir,
 		filepath.Join(root, "home"),
 		filepath.Join(root, "config"),
@@ -299,22 +295,6 @@ func newArtifactBinaryFixture(t *testing.T) artifactBinaryFixture {
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			t.Fatalf("create isolated artifact directory: %v", err)
 		}
-	}
-
-	build := exec.CommandContext(
-		t.Context(),
-		"go",
-		"build",
-		"-mod=readonly",
-		"-o",
-		binary,
-		"./cmd/sesh",
-	)
-	build.Dir = repositoryRoot
-	build.Env = environmentWithGOWORKOff()
-
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build standalone sesh artifact: %v\n%s", err, output)
 	}
 
 	assertArtifactUsesPublishedGotmux(t, binary)
@@ -336,18 +316,6 @@ func newArtifactBinaryFixture(t *testing.T) artifactBinaryFixture {
 			"LANG=C.UTF-8",
 		},
 	}
-}
-
-func environmentWithGOWORKOff() []string {
-	environment := make([]string, 0, len(os.Environ())+1)
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if name != "GOWORK" {
-			environment = append(environment, entry)
-		}
-	}
-
-	return append(environment, "GOWORK=off")
 }
 
 func assertArtifactUsesPublishedGotmux(t *testing.T, binary string) {

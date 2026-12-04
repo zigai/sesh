@@ -22,6 +22,8 @@ import (
 )
 
 func TestRetentionBytesExactByteBoundary(t *testing.T) {
+	t.Parallel()
+
 	t.Run("boundary_A_exact_fit", func(t *testing.T) {
 		r, _, _, total, protectedBytes := setupExactBoundaryFixture(t)
 
@@ -208,6 +210,8 @@ func testExactBoundaryE(t *testing.T, r *Repository, protectedBytes int64) {
 }
 
 func TestRetentionBytesUnevenCompressedSizesAndManifestOverhead(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -254,6 +258,8 @@ func TestRetentionBytesUnevenCompressedSizesAndManifestOverhead(t *testing.T) {
 }
 
 func TestRetentionBytesOldestFirstDeterministicSelection(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -291,6 +297,8 @@ func TestRetentionBytesOldestFirstDeterministicSelection(t *testing.T) {
 }
 
 func TestRetentionBytesComposition(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -344,6 +352,8 @@ func TestRetentionBytesComposition(t *testing.T) {
 }
 
 func TestRetentionBytesProtectedSourcesOverBudget(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -379,6 +389,8 @@ func TestRetentionBytesProtectedSourcesOverBudget(t *testing.T) {
 }
 
 func TestRetentionBytesPinnedSourceRace(t *testing.T) {
+	t.Parallel()
+
 	t.Run("permanent_pin_survival", testPermanentPinSurvival)
 	t.Run("concurrent_pin_retain_race", testConcurrentPinRetainRace)
 }
@@ -535,6 +547,8 @@ func verifyPinTrialOutcome(
 }
 
 func TestRetentionBytesDisabledPolicy(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -562,6 +576,8 @@ func TestRetentionBytesDisabledPolicy(t *testing.T) {
 }
 
 func TestRetentionBytesTamperedManifestDigest(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -584,6 +600,8 @@ func TestRetentionBytesTamperedManifestDigest(t *testing.T) {
 }
 
 func TestRetentionBytesCorruptedArtifact(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -604,6 +622,8 @@ func TestRetentionBytesCorruptedArtifact(t *testing.T) {
 }
 
 func TestRetentionBytesTruncatedArtifact(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -635,6 +655,8 @@ func TestRetentionBytesTruncatedArtifact(t *testing.T) {
 }
 
 func TestRetentionBytesOversizedArtifact(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -667,6 +689,8 @@ func TestRetentionBytesOversizedArtifact(t *testing.T) {
 }
 
 func TestRetentionBytesSymlinksHardlinksFIFOs(t *testing.T) {
+	t.Parallel()
+
 	t.Run("symlink", testSymlinkArtifact)
 	t.Run("hardlink", testHardlinkArtifact)
 	t.Run("fifo", testFIFOArtifact)
@@ -765,6 +789,8 @@ func testFIFOArtifact(t *testing.T) {
 }
 
 func TestRetentionBytesOverflowSyntheticInputs(t *testing.T) {
+	t.Parallel()
+
 	cat := Catalog{
 		Version:  catalogVersion,
 		Sequence: 10,
@@ -827,6 +853,8 @@ func TestRetentionBytesOverflowSyntheticInputs(t *testing.T) {
 }
 
 func TestRetentionBytesCancelUncertainPublish(t *testing.T) {
+	t.Parallel()
+
 	t.Run("cancellation", testRetentionBytesCancellation)
 	t.Run("uncertain_before_replacement", testRetentionBytesUncertainBefore)
 	t.Run("uncertain_after_replacement", testRetentionBytesUncertainAfter)
@@ -960,6 +988,8 @@ func testRetentionBytesUncertainAfter(t *testing.T) {
 }
 
 func TestRetentionBytesPhysicalSourcePreservation(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -1000,6 +1030,8 @@ func TestRetentionBytesPhysicalSourcePreservation(t *testing.T) {
 }
 
 func TestRetentionBytesNoOpDoesNotPublish(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -1046,6 +1078,8 @@ func TestRetentionBytesNoOpDoesNotPublish(t *testing.T) {
 }
 
 func TestRetentionBytesMissingSizeMapRejected(t *testing.T) {
+	t.Parallel()
+
 	cat := Catalog{
 		Version:  catalogVersion,
 		Sequence: 10,

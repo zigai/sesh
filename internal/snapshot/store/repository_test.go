@@ -117,6 +117,8 @@ func commitFixture(t *testing.T, r *Repository) Generation {
 }
 
 func TestRepositoryRoundTripAndExplicitIncomplete(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generation := commitFixture(t, r)
@@ -163,6 +165,8 @@ func TestRepositoryRoundTripAndExplicitIncomplete(t *testing.T) {
 }
 
 func TestPublicationFaultsPreservePriorGeneration(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{
 		faultStageSynced,
 		faultGenerationPublished,
@@ -203,6 +207,8 @@ func TestPublicationFaultsPreservePriorGeneration(t *testing.T) {
 }
 
 func TestCorruptionAndArtifactLimits(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"manifest", "artifact", "trailing", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -220,6 +226,8 @@ func TestCorruptionAndArtifactLimits(t *testing.T) {
 }
 
 func TestArtifactLimits(t *testing.T) {
+	t.Parallel()
+
 	for _, content := range []string{"", "wrong", "too much content beyond declared length"} {
 		r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 
@@ -238,6 +246,8 @@ func TestArtifactLimits(t *testing.T) {
 }
 
 func TestPinsAndUnknownActionsSurviveReopen(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -319,6 +329,8 @@ func TestPinsAndUnknownActionsSurviveReopen(t *testing.T) {
 }
 
 func TestConcurrentAttemptsAndCanceledLock(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	other := openRepository(t, path)
@@ -370,6 +382,8 @@ func TestConcurrentAttemptsAndCanceledLock(t *testing.T) {
 }
 
 func TestPendingAttemptOfGoneSaveIsSettledAndLiveOneIsKept(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	live := openRepository(t, path)
@@ -514,6 +528,8 @@ func rewriteFixtureFile(t *testing.T, path string, data []byte) {
 }
 
 func TestForeignPointerCannotInitializeNativeRepository(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)

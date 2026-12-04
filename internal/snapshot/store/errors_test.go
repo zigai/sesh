@@ -13,6 +13,8 @@ import (
 )
 
 func TestPublicRepositoryDiagnostics(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	_, readErr := r.Read(t.Context(), "private-snapshot-name")
 	assertRepositoryDiagnostic(t, readErr, "read", "snapshot_unavailable", ErrUnavailable)
@@ -29,6 +31,8 @@ func TestPublicRepositoryDiagnostics(t *testing.T) {
 }
 
 func TestUncertainPublicationRetainsTypedCause(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 

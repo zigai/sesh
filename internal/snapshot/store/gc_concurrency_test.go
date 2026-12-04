@@ -48,6 +48,8 @@ func singleRetention(ctx context.Context, r *Repository) error {
 }
 
 func TestCollectionConcurrentWithReadsPinsAndRetention(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	other := openRepository(t, path)
@@ -105,6 +107,8 @@ func TestCollectionConcurrentWithReadsPinsAndRetention(t *testing.T) {
 }
 
 func TestCollectionAndRetentionRaceWithNewPin(t *testing.T) {
+	t.Parallel()
+
 	for range 5 {
 		testCollectionPinRace(t)
 	}

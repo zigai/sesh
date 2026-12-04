@@ -45,6 +45,8 @@ type sleepFixture struct {
 }
 
 func TestSleepStopsAnIdleAgentAndRecordsHowToResumeIt(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 	pid := harnessPID(t, f)
 
@@ -76,6 +78,8 @@ func TestSleepStopsAnIdleAgentAndRecordsHowToResumeIt(t *testing.T) {
 }
 
 func TestSleepRefusesAnAgentThatIsNotIdle(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 	f.agents.activity = "running"
 
@@ -83,6 +87,8 @@ func TestSleepRefusesAnAgentThatIsNotIdle(t *testing.T) {
 }
 
 func TestSleepRefusesAHarnessWhoseStopIsNotVerified(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 	f.agents.harness = "cursor"
 
@@ -90,6 +96,8 @@ func TestSleepRefusesAHarnessWhoseStopIsNotVerified(t *testing.T) {
 }
 
 func TestSleepRefusesAPaneWithoutTrackedAgent(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 	f.agents.missing = true
 
@@ -97,6 +105,8 @@ func TestSleepRefusesAPaneWithoutTrackedAgent(t *testing.T) {
 }
 
 func TestSleepRefusesWhenThePaneDoesNotRunTheHarness(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 
 	if err := syscall.Kill(harnessPID(t, f), syscall.SIGKILL); err != nil {
@@ -109,6 +119,8 @@ func TestSleepRefusesWhenThePaneDoesNotRunTheHarness(t *testing.T) {
 }
 
 func TestInterruptedSleepRetainsResumeAndCanWakeSafely(t *testing.T) {
+	t.Parallel()
+
 	for _, running := range []bool{false, true} {
 		t.Run(fmt.Sprintf("harness_running=%t", running), func(t *testing.T) {
 			f := newSleepFixtureWith(t, func(dir string) {
@@ -244,6 +256,8 @@ func assertWakeAfterInterruptedSleep(t *testing.T, f sleepFixture, pid int, runn
 }
 
 func TestSleepTimeoutRetainsResumeAndWakeKeepsTheRunningAgent(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixtureWith(t, func(dir string) {
 		if err := os.WriteFile(filepath.Join(dir, fakeHarnessIgnoreTerm), nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -285,6 +299,8 @@ func TestSleepTimeoutRetainsResumeAndWakeKeepsTheRunningAgent(t *testing.T) {
 }
 
 func TestWakeRelaunchesTheAgentThroughItsResumeCommand(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 	sleepTask(t, f)
 
@@ -309,6 +325,8 @@ func TestWakeRelaunchesTheAgentThroughItsResumeCommand(t *testing.T) {
 }
 
 func TestWakeResumesATaskWhoseEarlierWakeWasInterrupted(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 	sleepTask(t, f)
 	setStoredState(t, f, task.StateWaking)
@@ -322,6 +340,8 @@ func TestWakeResumesATaskWhoseEarlierWakeWasInterrupted(t *testing.T) {
 }
 
 func TestWakeOnlyMarksAwakeATaskWhoseHarnessAlreadyRuns(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 	sleepTask(t, f)
 
@@ -357,6 +377,8 @@ func TestWakeOnlyMarksAwakeATaskWhoseHarnessAlreadyRuns(t *testing.T) {
 }
 
 func TestWakeRefusesATaskThatIsNotAsleep(t *testing.T) {
+	t.Parallel()
+
 	f := newSleepFixture(t)
 
 	if _, err := f.service.Wake(t.Context(), f.record.ID); !errors.Is(err, task.ErrNotAsleep) {

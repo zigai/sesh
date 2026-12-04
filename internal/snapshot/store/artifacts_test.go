@@ -19,6 +19,8 @@ import (
 )
 
 func TestGenerationArtifactsAreBoundToSource(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"missing", "tampered", "truncated", "symlink", "hardlink"} {
 		t.Run(kind, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -79,6 +81,8 @@ func corruptArtifact(t *testing.T, file string, kind string) {
 }
 
 func TestTerminalArtifactsPreserveExactBytes(t *testing.T) {
+	t.Parallel()
+
 	for name, content := range map[string][]byte{
 		"empty": {}, "single line": []byte("marker"), "spaces": []byte("line one\n\nline two  \n   \n\t\n"),
 		"broadcast": []byte(
@@ -144,6 +148,8 @@ func readGzipFixture(t *testing.T, path string) []byte {
 }
 
 func TestSameTimestampSavesKeepTheirOwnContent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	first := commitContentFixture(t, r, []byte("first\n"))
@@ -177,6 +183,8 @@ func TestSameTimestampSavesKeepTheirOwnContent(t *testing.T) {
 }
 
 func TestArtifactVerificationKeepsOpenedSourceAcrossRename(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -300,6 +308,8 @@ func createAlternateGzipEncoding(t *testing.T, plaintext []byte, origSize int64)
 }
 
 func TestArtifactVerificationContextCancellation(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	content := []byte("cancellation payload\n")
@@ -328,6 +338,8 @@ func TestArtifactVerificationContextCancellation(t *testing.T) {
 }
 
 func TestArtifactVerificationTrailingAndSizeValidation(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	content := []byte("trailing bytes test content\n")

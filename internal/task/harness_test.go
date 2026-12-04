@@ -12,6 +12,8 @@ import (
 var errNotOnPath = errors.New("not on PATH")
 
 func TestHarnessesOfferConfiguredEntriesInOrderAndResolveNameOnlyOnes(t *testing.T) {
+	t.Parallel()
+
 	cfg := config.DefaultTasksConfig()
 	cfg.Harness = []config.HarnessConfig{
 		{Name: "pi", Command: nil},
@@ -37,6 +39,8 @@ func TestHarnessesOfferConfiguredEntriesInOrderAndResolveNameOnlyOnes(t *testing
 }
 
 func TestHarnessesOfferEveryInstalledSupportedHarnessWithoutConfiguration(t *testing.T) {
+	t.Parallel()
+
 	offered := task.Harnesses(config.DefaultTasksConfig(), onPath("pi", "claude"))
 
 	names := make([]string, 0, len(offered))

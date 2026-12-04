@@ -17,6 +17,8 @@ import (
 )
 
 func TestRetainedSourceReleasedOnlyAfterVerification(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -87,6 +89,8 @@ func TestRetainedSourceReleasedOnlyAfterVerification(t *testing.T) {
 }
 
 func TestRetainRejectsCountBelowMinimum(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -106,6 +110,8 @@ func TestRetainRejectsCountBelowMinimum(t *testing.T) {
 }
 
 func TestRetainPublicationFaultDoesNotReportRemovals(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -130,6 +136,8 @@ func TestRetainPublicationFaultDoesNotReportRemovals(t *testing.T) {
 }
 
 func TestDeleteRejectsCurrentOrPinned(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	gen1 := commitFixture(t, r)
@@ -211,6 +219,8 @@ func attemptIDs(catalog Catalog) []string {
 }
 
 func TestRetentionCompactsHistoryOfCollectedGenerations(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	failedBeforeHistory := failedAttempt(t, r)
@@ -280,6 +290,8 @@ func TestRetentionCompactsHistoryOfCollectedGenerations(t *testing.T) {
 }
 
 func TestRetentionKeepsEvidenceForDeferredAndInterruptedCollection(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 3)
@@ -307,6 +319,8 @@ func TestRetentionKeepsEvidenceForDeferredAndInterruptedCollection(t *testing.T)
 }
 
 func TestRetentionKeepsReferencedPendingAndRecentAttempts(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	oldest := commitCompleteFixture(t, r)

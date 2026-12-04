@@ -137,6 +137,8 @@ func commitMultiSessionFixture(t *testing.T, r *Repository) Generation {
 }
 
 func TestRemoveSessionsExactSurvivorPreservation(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -261,6 +263,8 @@ func verifyExactSurvivorCatalog(
 }
 
 func TestRemoveSessionsAllRetirement(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -316,6 +320,8 @@ func verifyRetirementCatalog(t *testing.T, r *Repository, sourceID string, mutat
 }
 
 func TestRemoveSessionsEmptySelection(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -342,6 +348,8 @@ func TestRemoveSessionsEmptySelection(t *testing.T) {
 }
 
 func TestRemoveSessionsInvalidAndUnknownSelections(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -425,6 +433,8 @@ func TestRemoveSessionsInvalidAndUnknownSelections(t *testing.T) {
 }
 
 func TestRemoveSessionsCurrentVsNonCurrent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -518,6 +528,8 @@ func testRetireCurrent(t *testing.T, r *Repository, g1PrimeID string, g2 Generat
 }
 
 func TestRemoveSessionsActiveRecoveryPinConflict(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -559,6 +571,8 @@ func TestRemoveSessionsActiveRecoveryPinConflict(t *testing.T) {
 }
 
 func TestRemoveSessionsConcurrentPendingConflict(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -633,6 +647,8 @@ func TestRemoveSessionsConcurrentPendingConflict(t *testing.T) {
 }
 
 func TestRemoveSessionsCallerIDConflictAndReplay(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source1 := commitMultiSessionFixture(t, r)
@@ -689,6 +705,8 @@ func TestRemoveSessionsCallerIDConflictAndReplay(t *testing.T) {
 }
 
 func TestReconcileRewriteCallerDeath(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -717,6 +735,8 @@ func TestReconcileRewriteCallerDeath(t *testing.T) {
 }
 
 func TestRemoveSessionsCallerOwnedResults(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -746,6 +766,8 @@ func TestRemoveSessionsCallerOwnedResults(t *testing.T) {
 }
 
 func TestRemoveSessionsIncompleteSourcePreserved(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -794,6 +816,8 @@ func TestRemoveSessionsIncompleteSourcePreserved(t *testing.T) {
 }
 
 func TestRemoveSessionsSubsequentCollectionAndIdentitySurvival(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -839,6 +863,8 @@ func TestRemoveSessionsSubsequentCollectionAndIdentitySurvival(t *testing.T) {
 }
 
 func TestRemoveSessionsFaultBoundaries(t *testing.T) {
+	t.Parallel()
+
 	for _, boundary := range []string{
 		"rewrite_stage_synced",
 		"rewrite_generation_published",

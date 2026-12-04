@@ -18,6 +18,8 @@ import (
 )
 
 func TestConcurrentRewriteAndSameSourcePinRace(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	rMain := openRepository(t, path)
 	source := commitMultiSessionFixture(t, rMain)
@@ -175,6 +177,8 @@ func verifyPinWonOutcome(
 }
 
 func TestConcurrentRewriteAndDifferentSourcePinRace(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	rMain := openRepository(t, path)
 	g1 := commitMultiSessionFixture(t, rMain)
@@ -234,6 +238,8 @@ func TestConcurrentRewriteAndDifferentSourcePinRace(t *testing.T) {
 }
 
 func TestConcurrentRewriteAndUnrelatedSaveRace(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	rMain := openRepository(t, path)
 	g1 := commitMultiSessionFixture(t, rMain)
@@ -363,6 +369,8 @@ func verifyUnrelatedSaveSourceBytes(
 }
 
 func TestConcurrentDuplicateSameIDRewriteRace(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	rMain := openRepository(t, path)
 	source := commitMultiSessionFixture(t, rMain)
@@ -417,6 +425,8 @@ func TestConcurrentDuplicateSameIDRewriteRace(t *testing.T) {
 }
 
 func TestConcurrentSameIDConflictingRewriteRace(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	rMain := openRepository(t, path)
 	source := commitMultiSessionFixture(t, rMain)
@@ -467,6 +477,8 @@ func TestConcurrentSameIDConflictingRewriteRace(t *testing.T) {
 }
 
 func TestConcurrentRewriteAndRetentionRace(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	rMain := openRepository(t, path)
 

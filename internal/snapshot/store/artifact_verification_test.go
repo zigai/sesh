@@ -29,6 +29,8 @@ func (w cancelArtifactWriter) Write(data []byte) (int, error) {
 }
 
 func TestArtifactVerificationPreservesFinalReadCancellation(t *testing.T) {
+	t.Parallel()
+
 	for name, outputErr := range map[string]error{"successful_output": nil, "failed_output": io.ErrClosedPipe} {
 		t.Run(name, func(t *testing.T) {
 			file, descriptor := artifactVerificationFile(t, []byte("synthetic artifact"))
@@ -54,6 +56,8 @@ func TestArtifactVerificationPreservesFinalReadCancellation(t *testing.T) {
 }
 
 func TestArtifactVerificationRejectsOversizedCompressedFile(t *testing.T) {
+	t.Parallel()
+
 	file, descriptor := artifactVerificationFile(t, []byte("synthetic artifact"))
 	if err := file.Truncate(maxCompressedBytes + 1); err != nil {
 		t.Fatal(err)

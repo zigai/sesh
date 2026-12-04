@@ -36,6 +36,8 @@ type finishFixture struct {
 }
 
 func TestFinishRefusesToLoseUnmergedCommitsAndChanges(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	commit(t, f.record.Directory)
 
@@ -63,6 +65,8 @@ func TestFinishRefusesToLoseUnmergedCommitsAndChanges(t *testing.T) {
 }
 
 func TestFinishRefusesUnmergedCommitsWhenTheWorktreeIsGone(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	commit(t, f.record.Directory)
 	tip := gitOutput(t, f.record.Directory, "rev-parse", "HEAD")
@@ -94,6 +98,8 @@ func TestFinishRefusesUnmergedCommitsWhenTheWorktreeIsGone(t *testing.T) {
 }
 
 func TestFinishRefusesATaskWhosePullRequestWasClosedUnmerged(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	f.prs.pr, f.prs.found = task.PullRequest{Number: 7, State: task.PRClosed, URL: ""}, true
 
@@ -112,6 +118,8 @@ func TestFinishRefusesATaskWhosePullRequestWasClosedUnmerged(t *testing.T) {
 }
 
 func TestFinishRemovesAMergedTaskWithoutDiscard(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name            string
 		squash          bool
@@ -152,6 +160,8 @@ func TestFinishRemovesAMergedTaskWithoutDiscard(t *testing.T) {
 }
 
 func TestFinishRefusesCommitsAddedAfterPullRequestMerge(t *testing.T) {
+	t.Parallel()
+
 	for _, squash := range []bool{false, true} {
 		t.Run(map[bool]string{false: "merge", true: "squash"}[squash], func(t *testing.T) {
 			f := newFinishFixture(t)
@@ -181,6 +191,8 @@ func TestFinishRefusesCommitsAddedAfterPullRequestMerge(t *testing.T) {
 }
 
 func TestFinishRefusesCachedMergedStateWithoutFreshHeadEvidence(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name  string
 		found bool
@@ -272,6 +284,8 @@ func mergeTask(t *testing.T, f *finishFixture, squash bool) {
 }
 
 func TestFinishRemovesATaskWithNothingToLose(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 
 	if _, err := f.service.Finish(
@@ -286,6 +300,8 @@ func TestFinishRemovesATaskWithNothingToLose(t *testing.T) {
 }
 
 func TestFinishWithDiscardRemovesUnmergedWork(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	commit(t, f.record.Directory)
 
@@ -301,6 +317,8 @@ func TestFinishWithDiscardRemovesUnmergedWork(t *testing.T) {
 }
 
 func TestFinishCompletesARemovalThatStoppedPartWay(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	commit(t, f.record.Directory)
 	runGit(t, f.repo, "worktree", "remove", "--force", f.record.Directory)
@@ -327,6 +345,8 @@ func TestFinishCompletesARemovalThatStoppedPartWay(t *testing.T) {
 }
 
 func TestFinishLeavesACheckoutSeshDidNotCreateWithItsWork(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	hand := filepath.Join(f.base, "hand")
 	runGit(t, f.repo, "worktree", "add", "-q", "-b", "hand", hand)
@@ -364,6 +384,8 @@ func TestFinishLeavesACheckoutSeshDidNotCreateWithItsWork(t *testing.T) {
 }
 
 func TestFinishOfABranchWorktreeRemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	runGit(t, f.repo, "branch", "feature")
 	runGit(
@@ -430,6 +452,8 @@ func TestFinishOfABranchWorktreeRemovesTheWorktreeAndKeepsTheBranch(t *testing.T
 }
 
 func TestFinishOfARemoteBranchTaskKeepsUnpushedWorkAndTheRemoteBranch(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	addRemoteBranch(t, f.base, f.repo, "review")
 
@@ -546,6 +570,8 @@ func TestRefreshPRUsesTheProjectWhenTheWorktreeIsGone(t *testing.T) {
 }
 
 func TestRefreshPRRecordsTheBranchPullRequest(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	want := task.PullRequest{Number: 12, State: task.PROpen, URL: "https://example.test/pr/12"}
 	f.prs.pr, f.prs.found = want, true
@@ -561,6 +587,8 @@ func TestRefreshPRRecordsTheBranchPullRequest(t *testing.T) {
 }
 
 func TestRetitleRenamesTheWindowUntilTheUserRenamesItAndKeepsTheTitle(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 
 	renamed, err := f.service.Retitle(t.Context(), f.record.ID, "fix login\nflow")
@@ -811,6 +839,8 @@ func projectPlaceSession(t *testing.T, f *finishFixture) gotmux.SessionID {
 }
 
 func TestATaskStartedFromOriginsNewerBaseFinishesWithNothingToLose(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	addRemoteBranch(t, f.base, f.repo, "shared")
 
@@ -847,6 +877,8 @@ func TestATaskStartedFromOriginsNewerBaseFinishesWithNothingToLose(t *testing.T)
 }
 
 func TestATaskStartsFromTheLocalBaseWhenItHasCommitsOriginLacks(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 	addRemoteBranch(t, f.base, f.repo, "shared")
 	commitAt(t, f.repo, "local work", "2026-02-01T00:00:00Z")
@@ -885,6 +917,8 @@ func TestFindPRSkipsPullRequestsFromForks(t *testing.T) {
 }
 
 func TestFinishRemovesATaskWhoseCreationStoppedWithItsProcess(t *testing.T) {
+	t.Parallel()
+
 	f := newFinishFixture(t)
 
 	running := task.Process{PID: os.Getpid(), Birth: ""}

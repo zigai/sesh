@@ -20,6 +20,8 @@ import (
 )
 
 func TestProcessDeathAtPublicationBoundaries(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{
 		faultStageSynced,
 		faultGenerationPublished,
@@ -159,6 +161,8 @@ func killAndWaitWorker(t *testing.T, cmd *exec.Cmd, output *bytes.Buffer) {
 }
 
 func TestRepositoryWorker(t *testing.T) {
+	t.Parallel()
+
 	mode := os.Getenv("SESH_TEST_WORKER")
 	if mode == "" {
 		t.Skip("subprocess entry point")
@@ -230,6 +234,8 @@ func TestRepositoryWorker(t *testing.T) {
 }
 
 func TestConcurrentRepositoryProcesses(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -275,6 +281,8 @@ func reapWorker(t *testing.T, cmd *exec.Cmd) {
 }
 
 func TestDispatchProcessDeathKeepsRecoveryPin(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{faultCatalogSynced, faultCatalogReplaced} {
 		t.Run(phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -299,6 +307,8 @@ func TestDispatchProcessDeathKeepsRecoveryPin(t *testing.T) {
 }
 
 func TestJournalWorker(t *testing.T) {
+	t.Parallel()
+
 	mode := os.Getenv("SESH_TEST_WORKER")
 	if mode == "" {
 		t.Skip("subprocess entry point")

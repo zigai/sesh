@@ -30,6 +30,8 @@ const (
 )
 
 func TestProcessDeathAtRewriteBoundaries(t *testing.T) {
+	t.Parallel()
+
 	testCases := []struct {
 		kind     string
 		boundary string
@@ -108,6 +110,8 @@ func rewriteWorker(
 }
 
 func TestRewriteWorker(t *testing.T) {
+	t.Parallel()
+
 	mode := os.Getenv("SESH_TEST_REWRITE_WORKER")
 	if mode == "" {
 		t.Skip("subprocess entry point")

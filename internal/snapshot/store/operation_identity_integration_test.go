@@ -18,6 +18,8 @@ import (
 )
 
 func TestProcessDeathAtOperationRegistrationBoundaries(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{faultCatalogSynced, faultCatalogReplaced} {
 		t.Run(phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -69,6 +71,8 @@ func operationWorker(
 }
 
 func TestOperationIdentityWorker(t *testing.T) {
+	t.Parallel()
+
 	mode := os.Getenv("SESH_TEST_OP_WORKER")
 	if mode == "" {
 		t.Skip("subprocess entry point")

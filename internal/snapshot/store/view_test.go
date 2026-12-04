@@ -32,6 +32,8 @@ func openView(t *testing.T, path string) *View {
 }
 
 func TestViewOfMissingRepositoryListsNothingAndCreatesNothing(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "missing")
 
 	view := openView(t, path)
@@ -45,6 +47,8 @@ func TestViewOfMissingRepositoryListsNothingAndCreatesNothing(t *testing.T) {
 }
 
 func TestViewLeavesInterruptedInitializationForDurableOpen(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	_, err := openWithFault(t.Context(), path, func(current string) error {
@@ -71,6 +75,8 @@ func TestViewLeavesInterruptedInitializationForDurableOpen(t *testing.T) {
 }
 
 func TestViewReadsCurrentWhileRepositoryLockIsHeld(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generation := commitFixture(t, r)
@@ -103,6 +109,8 @@ func TestViewReadsCurrentWhileRepositoryLockIsHeld(t *testing.T) {
 }
 
 func TestViewPairsGenerationWithManifestDuringSaves(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	r := openRepository(t, path)

@@ -16,6 +16,8 @@ import (
 )
 
 func TestOpenExistingDoesNotCreateMissingRepository(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "missing")
 	if _, err := OpenExisting(t.Context(), path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing repository: %v", err)
@@ -40,6 +42,8 @@ func TestOpenExistingDoesNotCreateMissingRepository(t *testing.T) {
 }
 
 func TestOpenExistingPreservesInterruptedInitialization(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{faultInitRecorded, faultCatalogReplaced} {
 		t.Run(phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -70,6 +74,8 @@ func TestOpenExistingPreservesInterruptedInitialization(t *testing.T) {
 }
 
 func TestReadCurrentKeepsLatestAttemptBarrier(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	if _, _, err := r.ReadCurrent(t.Context()); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
@@ -101,6 +107,8 @@ func TestReadCurrentKeepsLatestAttemptBarrier(t *testing.T) {
 }
 
 func TestReadCurrentPairsGenerationWithManifestDuringSaves(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	r := openRepository(t, path)
@@ -191,6 +199,8 @@ func repositoryEntries(t *testing.T, path string) []string {
 }
 
 func TestReadPracticalCurrentAdmitsLatestObservation(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	if _, _, err := r.ReadPracticalCurrent(t.Context()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("empty repository: %v", err)
@@ -209,6 +219,8 @@ func TestReadPracticalCurrentAdmitsLatestObservation(t *testing.T) {
 }
 
 func TestReadPracticalCurrentUsesNewestGenerationAfterUnfinishedSave(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	observation := commitFixture(t, r)
 
@@ -227,6 +239,8 @@ func TestReadPracticalCurrentUsesNewestGenerationAfterUnfinishedSave(t *testing.
 }
 
 func TestReadPracticalCurrentUsesCompleteGenerationAfterFailedSave(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	generation := commitCompleteFixture(t, r)
 
@@ -243,6 +257,8 @@ func TestReadPracticalCurrentUsesCompleteGenerationAfterFailedSave(t *testing.T)
 }
 
 func TestReadPracticalCurrentWithoutAnyGenerationIsUnavailable(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 
 	attempt, err := r.Begin(t.Context())
@@ -293,6 +309,8 @@ func assertPracticalCurrentAfterUnfinishedSave(
 }
 
 func TestReadPracticalCurrentPrefersCompleteCurrent(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	generation := commitCompleteFixture(t, r)
 
@@ -335,6 +353,8 @@ func assertListingMatchesPracticalCurrent(t *testing.T, r *Repository, path stri
 }
 
 func TestCurrentListingFollowsEveryCatalogTransition(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	assertListingMatchesPracticalCurrent(t, r, path)
@@ -381,6 +401,8 @@ func TestCurrentListingFollowsEveryCatalogTransition(t *testing.T) {
 }
 
 func TestOpenRepairsCurrentStateInterruptedAfterCatalogPublication(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	prior := commitFixture(t, r)
@@ -419,6 +441,8 @@ func TestOpenRepairsCurrentStateInterruptedAfterCatalogPublication(t *testing.T)
 }
 
 func TestOpenRestoresMissingOrDamagedCurrentState(t *testing.T) {
+	t.Parallel()
+
 	unavailable := `{"version":2,"status":"unavailable","listing":{"generation":` +
 		`{"id":"","sequence":0,"manifestSha256":"","manifestSchema":0,"finishedUnixNano":0,` +
 		`"complete":false},"started":0,"finished":0,"sessions":[]}}`
@@ -451,6 +475,8 @@ func TestOpenRestoresMissingOrDamagedCurrentState(t *testing.T) {
 }
 
 func TestUnreadableCurrentGenerationDoesNotBlockSaves(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generation := commitFixture(t, r)
@@ -488,6 +514,8 @@ func TestUnreadableCurrentGenerationDoesNotBlockSaves(t *testing.T) {
 }
 
 func TestReadPracticalCurrentIgnoresRewriteOfOlderGeneration(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	older := commitMultiSessionFixture(t, r)
 	observation := commitFixture(t, r)
@@ -508,6 +536,8 @@ func TestReadPracticalCurrentIgnoresRewriteOfOlderGeneration(t *testing.T) {
 }
 
 func TestReadPracticalCurrentFollowsRewriteAfterFailedSave(t *testing.T) {
+	t.Parallel()
+
 	r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 	source := commitMultiSessionFixture(t, r)
 

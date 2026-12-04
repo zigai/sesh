@@ -22,6 +22,8 @@ type snapshotRewriteOutput struct {
 }
 
 func TestSnapshotRewriteCommandsPreserveCompletedDeletionReceipt(t *testing.T) {
+	t.Parallel()
+
 	path, _, generation := captureRemovedSession(t, "rewrite-cli-source")
 	id := completeSnapshotRewrite(t, path, generation)
 

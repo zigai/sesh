@@ -19,6 +19,8 @@ import (
 )
 
 func TestRegisterOperationExactRetry(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -63,6 +65,8 @@ func TestRegisterOperationExactRetry(t *testing.T) {
 }
 
 func TestRegisterOperationConflictInEachImmutableField(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source1 := commitFixture(t, r)
@@ -164,6 +168,8 @@ func TestRegisterOperationConflictInEachImmutableField(t *testing.T) {
 }
 
 func TestRegisterOperationProgressedActionsPreserved(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -265,6 +271,8 @@ func assertProgressedOperation(
 }
 
 func TestRegisterOperationCompletedRetryAfterSourcePruned(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -315,6 +323,8 @@ func TestRegisterOperationCompletedRetryAfterSourcePruned(t *testing.T) {
 }
 
 func TestRegisterOperationAbandonedRetryAfterSourcePruned(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -350,6 +360,8 @@ func TestRegisterOperationAbandonedRetryAfterSourcePruned(t *testing.T) {
 }
 
 func TestRegisterOperationConcurrentSameID(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -412,6 +424,8 @@ func TestRegisterOperationConcurrentSameID(t *testing.T) {
 }
 
 func TestRegisterOperationInvalidIDsAndActionRequests(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -569,6 +583,8 @@ func TestRegisterOperationInvalidIDsAndActionRequests(t *testing.T) {
 }
 
 func TestRegisterOperationCancellation(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -598,6 +614,8 @@ func TestRegisterOperationCancellation(t *testing.T) {
 }
 
 func TestRegisterOperationNoOpNoPublication(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -649,6 +667,8 @@ func TestRegisterOperationNoOpNoPublication(t *testing.T) {
 }
 
 func TestRegisterOperationMutationDoesNotChangeJournal(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -709,6 +729,8 @@ func TestRegisterOperationMutationDoesNotChangeJournal(t *testing.T) {
 }
 
 func TestRegisterOperationCatalogTamper(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -724,6 +746,8 @@ func TestRegisterOperationCatalogTamper(t *testing.T) {
 }
 
 func TestRegisterOperationRootSyncFailurePreservesUncertainty(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -763,6 +787,8 @@ func TestRegisterOperationRootSyncFailurePreservesUncertainty(t *testing.T) {
 }
 
 func TestRegisterOperationBoundsBeforeLockAndSourceReads(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -812,6 +838,8 @@ func TestRegisterOperationBoundsBeforeLockAndSourceReads(t *testing.T) {
 }
 
 func TestRegisterOperationNoMutableAliasesOnValidFailure(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -862,6 +890,8 @@ func TestRegisterOperationNoMutableAliasesOnValidFailure(t *testing.T) {
 }
 
 func TestRegisterOperationNilActionsContract(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -904,6 +934,8 @@ func TestRegisterOperationNilActionsContract(t *testing.T) {
 }
 
 func TestRegisterOperationEmptyActionsContract(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -940,6 +972,8 @@ func TestRegisterOperationEmptyActionsContract(t *testing.T) {
 }
 
 func TestRegisterOperationCancellationAfterReconcileBoundaryPreservesUncertainty(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -994,6 +1028,8 @@ func TestRegisterOperationCancellationAfterReconcileBoundaryPreservesUncertainty
 }
 
 func TestRegisterOperationReconcileAdvancedJournalAfterUnknownEffect(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)

@@ -220,13 +220,7 @@ func newRemoteSSHFixture(t *testing.T) remoteSSHFixture {
 	writeRemoteSSHWrapper(t, fixture.sshWrapper, fixture.argumentLog, tools.ssh, clientConfig)
 	startRemoteSSHD(t, tools.sshd, sshdConfig, port, filepath.Join(root, "sshd.log"))
 
-	binary := filepath.Join(root, "sesh")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../../cmd/sesh")
-	build.Dir = "."
-
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building sesh: %v: %s", err, output)
-	}
+	binary := sharedSeshBinary(t)
 
 	configPath := filepath.Join(fixture.configHome, "sesh", "config.toml")
 	if err := os.WriteFile(configPath, []byte(""), 0o600); err != nil {

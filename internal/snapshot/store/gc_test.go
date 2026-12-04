@@ -157,6 +157,8 @@ func readCollectionRecordFixture(t *testing.T, path string, generation string) C
 }
 
 func TestCollectionRemovesOnlyRetiredGenerationBytes(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 3)
@@ -267,6 +269,8 @@ func assertRepositoryUnavailable(t *testing.T, r *Repository, id string) {
 }
 
 func TestCollectionDefersGenerationAboveByteBudget(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 4)
@@ -301,6 +305,8 @@ func TestCollectionDefersGenerationAboveByteBudget(t *testing.T) {
 }
 
 func TestCollectionGenerationBudgetRemovesOldestFirst(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 4)
@@ -352,6 +358,8 @@ func TestCollectionGenerationBudgetRemovesOldestFirst(t *testing.T) {
 }
 
 func TestCollectionRejectsInvalidBudget(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -386,6 +394,8 @@ func TestCollectionRejectsInvalidBudget(t *testing.T) {
 }
 
 func TestCollectionUncertainCatalogConfirmationPreventsDestruction(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -422,6 +432,8 @@ func TestCollectionUncertainCatalogConfirmationPreventsDestruction(t *testing.T)
 }
 
 func TestCollectionCancellationLeavesResumableIntent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -477,6 +489,8 @@ func TestCollectionCancellationLeavesResumableIntent(t *testing.T) {
 }
 
 func TestCollectionKeepsPinnedAndCurrentSources(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitFixture(t, r)
@@ -530,6 +544,8 @@ func TestCollectionKeepsPinnedAndCurrentSources(t *testing.T) {
 }
 
 func TestCollectionKeepsCatalogAndForeignEntries(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -590,6 +606,8 @@ func TestCollectionKeepsCatalogAndForeignEntries(t *testing.T) {
 }
 
 func TestCollectionAfterUncertainRetentionUsesDurableMembership(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -790,6 +808,8 @@ func storedArtifactNames(t *testing.T, path string, id string) []string {
 }
 
 func TestCollectionResumesAfterPartialArtifactRemoval(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := commitTwoArtifactFixture(t, r)
@@ -842,6 +862,8 @@ func TestCollectionResumesAfterPartialArtifactRemoval(t *testing.T) {
 }
 
 func TestCollectionRejectsPartialRemovalWithUnownedEntry(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := commitTwoArtifactFixture(t, r)
@@ -872,6 +894,8 @@ func TestCollectionRejectsPartialRemovalWithUnownedEntry(t *testing.T) {
 }
 
 func TestCollectionIsIdempotentAfterCompletion(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 2)
@@ -914,6 +938,8 @@ func TestCollectionIsIdempotentAfterCompletion(t *testing.T) {
 }
 
 func TestCollectionIntentValidation(t *testing.T) {
+	t.Parallel()
+
 	valid := CollectionIntent{
 		Version:        collectionVersion,
 		Generation:     "0123456789abcdef0123456789abcdef",
@@ -985,6 +1011,8 @@ func TestCollectionIntentValidation(t *testing.T) {
 }
 
 func TestCollectionRemovesCommittedAndIncompleteGenerations(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -1044,6 +1072,8 @@ func retireOtherSchemaGeneration(
 }
 
 func TestCollectionRemovesGenerationOfOtherManifestSchema(t *testing.T) {
+	t.Parallel()
+
 	for name, interrupt := range map[string]bool{"uninterrupted": false, "resumed after artifact removal": true} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")
@@ -1080,6 +1110,8 @@ func TestCollectionRemovesGenerationOfOtherManifestSchema(t *testing.T) {
 }
 
 func TestCollectionPreservesOtherSchemaGenerationWithUnexpectedArtifacts(t *testing.T) {
+	t.Parallel()
+
 	cases := map[string]struct {
 		plant  func(t *testing.T, artifacts string)
 		reason string

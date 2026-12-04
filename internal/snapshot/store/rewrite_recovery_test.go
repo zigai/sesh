@@ -80,6 +80,8 @@ func registerPendingRewriteFixture(
 }
 
 func TestResumeRewriteInvalidID(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -110,6 +112,8 @@ func TestResumeRewriteInvalidID(t *testing.T) {
 }
 
 func TestResumeRewriteUnavailable(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -128,6 +132,8 @@ func TestResumeRewriteUnavailable(t *testing.T) {
 }
 
 func TestResumeRewriteTerminalSameIntent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -202,6 +208,8 @@ func testResumeRewriteTerminalRetired(t *testing.T, r *Repository) {
 }
 
 func TestResumeRewritePendingAllSessionRetirement(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -266,6 +274,8 @@ func verifyEmptyStagingDirectory(t *testing.T, r *Repository) {
 }
 
 func TestResumeRewriteDurableBoundaries(t *testing.T) {
+	t.Parallel()
+
 	t.Run("boundary_no_stage_or_generation_files", testBoundaryNoStageOrGen)
 	t.Run("boundary_fully_synced_stage", testBoundaryFullySyncedStage)
 	t.Run("boundary_renamed_generation", testBoundaryRenamedGeneration)
@@ -488,6 +498,8 @@ func plantTruncatedStageArtifact(t *testing.T, r *Repository, replacementID stri
 }
 
 func TestResumeRewriteMalformedForeignCandidate(t *testing.T) {
+	t.Parallel()
+
 	t.Run("foreign_file_in_staging", testForeignFileInStaging)
 	t.Run("foreign_artifact_in_staging", testForeignArtifactInStaging)
 	t.Run("foreign_file_in_generations", testForeignFileInGenerations)
@@ -679,6 +691,8 @@ func testTamperedPendingSessionsInCatalog(t *testing.T) {
 }
 
 func TestResumeRewriteSaveOrderingAndCurrentWatermark(t *testing.T) {
+	t.Parallel()
+
 	t.Run(
 		"rewrite_of_current_generation_makes_replacement_current",
 		testRewriteCurrentMakesReplacementCurrent,
@@ -795,6 +809,8 @@ func testRetiringOldGenPreservesNewerSaveCurrent(t *testing.T) {
 }
 
 func TestResumeRewriteDecompressedFixtureByteFidelity(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -902,6 +918,8 @@ func verifyDecompressedFixtureFile(
 }
 
 func TestResumeRewriteCancellationAndFaults(t *testing.T) {
+	t.Parallel()
+
 	t.Run("canceled_context_before_call", testResumeCanceledContext)
 	t.Run("injected_fault_pre_publish", testResumeFaultPrePublish)
 	t.Run("injected_fault_catalog_replaced_uncertain", testResumeFaultCatalogReplaced)
@@ -1000,6 +1018,8 @@ func testResumeFaultCatalogReplaced(t *testing.T) {
 }
 
 func TestResumeRewriteConcurrentDuplicate(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 
 	rInit, err := Open(t.Context(), path)
@@ -1099,6 +1119,8 @@ func verifyConcurrentDuplicateResults(t *testing.T, errs []error, results []Rewr
 }
 
 func TestResumeRewriteProtectsPendingSourceFromPinsAndCollection(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)

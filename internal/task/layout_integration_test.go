@@ -25,6 +25,8 @@ type rect struct {
 }
 
 func TestSplitsLayoutPlacesEachPaneWhereItsSplitPutsIt(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	mkdir(t, filepath.Join(dir, "docs"))
@@ -90,6 +92,8 @@ func TestSplitsLayoutPlacesEachPaneWhereItsSplitPutsIt(t *testing.T) {
 }
 
 func TestStartTakesTheFirstLayoutTheWindowAndHarnessFit(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	f.cfg.Tasks.Layouts = []config.TaskLayoutConfig{
@@ -144,6 +148,8 @@ func TestStartTakesTheFirstLayoutTheWindowAndHarnessFit(t *testing.T) {
 }
 
 func TestMainSizeSetsTheAgentsShareOfAnArrangement(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	f.cfg.Tasks.Layouts = []config.TaskLayoutConfig{
@@ -163,6 +169,8 @@ func TestMainSizeSetsTheAgentsShareOfAnArrangement(t *testing.T) {
 }
 
 func TestRelayoutFitsTheWindowsNewSizeAndReopensClosedPanes(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	place := scratchPlace(t, f, dir)
@@ -202,6 +210,8 @@ func TestRelayoutFitsTheWindowsNewSizeAndReopensClosedPanes(t *testing.T) {
 }
 
 func TestRelayoutKeepsAPaneTheSplitsDoNotName(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	f.cfg.Tasks.Layouts = []config.TaskLayoutConfig{
@@ -250,6 +260,8 @@ func TestRelayoutKeepsAPaneTheSplitsDoNotName(t *testing.T) {
 }
 
 func TestSplitsLayoutPlacesPanesLeftOfAndAbove(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	f.cfg.Tasks.Panes = []config.TaskPaneConfig{
@@ -283,6 +295,8 @@ func TestSplitsLayoutPlacesPanesLeftOfAndAbove(t *testing.T) {
 }
 
 func TestStartRefusesAPaneDirectoryThatDoesNotExist(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	f.cfg.Tasks.Panes = []config.TaskPaneConfig{
@@ -303,6 +317,8 @@ func TestStartRefusesAPaneDirectoryThatDoesNotExist(t *testing.T) {
 }
 
 func TestProjectTaskWindowsOpenTheProjectsPanes(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	repo := initRepository(t, filepath.Join(f.base, "code", "shop"))
 	f.cfg.Projects.Overrides = map[string]config.ProjectConfig{"shop": {
@@ -324,6 +340,8 @@ func TestProjectTaskWindowsOpenTheProjectsPanes(t *testing.T) {
 }
 
 func TestARestartingPaneRunsAgainWithItsTaskAfterARestore(t *testing.T) {
+	t.Parallel()
+
 	f := newFixture(t)
 	dir := mkdir(t, filepath.Join(f.base, "scratch"))
 	marker := filepath.Join(f.base, "marker")

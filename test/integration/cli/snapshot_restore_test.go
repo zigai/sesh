@@ -17,6 +17,8 @@ import (
 )
 
 func TestApplicationRestoreReportsBestEffortWithSettledReceipt(t *testing.T) {
+	t.Parallel()
+
 	const name = "restore-cli-source"
 
 	repoPath, leasePath, generation := captureRemovedSession(t, name)

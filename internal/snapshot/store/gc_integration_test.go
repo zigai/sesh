@@ -18,6 +18,8 @@ import (
 )
 
 func TestProcessDeathAtCollectionBoundaries(t *testing.T) {
+	t.Parallel()
+
 	phases := []string{
 		collectionPhaseIntentSynced,
 		collectionPhaseArtifactsUnlinked,
@@ -51,6 +53,8 @@ func TestProcessDeathAtCollectionBoundaries(t *testing.T) {
 }
 
 func TestProcessDeathPreservesInterruptedSaveSource(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	orphan := interruptedSaveFixture(t, r)
@@ -69,6 +73,8 @@ func TestProcessDeathPreservesInterruptedSaveSource(t *testing.T) {
 }
 
 func TestConcurrentCollectionProcesses(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generations := retireGenerations(t, r, 6)
@@ -107,6 +113,8 @@ func TestConcurrentCollectionProcesses(t *testing.T) {
 }
 
 func TestProcessDeathDuringArtifactRemovalResumes(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	retired := commitTwoArtifactFixture(t, r)
@@ -173,6 +181,8 @@ func collectionWorker(
 }
 
 func TestCollectionWorker(t *testing.T) {
+	t.Parallel()
+
 	mode := os.Getenv("SESH_TEST_WORKER")
 	if mode == "" {
 		t.Skip("subprocess entry point")

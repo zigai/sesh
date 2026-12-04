@@ -50,6 +50,8 @@ func stagedRewriteFixture(t *testing.T) (*Repository, string, Rewrite) {
 }
 
 func TestResumeRewritePreservesCorruptKnownStageFiles(t *testing.T) {
+	t.Parallel()
+
 	for _, relative := range []string{manifestFileName, "artifacts/a0.bin.gz"} {
 		t.Run(relative, func(t *testing.T) {
 			r, path, rw := stagedRewriteFixture(t)
@@ -74,6 +76,8 @@ func TestResumeRewritePreservesCorruptKnownStageFiles(t *testing.T) {
 }
 
 func TestResumeRewriteRetainsUnsafeEntryCause(t *testing.T) {
+	t.Parallel()
+
 	r, path, rw := stagedRewriteFixture(t)
 
 	file := filepath.Join(path, "staging", rw.Replacement, manifestFileName)
@@ -107,6 +111,8 @@ func assertPendingRewriteSource(t *testing.T, r *Repository, rw Rewrite) {
 }
 
 func TestResumeRewriteCompletesMatchingPrefixesInPlace(t *testing.T) {
+	t.Parallel()
+
 	for _, relative := range []string{manifestFileName, "artifacts/a0.bin.gz"} {
 		t.Run(relative, func(t *testing.T) {
 			verifyCompletedPrefixInPlace(t, relative)
@@ -155,6 +161,8 @@ func verifyCompletedPrefixInPlace(t *testing.T, relative string) {
 }
 
 func TestResumeRewritePreflightsAllArtifactsBeforeAppending(t *testing.T) {
+	t.Parallel()
+
 	r, path, rw := stagedRewriteFixture(t)
 	first := filepath.Join(path, "staging", rw.Replacement, "artifacts", "a0.bin.gz")
 	last := filepath.Join(path, "staging", rw.Replacement, "artifacts", "a1.bin.gz")
@@ -185,6 +193,8 @@ func TestResumeRewritePreflightsAllArtifactsBeforeAppending(t *testing.T) {
 }
 
 func TestResumeRewriteCancellationBeforePublication(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{"rewrite_resume_stage_validated", "rewrite_resume_pre_publish"} {
 		t.Run(phase, func(t *testing.T) {
 			r, _, rw := stagedRewriteFixture(t)
@@ -218,6 +228,8 @@ func TestResumeRewriteCancellationBeforePublication(t *testing.T) {
 }
 
 func TestResumeRewriteReconfirmsRenamedGenerationDurability(t *testing.T) {
+	t.Parallel()
+
 	r, path, rw := stagedRewriteFixture(t)
 	if err := os.Rename(
 		filepath.Join(path, "staging", rw.Replacement),
