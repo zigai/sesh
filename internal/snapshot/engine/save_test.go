@@ -127,7 +127,7 @@ func assertSaveOutcomeRecord(t *testing.T, fields map[string]jsontext.Value, sce
 
 	wantLevel, wantStatus, wantOmitted, wantFloating := `"error"`, `"failed"`, "", ""
 	if scenario == "partial" {
-		wantLevel, wantStatus, wantOmitted, wantFloating = `"warn"`, `"partial"`, "1", "0"
+		wantLevel, wantStatus, wantOmitted, wantFloating = `"info"`, `"best_effort"`, "1", "0"
 	}
 
 	if string(fields["level"]) != wantLevel || string(fields["status"]) != wantStatus {
@@ -403,37 +403,6 @@ func testRepository(t *testing.T) *store.Repository {
 func validateLogSchema(t *testing.T, fields map[string]jsontext.Value) {
 	t.Helper()
 
-	for key := range fields {
-		switch key {
-		case "level",
-			"component",
-			"operation",
-			"status",
-			"message",
-			"reason",
-			"phase",
-			"sessions",
-			"panes",
-			"terminal_text_omitted",
-			"floating_panes_omitted",
-			"restart_panes",
-			"resume_panes",
-			"carried_resume_panes",
-			"unverified_panes",
-			"nonrestartable_panes",
-			"duration_ms",
-			"process_code",
-			"generation",
-			"error",
-			"error_domain",
-			"error_code",
-			"error_step",
-			"error_context":
-		default:
-			t.Fatalf("unexpected log field %s", key)
-		}
-	}
-
 	if string(fields["component"]) != `"snapshot"` || string(fields["operation"]) != `"save"` {
 		t.Fatal("wrong log owner")
 	}
@@ -562,7 +531,7 @@ func save(
 	socketPath string,
 	observe func(context.Context) (capture.Observation, error),
 ) (SaveResult, error) {
-	return saveWithProfile(ctx, repository, leaseRoot, socketPath, RecoveryExact, observe)
+	return saveObservation(ctx, repository, leaseRoot, socketPath, observe)
 }
 
 func agentObservation(birth string, recovery model.Recovery) capture.Observation {

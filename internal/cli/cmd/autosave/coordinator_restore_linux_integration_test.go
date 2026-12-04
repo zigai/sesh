@@ -45,7 +45,6 @@ func TestCoordinatorDeferredRestoreRestoresOncePerServer(t *testing.T) {
 		engine.SaveConfig{
 			LeaseRoot:         leaseRoot,
 			ProcessEnrichment: true,
-			Profile:           engine.RecoveryPractical,
 		},
 	); err != nil {
 		t.Fatalf("save snapshot: %v", err)

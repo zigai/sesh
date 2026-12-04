@@ -151,7 +151,8 @@ func (m Manifest) validateSessions() error {
 			return ErrInvalid
 		}
 
-		if bytes.ContainsAny(session.Name, ".:\x00") || !validDirectory(session.Directory) {
+		if bytes.ContainsAny(session.Name, ".:\x00") || !validDirectory(session.Directory) ||
+			session.LastAttachedUnix < 0 {
 			return ErrInvalid
 		}
 

@@ -287,6 +287,14 @@ func verifySessionIdentity(
 		ok = false
 	}
 
+	expectedDir := string(session.Directory)
+	if expectedDir != "" && info.Path != expectedDir &&
+		statSavedWorkingDirectory(expectedDir) == nil {
+		report.mismatch(MismatchSession, session.ID, "session_directory_mismatch")
+
+		ok = false
+	}
+
 	expectedGroup := ""
 	if session.Group != "" {
 		expectedGroup = groupNames[session.Group]
@@ -520,10 +528,12 @@ func verifyWindow(
 		report,
 	)
 
-	verifyWindowPanes(observedPanes, expectedPanes, identities, state, report)
+	verifyWindowPanes(ctx, handle, observedPanes, expectedPanes, identities, state, report)
 }
 
 func verifyWindowPanes(
+	ctx context.Context,
+	handle gotmux.Window,
 	observedPanes []gotmux.PaneInfo,
 	expectedPanes []model.Pane,
 	identities RuntimeIdentities,
@@ -534,6 +544,9 @@ func verifyWindowPanes(
 	for _, pane := range observedPanes {
 		observedByID[pane.ID] = pane
 	}
+
+	targetBase := effectivePaneBaseIndex(ctx, handle)
+	sourceBase := minExpectedPaneIndex(expectedPanes)
 
 	for _, pane := range expectedPanes {
 		paneID, ok := identities.Panes[pane.ID]
@@ -552,7 +565,9 @@ func verifyWindowPanes(
 
 		report.Panes++
 
-		paneOK := observedPane.Index == pane.Index
+		expectedIndex := targetBase + (pane.Index - sourceBase)
+
+		paneOK := observedPane.Index == expectedIndex
 		if !paneOK {
 			report.mismatch(MismatchPane, pane.ID, "pane_index_mismatch")
 		}
@@ -568,7 +583,38 @@ func verifyWindowPanes(
 	}
 }
 
-func windowNameIsAutomatic(window model.Window) bool {
+func effectivePaneBaseIndex(ctx context.Context, handle gotmux.Window) int {
+	if opt, err := handle.Options().PaneBaseIndex(ctx); err == nil {
+		if value, ok := opt.Effective.Get(); ok {
+			return value
+		}
+	}
+
+	return 0
+}
+
+func minExpectedPaneIndex(panes []model.Pane) int {
+	if len(panes) == 0 {
+		return 0
+	}
+
+	minimum := panes[0].Index
+	for _, pane := range panes[1:] {
+		if pane.Index < minimum {
+			minimum = pane.Index
+		}
+	}
+
+	return minimum
+}
+
+func windowNameIsAutomatic(ctx context.Context, handle gotmux.Window, window model.Window) bool {
+	if opt, err := handle.Options().AutomaticRename(ctx); err == nil {
+		if value, ok := opt.Effective.Get(); ok {
+			return value
+		}
+	}
+
 	for _, option := range window.Options {
 		if string(option.Name) == "automatic-rename" && option.Present {
 			return string(option.Value) == "on"
@@ -594,7 +640,7 @@ func verifyWindowIdentity(
 	ok := true
 
 	if info.Name != string(window.Name) {
-		if windowNameIsAutomatic(window) {
+		if windowNameIsAutomatic(ctx, handle, window) {
 			// With automatic-rename on, tmux renames the window to its running program, so the
 			// name is the program's to change after restore, not a restored fact.
 			report.advisory(MismatchWindow, window.ID, "window_name_changed")
@@ -959,7 +1005,7 @@ func verifyOptions(
 	ownership Ownership,
 	report *VerificationReport,
 ) bool {
-	live, err := scope.ListWith(ctx, gotmux.ListOptionOptions{Inherited: true, Hooks: true})
+	live, err := scope.ListWith(ctx, gotmux.ListOptionOptions{Inherited: false, Hooks: true})
 	if err != nil {
 		report.mismatch(MismatchOption, entity, "scope_unreadable")
 
@@ -967,19 +1013,7 @@ func verifyOptions(
 	}
 
 	liveValues := optionEntries(live)
-
-	wanted, ignored := effectiveOptions(expected)
-	for name := range ignored {
-		delete(liveValues, name)
-	}
-
-	// An inherited entry the snapshot holds no value for comes from the target's own global table:
-	// an option a newer tmux added, or a hook a later configuration set.
-	for _, entry := range live {
-		if _, saved := wanted[entry.Name]; entry.Inherited && !saved {
-			delete(liveValues, entry.Name)
-		}
-	}
+	wanted := wantedOptions(expected)
 
 	differing := optionDifferences(liveValues, wanted)
 

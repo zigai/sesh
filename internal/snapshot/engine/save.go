@@ -34,7 +34,6 @@ type SaveConfig struct {
 	ProcessEnrichment      bool
 	ProcessEnvironmentKeys []string
 	AgentSource            agents.SessionSource
-	Profile                RecoveryProfile
 }
 
 type SaveResult struct {
@@ -112,22 +111,20 @@ func SaveObservation(
 		return capture.Observe(ctx, server, selected)
 	}
 
-	return saveWithProfile(
+	return saveObservation(
 		ctx,
 		repository,
 		cfg.LeaseRoot,
 		server.Endpoint().SocketPath,
-		cfg.Profile,
 		observe,
 	)
 }
 
-func saveWithProfile(
+func saveObservation(
 	ctx context.Context,
 	repository *store.Repository,
 	leaseRoot string,
 	socketPath string,
-	profile RecoveryProfile,
 	observe func(context.Context) (capture.Observation, error),
 ) (SaveResult, error) {
 	started := time.Now()
@@ -196,7 +193,7 @@ func saveWithProfile(
 	}
 
 	status, reason := "partial", "parity_incomplete"
-	if profile == RecoveryPractical && observation.Manifest.PracticalRecoveryReady() {
+	if observation.Manifest.PracticalRecoveryReady() {
 		status, reason = "best_effort", "fidelity_limited"
 	}
 
@@ -288,7 +285,7 @@ func logSaveSuccess(
 	}
 
 	level := zerolog.WarnLevel
-	if result.Status == "best_effort" {
+	if result.Status == "best_effort" && carried == 0 {
 		level = zerolog.InfoLevel
 	}
 

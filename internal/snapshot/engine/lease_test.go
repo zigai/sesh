@@ -64,14 +64,14 @@ func TestSaveLeaseCoversCaptureWithoutBlockingOtherEndpoints(t *testing.T) {
 			return observationFixture(), nil
 		},
 	)
-	if err != nil || other.Status != "partial" {
+	if err != nil || other.Status != "best_effort" {
 		t.Fatalf("independent endpoint blocked behind first save: %#v, %v", other, err)
 	}
 
 	close(release)
 	<-finished
 
-	if firstErr != nil || firstResult.Status != "partial" {
+	if firstErr != nil || firstResult.Status != "best_effort" {
 		t.Fatalf("first save did not finish: %#v, %v", firstResult, firstErr)
 	}
 }

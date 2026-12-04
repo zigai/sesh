@@ -18,7 +18,12 @@ type optionLister interface {
 }
 
 func options(ctx context.Context, scope string, source optionLister) ([]model.Option, error) {
-	entries, err := source.ListWith(ctx, gotmux.ListOptionOptions{Inherited: true, Hooks: true})
+	inherited := scope == "server" || scope == "global-session" || scope == "global-window"
+
+	entries, err := source.ListWith(
+		ctx,
+		gotmux.ListOptionOptions{Inherited: inherited, Hooks: true},
+	)
 	if err != nil {
 		return nil, oops.In("snapshot.capture").
 			With("operation", "observe_scoped_options").

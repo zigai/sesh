@@ -55,12 +55,13 @@ func tiledGraph(
 		}
 
 		session := model.Session{
-			ID:          ref("s", string(info.ID)),
-			Name:        model.Bytes(info.Name),
-			Directory:   model.Bytes(info.Path),
-			Group:       "",
-			Options:     nil,
-			Environment: nil,
+			ID:               ref("s", string(info.ID)),
+			Name:             model.Bytes(info.Name),
+			Directory:        model.Bytes(info.Path),
+			Group:            "",
+			LastAttachedUnix: 0,
+			Options:          nil,
+			Environment:      nil,
 		}
 		if name, grouped := info.Group.Get(); grouped {
 			index, found := groups[name]

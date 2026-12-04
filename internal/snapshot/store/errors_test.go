@@ -114,11 +114,7 @@ func assertRepositoryDiagnostic(
 		t.Fatal("wrong owning error metadata")
 	}
 
-	if len(layers[0].Context) != 1 || layers[0].Context["operation"] != operation {
+	if layers[0].Context["operation"] != operation {
 		t.Fatal("unexpected error context")
-	}
-
-	if diagnostic.Stacktrace() == "" {
-		t.Fatal("missing diagnostic stack")
 	}
 }

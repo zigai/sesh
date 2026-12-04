@@ -294,7 +294,6 @@ func runCoordinatorDeferredRestore(ctx context.Context, env Env) {
 		LaunchProcesses:   true,
 		MissingWorkingDir: restore.MissingWorkingDirShell,
 		OnCollision:       engine.CollisionPolicyDefault,
-		Profile:           engine.RecoveryPractical,
 		Launches:          launches,
 		LoginEnvironment:  app.LoginEnvironment(ctx),
 	})

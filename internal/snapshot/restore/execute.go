@@ -1009,6 +1009,11 @@ func (e *Executor) prepareFollowerSession(step CreateSessionStep) (stepEffect, e
 			Wrapf(errGroupLeaderNotFound, "%s", step.GroupLeaderSessionID)
 	}
 
+	sessionDir, err := e.resolveSessionDir(step.SessionID, string(step.Directory))
+	if err != nil {
+		return stepEffect{}, err
+	}
+
 	groupTarget := string(step.GroupName)
 	leaderInfo := e.index.sessionsByID[step.GroupLeaderSessionID]
 	targetLeaderName := string(leaderInfo.Name)
@@ -1022,7 +1027,7 @@ func (e *Executor) prepareFollowerSession(step CreateSessionStep) (stepEffect, e
 
 	options := gotmux.NewSessionOptions{
 		Name:    string(step.Name),
-		Dir:     "",
+		Dir:     sessionDir,
 		Window:  "",
 		Program: gotmux.Program{},
 		Env:     nil,
@@ -1056,7 +1061,7 @@ func (e *Executor) prepareFollowerSession(step CreateSessionStep) (stepEffect, e
 }
 
 func (e *Executor) prepareStandaloneSession(step CreateSessionStep) (stepEffect, error) {
-	options, launch, hasPane, err := e.standaloneSessionOptions(step)
+	options, launch, initialPaneDir, hasPane, err := e.standaloneSessionOptions(step)
 	if err != nil {
 		return stepEffect{}, err
 	}
@@ -1080,7 +1085,13 @@ func (e *Executor) prepareStandaloneSession(step CreateSessionStep) (stepEffect,
 				}
 			}
 
-			runtimePaneID, err := e.launchSessionInitialPane(ctx, session, step.SessionID, launch)
+			runtimePaneID, err := e.launchSessionInitialPane(
+				ctx,
+				session,
+				step.SessionID,
+				launch,
+				initialPaneDir,
+			)
 			if err != nil {
 				return string(
 					session.ID(),
@@ -1101,7 +1112,7 @@ func (e *Executor) prepareStandaloneSession(step CreateSessionStep) (stepEffect,
 
 func (e *Executor) standaloneSessionOptions(
 	step CreateSessionStep,
-) (gotmux.NewSessionOptions, paneLaunch, bool, error) {
+) (gotmux.NewSessionOptions, paneLaunch, string, bool, error) {
 	size := gotmux.Size{Width: defaultWindowWidth, Height: defaultWindowHeight}
 	if step.Width > 0 && step.Height > 0 {
 		size = gotmux.Size{Width: step.Width, Height: step.Height}
@@ -1114,9 +1125,14 @@ func (e *Executor) standaloneSessionOptions(
 		sessionName = string(step.GroupName)
 	}
 
+	sessionDir, err := e.resolveSessionDir(step.SessionID, string(step.Directory))
+	if err != nil {
+		return gotmux.NewSessionOptions{}, disabledPaneLaunch(), "", false, err
+	}
+
 	options := gotmux.NewSessionOptions{
 		Name:    sessionName,
-		Dir:     "",
+		Dir:     sessionDir,
 		Window:  "",
 		Program: gotmux.Program{},
 		Env:     nil,
@@ -1130,26 +1146,41 @@ func (e *Executor) standaloneSessionOptions(
 		options.Window = string(step.InitialWindowName)
 	}
 
-	paneInfo, hasPane := e.index.panesByID[step.InitialPaneID]
-	launch := disabledPaneLaunch()
-
-	if hasPane {
-		dir, cwdFallback, err := e.resolveWorkingDir(paneInfo)
-		if err != nil {
-			return gotmux.NewSessionOptions{}, disabledPaneLaunch(), false, err
-		}
-
-		options.Dir = dir
-
-		launch, err = e.preparePaneLaunch(paneInfo, step.SessionID)
-		if err != nil {
-			return gotmux.NewSessionOptions{}, disabledPaneLaunch(), false, err
-		}
-
-		launch.cwdFallback = launch.cwdFallback || cwdFallback
+	launch, initialPaneDir, hasPane, err := e.prepareStandaloneInitialPane(step, sessionDir)
+	if err != nil {
+		return gotmux.NewSessionOptions{}, disabledPaneLaunch(), "", false, err
 	}
 
-	return options, launch, hasPane, nil
+	return options, launch, initialPaneDir, hasPane, nil
+}
+
+func (e *Executor) prepareStandaloneInitialPane(
+	step CreateSessionStep,
+	sessionDir string,
+) (paneLaunch, string, bool, error) {
+	paneInfo, hasPane := e.index.panesByID[step.InitialPaneID]
+	if !hasPane {
+		return disabledPaneLaunch(), "", false, nil
+	}
+
+	dir, cwdFallback, err := e.resolveWorkingDir(paneInfo)
+	if err != nil {
+		return disabledPaneLaunch(), "", false, err
+	}
+
+	initialPaneDir := ""
+	if dir != "" && dir != sessionDir {
+		initialPaneDir = dir
+	}
+
+	launch, err := e.preparePaneLaunch(paneInfo, step.SessionID)
+	if err != nil {
+		return disabledPaneLaunch(), "", false, err
+	}
+
+	launch.cwdFallback = launch.cwdFallback || cwdFallback
+
+	return launch, initialPaneDir, true, nil
 }
 
 func (e *Executor) alignInitialWindow(
@@ -1732,6 +1763,27 @@ func (e *Executor) resolveNonrestartableWorkingDir(pane model.Pane) string {
 	return dir
 }
 
+func (e *Executor) resolveSessionDir(sessionID string, dir string) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
+
+	if statErr := statSavedWorkingDirectory(dir); statErr != nil {
+		if !e.cfg.MissingWorkingDir.fallsBack() {
+			return "", oops.In("snapshot.restore").
+				Code("working_directory_missing").
+				With("operation", "resolve_session_dir", "session_id", sessionID, "dir", dir).
+				Wrap(ErrWorkingDirNotFound)
+		}
+
+		e.note("directory", model.ReasonSavedWorkingDirectoryMissing)
+
+		return "", nil
+	}
+
+	return dir, nil
+}
+
 func (e *Executor) resolveWorkingDir(pane model.Pane) (string, bool, error) {
 	if pane.Dead || pane.Launch.Recovery == model.RecoveryNonrestartable {
 		directory := e.resolveNonrestartableWorkingDir(pane)
@@ -2000,6 +2052,7 @@ func (e *Executor) launchSessionInitialPane(
 	session gotmux.Session,
 	sessionID string,
 	launch paneLaunch,
+	initialPaneDir string,
 ) (string, error) {
 	_, links, err := session.WindowInfos(ctx)
 	if err != nil {
@@ -2025,6 +2078,23 @@ func (e *Executor) launchSessionInitialPane(
 					pane.ID(),
 				), fmt.Errorf(
 					"launch initial pane for session %s: %w",
+					sessionID,
+					err,
+				)
+		}
+	} else if initialPaneDir != "" {
+		if err := pane.Respawn(ctx, gotmux.RespawnOptions{
+			Program:             gotmux.Program{},
+			Dir:                 initialPaneDir,
+			Env:                 nil,
+			TmuxEnv:             nil,
+			KillRunning:         true,
+			PreserveEnvironment: false,
+		}); err != nil {
+			return string(
+					pane.ID(),
+				), fmt.Errorf(
+					"set initial pane directory for session %s: %w",
 					sessionID,
 					err,
 				)

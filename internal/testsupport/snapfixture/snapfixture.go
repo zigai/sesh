@@ -132,7 +132,7 @@ func fixtureManifest(digest string, length int64) model.Manifest {
 		Evidence: nil,
 		Sessions: []model.Session{{
 			ID: "s0", Name: model.Bytes("work"), Directory: model.Bytes("/tmp"),
-			Group: "", Options: nil, Environment: nil,
+			Group: "", LastAttachedUnix: 0, Options: nil, Environment: nil,
 		}},
 		Groups: nil,
 		Windows: []model.Window{

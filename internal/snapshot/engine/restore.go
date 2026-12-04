@@ -96,7 +96,6 @@ type RestoreConfig struct {
 	LaunchProcesses   bool
 	MissingWorkingDir restore.MissingWorkingDir
 	OnCollision       CollisionPolicy
-	Profile           RecoveryProfile
 	Launches          LaunchOverrides
 	// LoginEnvironment holds the current login's environment; saved per-login variables are
 	// replaced with its values or unset when it lacks them.
@@ -505,7 +504,7 @@ func executeRestore(
 		return result, closeWith(ctx, lease, "finalize", err)
 	}
 
-	return finishRestore(ctx, repository, lease, op.ID, cfg.Profile, &result)
+	return finishRestore(ctx, repository, lease, op.ID, &result)
 }
 
 func establishRestoreIntent(
@@ -683,7 +682,7 @@ func reinspectVerifiedRestore(
 		cfg.LaunchProcesses,
 	)
 
-	finished, err := finishRestore(ctx, repository, lease, operation, cfg.Profile, result)
+	finished, err := finishRestore(ctx, repository, lease, operation, result)
 
 	return finished, true, err
 }
@@ -939,37 +938,21 @@ func finishRestore(
 	repository *store.Repository,
 	lease *tmuxserver.Lease,
 	operation string,
-	profile RecoveryProfile,
 	result *RestoreResult,
 ) (RestoreResult, error) {
 	result.Verified = true
 
 	if len(result.MissingRequirements) > 0 {
-		if profile == RecoveryPractical {
-			finishErr := repository.Finish(ctx, operation, false)
-			if err := errors.Join(finishErr, lease.Close()); err != nil {
-				result.Reason = "finalize_failed"
-
-				return *result, restoreFailure(ctx, "finalize", err)
-			}
-
-			result.Status = "best_effort"
-			result.Reason = "fidelity_limited"
-			markSkippedSessions(result)
-			logRestoreSuccess(ctx, *result)
-
-			return *result, nil
-		}
-
-		result.Status = "partial"
-		result.Reason = "missing_requirements"
-
-		if err := lease.Close(); err != nil {
+		finishErr := repository.Finish(ctx, operation, false)
+		if err := errors.Join(finishErr, lease.Close()); err != nil {
 			result.Reason = "finalize_failed"
 
 			return *result, restoreFailure(ctx, "finalize", err)
 		}
 
+		result.Status = "best_effort"
+		result.Reason = "fidelity_limited"
+		markSkippedSessions(result)
 		logRestoreSuccess(ctx, *result)
 
 		return *result, nil
@@ -1030,10 +1013,9 @@ func restoreTarget(
 		endpoint,
 		identity,
 	) + fmt.Sprintf(
-		"launch=%t\nmissing_working_dir=%s\ncompensate=false\nprofile=%s",
+		"launch=%t\nmissing_working_dir=%s\ncompensate=false",
 		cfg.LaunchProcesses,
 		cfg.MissingWorkingDir,
-		cfg.Profile,
 	)
 	target += restoreDaemonTargetAppendix(daemon)
 

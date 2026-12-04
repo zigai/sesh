@@ -252,7 +252,6 @@ func savedSessionWithTargetHook(
 		Generation:        generation,
 		LaunchProcesses:   false,
 		MissingWorkingDir: restore.MissingWorkingDirLaunch,
-		Profile:           engine.RecoveryPractical,
 	}
 }
 
@@ -329,7 +328,6 @@ func TestEngineRestore_LeavesOutOptionsTheTargetDoesNotSupport(t *testing.T) {
 		Generation:        generation,
 		LaunchProcesses:   false,
 		MissingWorkingDir: restore.MissingWorkingDirLaunch,
-		Profile:           engine.RecoveryPractical,
 	})
 	if err != nil {
 		oopsErr, _ := oops.AsOops(err)
@@ -518,7 +516,7 @@ func TestEngineRestoreCommitsPlannedPanesWithoutLaunchOverrides(t *testing.T) {
 		server,
 		[]gotmux.SessionID{restored.ID(), kept.ID()},
 		engine.SaveConfig{
-			LeaseRoot: leaseRoot, ProcessEnrichment: true, Profile: engine.RecoveryPractical,
+			LeaseRoot: leaseRoot, ProcessEnrichment: true,
 		},
 	)
 	if err != nil {
@@ -533,7 +531,7 @@ func TestEngineRestoreCommitsPlannedPanesWithoutLaunchOverrides(t *testing.T) {
 
 	result, err := engine.Restore(t.Context(), repo, server, engine.RestoreConfig{
 		LeaseRoot: leaseRoot, Generation: saved.Generation, LaunchProcesses: true,
-		Profile: engine.RecoveryPractical, Launches: overrides,
+		Launches: overrides,
 	})
 	if err != nil || !result.Verified {
 		t.Fatalf("Restore() = %+v, %v; want a verified restore", result, err)
@@ -571,7 +569,7 @@ func TestEngineRestoreLaunchesOverriddenPanesAndCommitsOnlyPlannedOnesFirst(t *t
 		server,
 		[]gotmux.SessionID{restored.ID(), kept.ID()},
 		engine.SaveConfig{
-			LeaseRoot: leaseRoot, ProcessEnrichment: true, Profile: engine.RecoveryPractical,
+			LeaseRoot: leaseRoot, ProcessEnrichment: true,
 		},
 	)
 	if err != nil {
@@ -589,7 +587,7 @@ func TestEngineRestoreLaunchesOverriddenPanesAndCommitsOnlyPlannedOnesFirst(t *t
 
 	result, err := engine.Restore(ctx, repo, server, engine.RestoreConfig{
 		LeaseRoot: leaseRoot, Generation: saved.Generation, LaunchProcesses: true,
-		Profile: engine.RecoveryPractical, Launches: overrides,
+		Launches: overrides,
 	})
 	if err != nil || !result.Verified {
 		t.Fatalf("Restore() = %+v, %v; want a verified restore", result, err)

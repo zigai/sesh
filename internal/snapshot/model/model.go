@@ -1,7 +1,7 @@
 package model
 
 const (
-	Schema             = 3
+	Schema             = 4
 	MaxManifestBytes   = 16 << 20
 	MaxEntities        = 10000
 	MaxArtifactBytes   = 256 << 20
@@ -46,12 +46,13 @@ type Evidence struct {
 }
 
 type Session struct {
-	ID          string     `json:"id"`
-	Name        Bytes      `json:"name"`
-	Directory   Bytes      `json:"directory"`
-	Group       string     `json:"group"`
-	Options     []Option   `json:"options"`
-	Environment []Variable `json:"environment"`
+	ID               string     `json:"id"`
+	Name             Bytes      `json:"name"`
+	Directory        Bytes      `json:"directory"`
+	Group            string     `json:"group"`
+	LastAttachedUnix int64      `json:"lastAttachedUnix"`
+	Options          []Option   `json:"options"`
+	Environment      []Variable `json:"environment"`
 }
 
 type Group struct {

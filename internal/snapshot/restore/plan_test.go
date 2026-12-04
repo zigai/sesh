@@ -1695,7 +1695,7 @@ func TestSimulatedTmuxSlotOccupancyAndGroupLinkPropagation(t *testing.T) {
 	}
 }
 
-func TestBuildPlanRestoresOmittedInheritedSessionOptions(t *testing.T) {
+func TestBuildPlanLeavesInheritedSessionOptionsInherited(t *testing.T) {
 	m := baseFixture()
 	m.Source.Options = []model.Option{
 		{
@@ -1739,16 +1739,7 @@ func TestBuildPlanRestoresOmittedInheritedSessionOptions(t *testing.T) {
 		t.Fatalf("first step has type %T, want *CreateSessionStep", plan.Steps[0])
 	}
 
-	want := []model.Option{
-		{
-			Scope:     "session",
-			Name:      model.Bytes("status"),
-			Value:     model.Bytes("on"),
-			Present:   true,
-			Inherited: true,
-		},
-	}
-	if diff := cmp.Diff(want, createSession.Options); diff != "" {
-		t.Fatalf("session step options (-want +got):\n%s", diff)
+	if len(createSession.Options) != 0 {
+		t.Fatalf("session step options = %+v, want empty", createSession.Options)
 	}
 }

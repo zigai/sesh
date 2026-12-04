@@ -359,7 +359,7 @@ func TestARestartingPaneRunsAgainWithItsTaskAfterARestore(t *testing.T) {
 		f.server,
 		[]gotmux.SessionID{place.Session},
 		engine.SaveConfig{
-			LeaseRoot: leases, ProcessEnrichment: true, Profile: engine.RecoveryPractical,
+			LeaseRoot: leases, ProcessEnrichment: true,
 		},
 	)
 	if err != nil {
@@ -383,7 +383,6 @@ func TestARestartingPaneRunsAgainWithItsTaskAfterARestore(t *testing.T) {
 		LeaseRoot:       leases,
 		Generation:      saved.Generation,
 		LaunchProcesses: true,
-		Profile:         engine.RecoveryPractical,
 		Launches: task.NewRestoreLaunches(
 			f.store,
 			wakePolicy(t, config.WakeOnRestorePrevious),

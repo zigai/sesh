@@ -28,10 +28,7 @@ const (
 	ReasonApprovedLaunchUnavailable                   Reason = "approved_launch_unavailable"
 	ReasonGlobalScopeOptionsNotApplied                Reason = "global_scope_options_not_applied"
 	ReasonGlobalScopeEnvironmentMaterializedLocally   Reason = "global_scope_environment_materialized_locally"
-	ReasonInheritedOptionNotRepresentable             Reason = "inherited_option_not_representable"
-	ReasonInheritedOptionsMaterializedLocally         Reason = "inherited_options_materialized_locally"
 	ReasonTargetEnvironmentMaskedLocally              Reason = "target_environment_masked_locally"
-	ReasonTargetInheritedOptionsUnmasked              Reason = "target_inherited_options_unmasked"
 	ReasonTargetEnvironmentUnmasked                   Reason = "target_environment_unmasked"
 	ReasonTargetOptionUnsupported                     Reason = "target_option_unsupported"
 )

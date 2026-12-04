@@ -85,7 +85,6 @@ func (local *Local) saveSnapshot(
 		ProcessEnrichment:      input.ProcessEnrichment,
 		ProcessEnvironmentKeys: environment,
 		AgentSource:            local.agentSource,
-		Profile:                engine.RecoveryPractical,
 	})
 	result = action.SavedSnapshot{
 		Attempt:    saved.Attempt,
@@ -188,7 +187,6 @@ func (local *Local) restoreSnapshot(
 		LaunchProcesses:   input.LaunchProcesses,
 		MissingWorkingDir: missingWorkingDir(input.AllowMissingDir),
 		OnCollision:       engine.CollisionPolicy(input.OnCollision),
-		Profile:           engine.RecoveryPractical,
 		Launches:          launches,
 		LoginEnvironment:  LoginEnvironment(ctx),
 	})

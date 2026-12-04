@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/samber/oops"
 
 	"github.com/zigai/sesh/internal/snapshot/model"
 )
@@ -1148,4 +1149,67 @@ func TestCollectionPreservesOtherSchemaGenerationWithUnexpectedArtifacts(t *test
 			}
 		})
 	}
+}
+
+func (r *Repository) InspectCollection(
+	ctx context.Context,
+	generation string,
+) (CollectionIntent, error) {
+	if !validID(generation) {
+		return CollectionIntent{}, repositoryError("inspect_collection", ErrCorrupt)
+	}
+
+	lock, err := r.root.Lock(ctx, "repository.lock")
+	if err != nil {
+		return CollectionIntent{}, repositoryError(
+			"inspect_collection",
+			oops.In("snapshot.store").
+				With("operation", "lock_collection_inspection").
+				Wrapf(err, "lock collection inspection"),
+		)
+	}
+
+	intent, inspectErr := r.inspectCollectionLocked(ctx, generation)
+
+	return intent, repositoryError("inspect_collection", errors.Join(inspectErr, lock.Close()))
+}
+
+func (r *Repository) inspectCollectionLocked(
+	ctx context.Context,
+	generation string,
+) (CollectionIntent, error) {
+	records, err := r.openCollectionDirectory(false)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return CollectionIntent{}, err
+		}
+
+		if syncErr := r.root.Sync(); syncErr != nil {
+			return CollectionIntent{}, errors.Join(ErrUncertain, syncErr, ctx.Err())
+		}
+
+		return CollectionIntent{}, ErrUnavailable
+	}
+
+	record := readCollectionRecord(records, generation)
+	syncErr := records.Sync()
+	closeErr := records.Close()
+
+	if err := errors.Join(syncErr, closeErr); err != nil {
+		return CollectionIntent{}, errors.Join(ErrUncertain, err, ctx.Err())
+	}
+
+	if err := ctx.Err(); err != nil {
+		return CollectionIntent{}, errors.Join(ErrUncertain, err)
+	}
+
+	if record.reason != "" {
+		return CollectionIntent{}, errors.Join(ErrCorrupt, record.cause)
+	}
+
+	if !record.found {
+		return CollectionIntent{}, ErrUnavailable
+	}
+
+	return record.intent, nil
 }

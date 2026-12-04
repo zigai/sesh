@@ -573,7 +573,7 @@ func assertRestoreVerified(
 	}
 }
 
-func TestInheritedDefaultsAreMaterializedOnOwnedScopes(t *testing.T) {
+func TestInheritedOptionsFollowTargetGlobalConfiguration(t *testing.T) {
 	sourceServer := tmuxtest.NewServer(t)
 	targetServer := tmuxtest.NewServer(t)
 
@@ -597,7 +597,7 @@ func TestInheritedDefaultsAreMaterializedOnOwnedScopes(t *testing.T) {
 		t.Fatalf("drifting target global environment failed: %v", err)
 	}
 
-	assertOptionValue(t, ctx, restored.Options(), "status-left", "source", true)
+	assertOptionValue(t, ctx, restored.Options(), "status-left", "target-drift", false)
 	assertChildEnvironment(t, ctx, restored, inheritedChildEnvironment)
 
 	mismatches, err := ObserveScopedStateConflicts(ctx, targetServer, plan, receipts, Ownership{})
@@ -606,7 +606,7 @@ func TestInheritedDefaultsAreMaterializedOnOwnedScopes(t *testing.T) {
 	}
 
 	if len(mismatches) != 0 {
-		t.Fatalf("materialized state changed after target global drift: %+v", mismatches)
+		t.Fatalf("inherited option drift reported unexpected conflicts: %+v", mismatches)
 	}
 }
 
@@ -745,11 +745,12 @@ func TestPaneIndexesRestoreAcrossTargetDefaults(t *testing.T) {
 	defer cancel()
 
 	sourceServer := tmuxtest.NewServer(t)
-	if err := sourceServer.GlobalWindowOptions().Set(ctx, "pane-base-index", "7"); err != nil {
-		t.Fatalf("setting source pane base index failed: %v", err)
-	}
 
 	source, sourceWindow := createTwoPaneSession(t, ctx, sourceServer, "pane-index-source")
+	if err := sourceWindow.Options().Set(ctx, "pane-base-index", "7"); err != nil {
+		t.Fatalf("setting source window pane base index failed: %v", err)
+	}
+
 	requirePaneIndexes(t, windowPaneIndexes(t, ctx, sourceWindow), []int{7, 8})
 
 	observation, err := capture.Observe(ctx, sourceServer, []gotmux.SessionID{source.ID()})
@@ -778,6 +779,41 @@ func TestPaneIndexesRestoreAcrossTargetDefaults(t *testing.T) {
 	requirePaneIndexes(t, windowPaneIndexes(t, ctx, unrelatedWindow), []int{2, 3})
 	assertOptionValue(t, ctx, targetServer.GlobalWindowOptions(), "pane-base-index", "2", true)
 
+	assertPaneIndexVerification(t, ctx, targetServer, plan, report.Receipts)
+}
+
+func TestPaneIndexesVerifyUnderInheritedTargetBaseIndex(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	sourceServer := tmuxtest.NewServer(t)
+	if err := sourceServer.GlobalWindowOptions().Set(ctx, "pane-base-index", "7"); err != nil {
+		t.Fatalf("setting source global pane base index failed: %v", err)
+	}
+
+	source, sourceWindow := createTwoPaneSession(t, ctx, sourceServer, "pane-index-inherited")
+	requirePaneIndexes(t, windowPaneIndexes(t, ctx, sourceWindow), []int{7, 8})
+
+	observation, err := capture.Observe(ctx, sourceServer, []gotmux.SessionID{source.ID()})
+	if err != nil {
+		t.Fatalf("capture.Observe failed: %v", err)
+	}
+
+	plan, err := BuildPlan(
+		observation.Manifest,
+		[]string{sessionIDByName(t, observation.Manifest, "pane-index-inherited")},
+	)
+	if err != nil {
+		t.Fatalf("BuildPlan failed: %v", err)
+	}
+
+	targetServer := tmuxtest.NewServer(t)
+	if err := targetServer.GlobalWindowOptions().Set(ctx, "pane-base-index", "2"); err != nil {
+		t.Fatalf("setting target global pane base index failed: %v", err)
+	}
+
+	report, restoredWindow := restorePaneIndexPlan(t, ctx, targetServer, observation, plan)
+	requirePaneIndexes(t, windowPaneIndexes(t, ctx, restoredWindow), []int{2, 3})
 	assertPaneIndexVerification(t, ctx, targetServer, plan, report.Receipts)
 }
 
@@ -853,6 +889,8 @@ func restoreTwoWindowSession(t *testing.T, ctx context.Context, name string) res
 	}); err != nil {
 		t.Fatalf("NewWindow failed: %v", err)
 	}
+
+	disableAutomaticRename(t, ctx, source)
 
 	observation, err := capture.Observe(ctx, sourceServer, []gotmux.SessionID{source.ID()})
 	if err != nil {
@@ -1246,9 +1284,9 @@ func assertInheritedRestoreState(
 	restored gotmux.Session, unrelated gotmux.Session,
 ) {
 	t.Helper()
-	assertOptionValue(t, ctx, restored.Options(), "status-left", "source", true)
-	assertOptionValue(t, ctx, restored.Options(), "status-right", "", true)
-	assertOptionValue(t, ctx, restored.Options(), "status-format[9]", "source-array", true)
+	assertOptionValue(t, ctx, restored.Options(), "status-left", "target", false)
+	assertOptionValue(t, ctx, restored.Options(), "status-right", "target-right", false)
+	assertOptionValue(t, ctx, restored.Options(), "status-format[9]", "target-array", false)
 
 	_, restoredLinks, err := restored.WindowInfos(ctx)
 	if err != nil || len(restoredLinks) != 1 {
@@ -1260,8 +1298,8 @@ func assertInheritedRestoreState(
 		ctx,
 		restoredLinks[0].Handle().Window().Options(),
 		"window-style",
-		"fg=red",
-		true,
+		"fg=blue",
+		false,
 	)
 	assertOptionValue(t, ctx, unrelated.Options(), "status-left", "target", false)
 

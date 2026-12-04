@@ -15,9 +15,8 @@ import (
 const bytesBase64Member = "base64"
 
 var (
-	ErrInvalid    = errors.New("invalid native snapshot")
-	ErrVersion    = errors.New("unsupported native snapshot version")
-	ErrIncomplete = errors.New("snapshot parity is incomplete")
+	ErrInvalid = errors.New("invalid native snapshot")
+	ErrVersion = errors.New("unsupported native snapshot version")
 )
 
 // Bytes encodes valid UTF-8 as a JSON string and anything else as {"base64": "..."}; each
@@ -106,7 +105,8 @@ func Decode(data []byte) (Manifest, error) {
 		Version int    `json:"version"`
 	}
 	// Manifests of another schema fail strict decoding, so read the version first to report it.
-	if json.Unmarshal(data, &header) == nil && header.Format == "sesh" && header.Version != Schema {
+	if json.Unmarshal(data, &header) == nil && header.Format == "sesh" &&
+		header.Version != Schema {
 		return Manifest{}, oops.In("snapshot.model").
 			Code("snapshot_version_unsupported").
 			With("operation", "decode", "phase", "version").

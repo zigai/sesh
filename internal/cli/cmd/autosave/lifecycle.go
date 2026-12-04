@@ -182,7 +182,6 @@ func restoreUnderLockWithClaim(
 		LaunchProcesses:   true,
 		MissingWorkingDir: restore.MissingWorkingDirShell,
 		OnCollision:       engine.CollisionPolicyDefault,
-		Profile:           engine.RecoveryPractical,
 		Launches:          launches,
 		LoginEnvironment:  app.LoginEnvironment(ctx),
 	})

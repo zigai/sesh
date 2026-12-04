@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"slices"
-	"time"
 
 	"github.com/samber/oops"
 	"golang.org/x/sys/unix"
@@ -24,31 +23,6 @@ type Usage struct {
 	ProtectedBytes  int64
 	GenerationCount int
 	GenerationBytes map[string]int64
-}
-
-func (r *Repository) Retain(ctx context.Context, count int) ([]string, error) {
-	if count < minimumRetained {
-		return nil, repositoryError("retain", ErrConflict)
-	}
-
-	result, err := r.RetainPolicy(
-		ctx,
-		time.Time{},
-		RetentionPolicy{MaxAge: 0, HourlyAfter: 0, MaxCount: count, MaxBytes: 0},
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	return result.Removed, nil
-}
-
-func (r *Repository) RetainBytes(ctx context.Context, maxBytes int64) (RetentionResult, error) {
-	return r.RetainPolicy(
-		ctx,
-		time.Time{},
-		RetentionPolicy{MaxAge: 0, HourlyAfter: 0, MaxCount: 0, MaxBytes: maxBytes},
-	)
 }
 
 func (r *Repository) Delete(ctx context.Context, id string) error {
@@ -145,27 +119,6 @@ func (r *Repository) Usage(ctx context.Context) (Usage, error) {
 	return usage, nil
 }
 
-func (r *Repository) GenerationUsage(ctx context.Context, id string) (int64, error) {
-	lock, err := r.root.Lock(ctx, "repository.lock")
-	if err != nil {
-		return 0, repositoryError(
-			"usage",
-			oops.In("snapshot.store").
-				With("operation", "lock_repository_usage").
-				Wrapf(err, "lock repository usage"),
-		)
-	}
-
-	size, usageErr := r.generationUsageByIDLocked(ctx, id)
-	closeErr := lock.Close()
-
-	if err := errors.Join(usageErr, closeErr); err != nil {
-		return 0, repositoryError("usage", err)
-	}
-
-	return size, nil
-}
-
 func (r *Repository) usageLocked(ctx context.Context) (Usage, error) {
 	if err := ctx.Err(); err != nil {
 		return Usage{}, oops.In("snapshot.store").With("operation", "calculate_usage").Wrap(err)
@@ -235,22 +188,6 @@ func (r *Repository) usageLocked(ctx context.Context) (Usage, error) {
 		GenerationCount: len(catalog.Generations),
 		GenerationBytes: genBytes,
 	}, nil
-}
-
-func (r *Repository) generationUsageByIDLocked(ctx context.Context, id string) (int64, error) {
-	catalog, err := r.catalog()
-	if err != nil {
-		return 0, err
-	}
-
-	index := catalog.generationIndex(id)
-	if index < 0 {
-		return 0, ErrUnavailable
-	}
-
-	size, _, err := r.generationUsage(ctx, catalog.Generations[index])
-
-	return size, err
 }
 
 func (r *Repository) generationUsage(ctx context.Context, gen Generation) (int64, int64, error) {

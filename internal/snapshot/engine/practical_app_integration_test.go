@@ -52,7 +52,7 @@ func TestEnginePracticalRestoreRestartsForegroundMonitorOnce(t *testing.T) {
 	repo := openFixture(t, ctx, filepath.Join(t.TempDir(), "repo"))
 	leaseRoot := filepath.Join(t.TempDir(), "leases")
 	saveConfig := engine.SaveConfig{
-		LeaseRoot: leaseRoot, ProcessEnrichment: true, Profile: engine.RecoveryPractical,
+		LeaseRoot: leaseRoot, ProcessEnrichment: true,
 	}
 
 	saved := savePracticalObservation(t, ctx, repo, source, sourceSession, saveConfig)
@@ -61,7 +61,7 @@ func TestEnginePracticalRestoreRestartsForegroundMonitorOnce(t *testing.T) {
 
 	cfg := engine.RestoreConfig{
 		LeaseRoot: leaseRoot, Generation: saved.Generation, LaunchProcesses: true,
-		MissingWorkingDir: restore.MissingWorkingDirFail, Profile: engine.RecoveryPractical,
+		MissingWorkingDir: restore.MissingWorkingDirFail,
 	}
 	restored := restorePracticalSnapshot(t, ctx, repo, target, cfg)
 
@@ -403,7 +403,6 @@ func TestEnginePracticalRestoreNvimReopensFilesAfterSourceDestruction(t *testing
 		LeaseRoot:              leaseRoot,
 		ProcessEnrichment:      true,
 		ProcessEnvironmentKeys: []string{"XDG_RUNTIME_DIR"},
-		Profile:                engine.RecoveryPractical,
 	}
 
 	saved := savePracticalObservation(t, ctx, repo, source, sourceSession, saveConfig)
@@ -419,7 +418,6 @@ func TestEnginePracticalRestoreNvimReopensFilesAfterSourceDestruction(t *testing
 		Generation:        saved.Generation,
 		LaunchProcesses:   true,
 		MissingWorkingDir: restore.MissingWorkingDirFail,
-		Profile:           engine.RecoveryPractical,
 	}
 	restored := restorePracticalSnapshot(t, ctx, repo, target, cfg)
 
@@ -522,7 +520,6 @@ func TestEnginePracticalRestoreSyntheticAgentResumeExactArgv(t *testing.T) {
 	saveConfig := engine.SaveConfig{
 		LeaseRoot:         leaseRoot,
 		ProcessEnrichment: true,
-		Profile:           engine.RecoveryPractical,
 		AgentSource:       syntheticAgentSource{sessions: []aht.Session{registrySession}},
 	}
 
@@ -534,7 +531,6 @@ func TestEnginePracticalRestoreSyntheticAgentResumeExactArgv(t *testing.T) {
 		LeaseRoot:       leaseRoot,
 		Generation:      saved.Generation,
 		LaunchProcesses: true,
-		Profile:         engine.RecoveryPractical,
 	}
 	restored := restorePracticalSnapshot(t, ctx, repo, target, cfg)
 
@@ -646,7 +642,6 @@ func TestEnginePracticalRestorePaneOutcomesEvidence(t *testing.T) {
 	saved := savePracticalObservation(t, ctx, repo, source, sourceSession, engine.SaveConfig{
 		LeaseRoot:         leaseRoot,
 		ProcessEnrichment: true,
-		Profile:           engine.RecoveryPractical,
 	})
 
 	manifest, err := repo.Read(ctx, saved.Generation)
@@ -699,7 +694,6 @@ func TestEnginePracticalRestorePaneOutcomesEvidence(t *testing.T) {
 		Generation:        gen.ID,
 		LaunchProcesses:   true,
 		MissingWorkingDir: restore.MissingWorkingDirLaunch,
-		Profile:           engine.RecoveryPractical,
 	}
 	restored := restorePracticalSnapshot(t, ctx, repo, target, cfg)
 
@@ -868,7 +862,6 @@ func TestEnginePracticalRestoreMixedHealthyAndNonrestartablePanes(t *testing.T) 
 	saved := savePracticalObservation(t, ctx, repo, source, sourceSession, engine.SaveConfig{
 		LeaseRoot:         leaseRoot,
 		ProcessEnrichment: true,
-		Profile:           engine.RecoveryPractical,
 	})
 
 	manifest, err := repo.Read(ctx, saved.Generation)
@@ -916,7 +909,6 @@ func TestEnginePracticalRestoreMixedHealthyAndNonrestartablePanes(t *testing.T) 
 		Generation:        gen.ID,
 		LaunchProcesses:   true,
 		MissingWorkingDir: restore.MissingWorkingDirFail,
-		Profile:           engine.RecoveryPractical,
 	}
 	restored := restorePracticalSnapshot(t, ctx, repo, target, cfg)
 
@@ -1053,7 +1045,6 @@ func assertLiveMissingDirectoryFails(
 		Generation:        genLiveMissingDir.ID,
 		LaunchProcesses:   true,
 		MissingWorkingDir: restore.MissingWorkingDirFail,
-		Profile:           engine.RecoveryPractical,
 	}
 
 	target2 := tmuxtest.NewServer(t)
@@ -1087,7 +1078,6 @@ func TestEnginePracticalRestoreStartsAShellForAPaneWhoseDirectoryIsGone(t *testi
 	saved := savePracticalObservation(t, ctx, repo, source, sourceSession, engine.SaveConfig{
 		LeaseRoot:         leaseRoot,
 		ProcessEnrichment: true,
-		Profile:           engine.RecoveryPractical,
 	})
 
 	generation, manifest := commitWithRemovedDirectory(
@@ -1103,7 +1093,6 @@ func TestEnginePracticalRestoreStartsAShellForAPaneWhoseDirectoryIsGone(t *testi
 		Generation:        generation,
 		LaunchProcesses:   true,
 		MissingWorkingDir: restore.MissingWorkingDirShell,
-		Profile:           engine.RecoveryPractical,
 	})
 
 	assertPracticalOperationSettled(t, ctx, repo, restored.OperationID)
@@ -1157,7 +1146,6 @@ func TestEnginePracticalRestoreGivesRestartedShellsTheCurrentLoginsVariables(t *
 	saved := savePracticalObservation(t, ctx, repo, source, sourceSession, engine.SaveConfig{
 		LeaseRoot:         leaseRoot,
 		ProcessEnrichment: true,
-		Profile:           engine.RecoveryPractical,
 	})
 
 	restored := restorePracticalSnapshot(t, ctx, repo, target, engine.RestoreConfig{
@@ -1165,7 +1153,6 @@ func TestEnginePracticalRestoreGivesRestartedShellsTheCurrentLoginsVariables(t *
 		Generation:        saved.Generation,
 		LaunchProcesses:   true,
 		MissingWorkingDir: restore.MissingWorkingDirShell,
-		Profile:           engine.RecoveryPractical,
 		LoginEnvironment:  map[string]string{"XAUTHORITY": "/run/user/1000/xauth_current_login"},
 	})
 

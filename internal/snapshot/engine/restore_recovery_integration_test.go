@@ -236,106 +236,6 @@ func TestRestoreRecoveryAPIsRejectForeignOperation(t *testing.T) {
 	}
 }
 
-func TestEnginePartialRestoreKeepsPinUntilExplicitAbandon(t *testing.T) {
-	server := tmuxtest.NewServer(t)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-
-	repoDir := filepath.Join(t.TempDir(), "repo")
-	leaseRoot := filepath.Join(t.TempDir(), "leases")
-
-	live, err := server.NewSession(
-		ctx,
-		gotmux.NewSessionOptions{
-			Name:    "pin-release",
-			Program: gotmux.Exec("sleep", "300"),
-			Start:   gotmux.StartPolicyExistingOnly,
-		},
-	)
-	if err != nil {
-		t.Fatalf("NewSession failed: %v", err)
-	}
-
-	disableSourceWindowRename(t, ctx, live)
-
-	generation := observeSession(t, ctx, server, repoDir, live)
-	newer := observeSession(t, ctx, server, repoDir, live)
-
-	repo := openFixture(t, ctx, repoDir)
-
-	if newer == generation {
-		t.Fatalf("expected two distinct generations, got %q twice", generation)
-	}
-
-	if err := server.Environment().Set(ctx, "SESH_ENGINE_TARGET_ONLY", "target-only"); err != nil {
-		t.Fatalf("setting target-only global environment failed: %v", err)
-	}
-
-	if err := live.Kill(ctx); err != nil {
-		t.Fatalf("Kill failed: %v", err)
-	}
-
-	result, err := engine.Restore(ctx, repo, server, engine.RestoreConfig{
-		LeaseRoot:         leaseRoot,
-		Generation:        generation,
-		Sessions:          nil,
-		OperationID:       "",
-		LaunchProcesses:   false,
-		MissingWorkingDir: restore.MissingWorkingDirFail,
-	})
-	assertPartialRestoreResult(t, result, err, "")
-
-	assertMissingRequirementReason(t, result, "inherited_options_materialized_locally")
-	assertMissingRequirementReason(t, result, "global_scope_environment_materialized_locally")
-	assertMissingRequirementReason(t, result, "target_environment_masked_locally")
-
-	assertPartialOperationVerified(t, ctx, repo, result.OperationID)
-
-	if err := repo.Delete(ctx, generation); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("partial restore must protect its source, got %v", err)
-	}
-
-	resumed, err := engine.Restore(ctx, repo, server, engine.RestoreConfig{
-		LeaseRoot:         leaseRoot,
-		Generation:        generation,
-		Sessions:          nil,
-		OperationID:       result.OperationID,
-		LaunchProcesses:   false,
-		MissingWorkingDir: restore.MissingWorkingDirFail,
-	})
-	assertPartialRestoreResult(t, resumed, err, result.OperationID)
-	assertReinspectedNoProcessPanes(t, resumed.Panes)
-
-	assertMissingRequirementReason(t, resumed, "inherited_options_materialized_locally")
-	assertMissingRequirementReason(t, resumed, "global_scope_environment_materialized_locally")
-
-	if _, err := engine.AbandonRestore(ctx, repo, result.OperationID); err != nil {
-		t.Fatalf("AbandonRestore failed: %v", err)
-	}
-
-	assertSourcePinReleased(t, ctx, repo, generation)
-}
-
-func assertReinspectedNoProcessPanes(t *testing.T, panes []restore.PaneResult) {
-	t.Helper()
-
-	if len(panes) == 0 {
-		t.Fatal("reinspection omitted per-pane evidence")
-	}
-
-	for _, pane := range panes {
-		if pane.RuntimeID == "" || pane.Outcome != restore.PaneOutcomeDefaultShell ||
-			pane.AppVerified ||
-			pane.CWDFallback {
-			t.Fatalf(
-				"reinspected no-process pane result = %+v, want verified runtime identity and default-shell evidence",
-				pane,
-			)
-		}
-	}
-}
-
 func TestEnginePracticalRestoreSettlesVerifiedFidelityLimits(t *testing.T) {
 	server := tmuxtest.NewServer(t)
 
@@ -366,7 +266,6 @@ func TestEnginePracticalRestoreSettlesVerifiedFidelityLimits(t *testing.T) {
 	result, err := engine.Restore(ctx, repo, server, engine.RestoreConfig{
 		LeaseRoot: leaseRoot, Generation: generation, Sessions: nil, OperationID: "",
 		LaunchProcesses: false, MissingWorkingDir: restore.MissingWorkingDirFail,
-		Profile: engine.RecoveryPractical,
 	})
 	if err != nil {
 		t.Fatalf("Restore failed: %v", err)
@@ -386,47 +285,6 @@ func TestEnginePracticalRestoreSettlesVerifiedFidelityLimits(t *testing.T) {
 	}
 
 	assertSourcePinReleased(t, ctx, repo, generation)
-}
-
-func assertPartialRestoreResult(
-	t *testing.T,
-	result engine.RestoreResult,
-	err error,
-	operationID string,
-) {
-	t.Helper()
-
-	if err != nil {
-		t.Fatalf("Restore failed: %v", err)
-	}
-
-	if result.Status != "partial" || len(result.MissingRequirements) == 0 {
-		t.Fatalf("expected explicit partial restore, got %+v", result)
-	}
-
-	if operationID != "" && result.OperationID != operationID {
-		t.Fatalf(
-			"restore operation identity changed: got %q want %q",
-			result.OperationID,
-			operationID,
-		)
-	}
-}
-
-func assertMissingRequirementReason(t *testing.T, result engine.RestoreResult, reason string) {
-	t.Helper()
-
-	for _, requirement := range result.MissingRequirements {
-		if string(requirement.Reason) == reason {
-			return
-		}
-	}
-
-	t.Fatalf(
-		"restore result omitted missing requirement %q: %+v",
-		reason,
-		result.MissingRequirements,
-	)
 }
 
 func TestEngineRestoreFailureRetainsPinAndSource(t *testing.T) {
@@ -866,30 +724,6 @@ func decodeLogRecords(t *testing.T, data []byte) []map[string]any {
 	return records
 }
 
-func assertPartialOperationVerified(
-	t *testing.T,
-	ctx context.Context,
-	repo *store.Repository,
-	operationID string,
-) {
-	t.Helper()
-
-	status, err := engine.ReconcileRestore(ctx, repo, operationID)
-	if err != nil {
-		t.Fatalf("ReconcileRestore failed: %v", err)
-	}
-
-	if status.State != "active" || status.Settled || len(status.Uncertain) != 0 {
-		t.Fatalf("expected an active structurally verified partial operation, got %+v", status)
-	}
-
-	for _, action := range status.Actions {
-		if action.State != "verified" {
-			t.Fatalf("expected every action verified, got %+v", action)
-		}
-	}
-}
-
 func assertSourcePinReleased(
 	t *testing.T,
 	ctx context.Context,
@@ -1233,7 +1067,7 @@ func countRestoreLogStatuses(t *testing.T, records []map[string]any) (int, int) 
 		switch record["status"] {
 		case "started":
 			started++
-		case "complete", "partial":
+		case "complete", "best_effort", "partial":
 			finished++
 
 			assertTerminalRecordFields(t, record)
@@ -1246,7 +1080,7 @@ func countRestoreLogStatuses(t *testing.T, records []map[string]any) (int, int) 
 func assertTerminalRecordFields(t *testing.T, record map[string]any) {
 	t.Helper()
 
-	if record["reason"] != "ok" && record["reason"] != "missing_requirements" {
+	if record["reason"] != "ok" && record["reason"] != "fidelity_limited" {
 		t.Fatalf("unexpected success reason: %+v", record)
 	}
 

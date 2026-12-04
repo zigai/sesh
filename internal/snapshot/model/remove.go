@@ -262,12 +262,13 @@ func cloneEvidence(evidence []Evidence) []Evidence {
 
 func cloneSession(session Session) Session {
 	return Session{
-		ID:          session.ID,
-		Name:        cloneBytes(session.Name),
-		Directory:   cloneBytes(session.Directory),
-		Group:       session.Group,
-		Options:     cloneOptions(session.Options),
-		Environment: cloneVariables(session.Environment),
+		ID:               session.ID,
+		Name:             cloneBytes(session.Name),
+		Directory:        cloneBytes(session.Directory),
+		Group:            session.Group,
+		LastAttachedUnix: session.LastAttachedUnix,
+		Options:          cloneOptions(session.Options),
+		Environment:      cloneVariables(session.Environment),
 	}
 }
 

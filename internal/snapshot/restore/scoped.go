@@ -14,11 +14,6 @@ import (
 	"github.com/zigai/sesh/internal/snapshot/model"
 )
 
-const (
-	cursorColorOption       = "cursor-colour"        //nolint:misspell // exact tmux option spelling
-	promptCursorColorOption = "prompt-cursor-colour" //nolint:misspell // exact tmux option spelling
-)
-
 type optionScope interface {
 	List(ctx context.Context) ([]gotmux.OptionEntry, error)
 	ListWith(ctx context.Context, opts gotmux.ListOptionOptions) ([]gotmux.OptionEntry, error)
@@ -150,25 +145,7 @@ func ScopedStateRequirements(plan Plan) []MissingRequirement {
 		}
 	}
 
-	for _, session := range plan.SourceGraph.Sessions {
-		report.noteInheritedOptions(session.Options)
-	}
-
-	for _, window := range plan.SourceGraph.Windows {
-		report.noteInheritedOptions(window.Options)
-	}
-
 	return slices.Clone(report.Missing)
-}
-
-func (r *ImportReport) noteInheritedOptions(options []model.Option) {
-	if hasUnsupportedInheritedOption(options) {
-		r.note("options", model.ReasonInheritedOptionNotRepresentable)
-	}
-
-	if hasMaterializableInheritedOption(options) {
-		r.note("options", model.ReasonInheritedOptionsMaterializedLocally)
-	}
 }
 
 func importSessionScopes(
@@ -219,7 +196,13 @@ func importSessionScope(
 		return resolveFailure("session", err)
 	}
 
-	applied, err := applyOptions(ctx, session.Options, handle.Options(), true)
+	// new-session -d -x/-y sets default-size locally on the new session; unset it when the saved
+	// session inherited global default-size.
+	if err := releaseDefaultSize(ctx, handle.Options(), session.Options); err != nil {
+		return err
+	}
+
+	applied, err := applyOptions(ctx, session.Options, handle.Options())
 	if err != nil {
 		return err
 	}
@@ -238,15 +221,6 @@ func importSessionScope(
 
 	if masked {
 		report.note("environment", model.ReasonTargetEnvironmentMaskedLocally)
-	}
-
-	optionsMatch, err := effectiveOptionsMatch(ctx, handle.Options(), session.Options)
-	if err != nil {
-		return err
-	}
-
-	if !optionsMatch {
-		report.note("options", model.ReasonTargetInheritedOptionsUnmasked)
 	}
 
 	environmentMatch, err := effectiveEnvironmentMatch(
@@ -301,22 +275,92 @@ func importWindowScopes(
 			return err
 		}
 
-		applied, err := applyOptions(ctx, window.Options, handle.Options(), true)
-		if err != nil {
+		// resize-window pins window-size=manual and rename-window sets automatic-rename=off
+		// locally; unset them when the saved window inherited those options globally.
+		if err := releaseWindowSyntheticOptions(ctx, handle.Options(), window.Options); err != nil {
 			return err
 		}
 
-		matches, err := effectiveOptionsMatch(ctx, handle.Options(), window.Options)
+		applied, err := applyOptions(ctx, window.Options, handle.Options())
 		if err != nil {
 			return err
-		}
-
-		if !matches {
-			report.note("options", model.ReasonTargetInheritedOptionsUnmasked)
 		}
 
 		report.Windows++
 		report.Options += applied
+	}
+
+	return nil
+}
+
+func releaseDefaultSize(
+	ctx context.Context,
+	scope optionScope,
+	expected []model.Option,
+) error {
+	if _, saved := wantedOptions(expected)["default-size"]; saved {
+		return nil
+	}
+
+	local, err := scope.ListWith(ctx, gotmux.ListOptionOptions{Inherited: false, Hooks: true})
+	if err != nil {
+		return oops.In("snapshot.restore").
+			Code("restore_failed").
+			With("operation", "import_options", "reason", "scope_list_failed").
+			Wrap(err)
+	}
+
+	if _, set := optionEntries(local)["default-size"]; !set {
+		return nil
+	}
+
+	if err := scope.Unset(ctx, "default-size"); err != nil {
+		return oops.In("snapshot.restore").
+			Code("operation_uncertain").
+			With("operation", "import_options", "reason", "option_unset_outcome_unknown").
+			Wrap(err)
+	}
+
+	return nil
+}
+
+func releaseWindowSyntheticOptions(
+	ctx context.Context,
+	scope optionScope,
+	expected []model.Option,
+) error {
+	wanted := wantedOptions(expected)
+
+	local, err := scope.ListWith(ctx, gotmux.ListOptionOptions{Inherited: false, Hooks: true})
+	if err != nil {
+		return oops.In("snapshot.restore").
+			Code("restore_failed").
+			With("operation", "import_options", "reason", "scope_list_failed").
+			Wrap(err)
+	}
+
+	live := optionEntries(local)
+
+	for _, name := range []string{"window-size", "automatic-rename"} {
+		if _, saved := wanted[name]; saved {
+			continue
+		}
+
+		current, set := live[name]
+		if !set {
+			continue
+		}
+
+		if name == "window-size" && current.value != "manual" {
+			continue
+		}
+
+		if err := scope.Unset(ctx, name); err != nil {
+			return oops.In("snapshot.restore").
+				Code("operation_uncertain").
+				With("operation", "import_options", "reason", "option_unset_outcome_unknown").
+				Wrap(err)
+		}
 	}
 
 	return nil
@@ -341,7 +385,7 @@ func releaseTrackerOptions(
 	}
 
 	live := optionEntries(local)
-	wanted := wantedOptions(expected, true)
+	wanted := wantedOptions(expected)
 
 	_, liveMarked := live[ownership.TrackerMarker]
 	_, savedMarked := wanted[ownership.TrackerMarker]
@@ -389,18 +433,9 @@ func importPaneScopes(
 			return resolveFailure("pane", err)
 		}
 
-		applied, err := applyOptions(ctx, pane.Options, handle.Options(), false)
+		applied, err := applyOptions(ctx, pane.Options, handle.Options())
 		if err != nil {
 			return err
-		}
-
-		matches, err := effectiveOptionsMatch(ctx, handle.Options(), pane.Options)
-		if err != nil {
-			return err
-		}
-
-		if !matches {
-			report.note("options", model.ReasonTargetInheritedOptionsUnmasked)
 		}
 
 		report.Panes++
@@ -430,7 +465,6 @@ func applyOptions(
 	ctx context.Context,
 	expected []model.Option,
 	scope optionScope,
-	materializeInherited bool,
 ) (int, error) {
 	local, err := scope.ListWith(ctx, gotmux.ListOptionOptions{Inherited: false, Hooks: true})
 	if err != nil {
@@ -440,7 +474,7 @@ func applyOptions(
 			Wrap(err)
 	}
 
-	wanted := wantedOptions(expected, materializeInherited)
+	wanted := wantedOptions(expected)
 	applied, err := applyWantedOptions(ctx, scope, wanted, optionEntries(local))
 
 	return applied, err
@@ -474,18 +508,10 @@ func applyWantedOptions(
 	return applied, nil
 }
 
-func wantedOptions(expected []model.Option, materializeInherited bool) map[string]optionShape {
+func wantedOptions(expected []model.Option) map[string]optionShape {
 	wanted := make(map[string]optionShape, len(expected))
 	for _, option := range expected {
-		if len(option.Name) == 0 || option.Inherited && !materializeInherited {
-			continue
-		}
-
-		if option.Inherited && !option.Present {
-			continue
-		}
-
-		if inheritedOptionNotRepresentable(option) {
+		if len(option.Name) == 0 || option.Inherited {
 			continue
 		}
 
@@ -498,38 +524,6 @@ func wantedOptions(expected []model.Option, materializeInherited bool) map[strin
 	return wanted
 }
 
-func hasUnsupportedInheritedOption(options []model.Option) bool {
-	for _, option := range options {
-		if option.Inherited && len(option.Name) > 0 &&
-			(!option.Present || inheritedOptionNotRepresentable(option)) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func hasMaterializableInheritedOption(options []model.Option) bool {
-	for _, option := range options {
-		if option.Inherited && option.Present && len(option.Name) > 0 &&
-			!inheritedOptionNotRepresentable(option) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func inheritedOptionNotRepresentable(option model.Option) bool {
-	if !option.Inherited || !option.Present || string(option.Value) != "none" {
-		return false
-	}
-
-	name := string(option.Name)
-
-	return name == cursorColorOption || name == promptCursorColorOption
-}
-
 func optionEntries(entries []gotmux.OptionEntry) map[string]optionShape {
 	values := make(map[string]optionShape, len(entries))
 
@@ -539,53 +533,6 @@ func optionEntries(entries []gotmux.OptionEntry) map[string]optionShape {
 	}
 
 	return values
-}
-
-func effectiveOptionsMatch(
-	ctx context.Context,
-	scope optionScope,
-	expected []model.Option,
-) (bool, error) {
-	live, err := scope.ListWith(ctx, gotmux.ListOptionOptions{Inherited: true, Hooks: true})
-	if err != nil {
-		return false, oops.In("snapshot.restore").
-			Code("restore_failed").
-			With("operation", "inspect_options", "reason", "scope_list_failed").
-			Wrap(err)
-	}
-
-	liveValues := optionEntries(live)
-
-	wanted, ignored := effectiveOptions(expected)
-	for name := range ignored {
-		delete(liveValues, name)
-	}
-
-	return maps.Equal(liveValues, wanted), nil
-}
-
-func effectiveOptions(expected []model.Option) (map[string]optionShape, map[string]struct{}) {
-	values := make(map[string]optionShape, len(expected))
-	ignored := map[string]struct{}{}
-
-	for _, option := range expected {
-		if len(option.Name) == 0 {
-			continue
-		}
-
-		if option.Inherited && !option.Present {
-			ignored[string(option.Name)] = struct{}{}
-
-			continue
-		}
-
-		values[string(option.Name)] = optionShape{
-			value:   string(option.Value),
-			present: option.Present,
-		}
-	}
-
-	return values, ignored
 }
 
 func effectiveEnvironmentMatch(

@@ -9,13 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/samber/oops"
-
 	gotmux "github.com/zigai/gotmux/tmux"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/zigai/sesh/internal/agents"
+	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/integration/process"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
 	"github.com/zigai/sesh/internal/snapshot/model"
@@ -24,6 +27,7 @@ import (
 const (
 	maxCaptureAttempts = 3
 	captureRetryDelay  = 10 * time.Millisecond
+	captureWorkerLimit = 6
 )
 
 var beforeCompareGraphHook func()
@@ -76,31 +80,6 @@ func ObserveWithProcessEnrichment(
 	observation, err := observe(ctx, server, selected, envKeys, true, nil)
 
 	return observation, captureError(err)
-}
-
-func filterProcessEnvKeys(keys []string) []string {
-	if len(keys) == 0 {
-		return nil
-	}
-
-	seen := make(map[string]bool, len(keys))
-
-	var filtered []string
-
-	for _, k := range keys {
-		if k == "TMUX" || k == "TMUX_PANE" {
-			continue
-		}
-
-		if seen[k] {
-			continue
-		}
-
-		seen[k] = true
-		filtered = append(filtered, k)
-	}
-
-	return filtered
 }
 
 func observe(
@@ -267,7 +246,7 @@ func (o *Observation) processes(
 		return nil, err
 	}
 
-	filteredKeys := filterProcessEnvKeys(envKeys)
+	filteredKeys := config.FilterProcessEnvironmentKeys(envKeys)
 	records := make(map[string]paneProcessRecord, len(o.Manifest.Panes))
 
 	panes := make(map[string]gotmux.PaneInfo)
@@ -328,7 +307,7 @@ func (o *Observation) collect(
 ) error {
 	checks := []func() error{
 		func() error { return o.globals(ctx, server) },
-		func() error { return o.sessions(ctx, snapshot) },
+		func() error { return o.sessions(ctx, server, snapshot) },
 		func() error { return o.windows(ctx, snapshot) },
 		func() error { return o.panes(ctx, snapshot, server.Limits().OutputBytes) },
 	}
@@ -369,49 +348,163 @@ func (o *Observation) globals(ctx context.Context, server *gotmux.Server) error 
 	return nil
 }
 
-func (o *Observation) sessions(ctx context.Context, snapshot gotmux.Snapshot) error {
-	for _, info := range snapshot.Sessions() {
+func (o *Observation) sessions(
+	ctx context.Context,
+	server *gotmux.Server,
+	snapshot gotmux.Snapshot,
+) error {
+	lastAttached, err := sessionLastAttached(ctx, server)
+	if err != nil {
+		return err
+	}
+
+	type sessionResult struct {
+		index       int
+		settings    []model.Option
+		environment []model.Variable
+		skipped     []string
+		lastAttach  int64
+	}
+
+	infos := snapshot.Sessions()
+	results := make([]sessionResult, len(infos))
+	matched := make([]bool, len(infos))
+
+	for i, info := range infos {
 		index := slices.IndexFunc(
 			o.Manifest.Sessions,
 			func(s model.Session) bool { return s.ID == ref("s", string(info.ID)) },
 		)
-		if index < 0 {
+		if index >= 0 {
+			results[i].index = index
+			results[i].lastAttach = lastAttached[info.ID]
+			matched[i] = true
+		}
+	}
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(captureWorkerLimit)
+
+	for i, info := range infos {
+		if !matched[i] {
 			continue
 		}
 
-		settings, err := options(ctx, "session", info.Handle().Options())
-		if err != nil {
-			return err
+		group.Go(func() error {
+			settings, optErr := options(groupCtx, "session", info.Handle().Options())
+			if optErr != nil {
+				return optErr
+			}
+
+			values, skipped, envErr := environment(groupCtx, info.Handle().Environment())
+			if envErr != nil {
+				return envErr
+			}
+
+			results[i].settings = settings
+			results[i].environment = values
+			results[i].skipped = skipped
+
+			return nil
+		})
+	}
+
+	if err := group.Wait(); err != nil {
+		return fmt.Errorf("observe sessions: %w", err)
+	}
+
+	for i := range infos {
+		if !matched[i] {
+			continue
 		}
 
-		values, skipped, err := environment(ctx, info.Handle().Environment())
-		if err != nil {
-			return err
-		}
-
-		o.Manifest.Sessions[index].Options, o.Manifest.Sessions[index].Environment = settings, values
-		o.skippedEnvironment = append(o.skippedEnvironment, skipped...)
+		res := results[i]
+		o.Manifest.Sessions[res.index].LastAttachedUnix = res.lastAttach
+		o.Manifest.Sessions[res.index].Options = res.settings
+		o.Manifest.Sessions[res.index].Environment = res.environment
+		o.skippedEnvironment = append(o.skippedEnvironment, res.skipped...)
 	}
 
 	return nil
 }
 
-func (o *Observation) windows(ctx context.Context, snapshot gotmux.Snapshot) error {
-	for _, info := range snapshot.Windows() {
-		index := slices.IndexFunc(
-			o.Manifest.Windows,
-			func(w model.Window) bool { return w.ID == ref("w", string(info.ID)) },
-		)
-		if index < 0 {
+func sessionLastAttached(
+	ctx context.Context,
+	server *gotmux.Server,
+) (map[gotmux.SessionID]int64, error) {
+	sessions, err := server.SessionsWith(ctx, gotmux.QueryOptions{
+		Filter:      "",
+		ExtraFields: []string{"session_last_attached"},
+	})
+	if err != nil {
+		return nil, oops.In("snapshot.capture").
+			With("operation", "observe_session_last_attached").
+			Wrapf(err, "observe session last attached")
+	}
+
+	result := make(map[gotmux.SessionID]int64, len(sessions))
+	for _, info := range sessions {
+		raw, ok := info.Raw("session_last_attached")
+		if !ok {
 			continue
 		}
 
-		settings, err := options(ctx, "window", info.Handle().Options())
-		if err != nil {
-			return err
+		value := strings.TrimSpace(string(raw))
+		if value == "" {
+			continue
 		}
 
-		o.Manifest.Windows[index].Options = settings
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || parsed < 0 {
+			continue
+		}
+
+		result[info.ID] = parsed
+	}
+
+	return result, nil
+}
+
+func (o *Observation) windows(ctx context.Context, snapshot gotmux.Snapshot) error {
+	infos := snapshot.Windows()
+	indices := make([]int, len(infos))
+	settingsList := make([][]model.Option, len(infos))
+
+	for i, info := range infos {
+		indices[i] = slices.IndexFunc(
+			o.Manifest.Windows,
+			func(w model.Window) bool { return w.ID == ref("w", string(info.ID)) },
+		)
+	}
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(captureWorkerLimit)
+
+	for i, info := range infos {
+		if indices[i] < 0 {
+			continue
+		}
+
+		group.Go(func() error {
+			settings, err := options(groupCtx, "window", info.Handle().Options())
+			if err != nil {
+				return err
+			}
+
+			settingsList[i] = settings
+
+			return nil
+		})
+	}
+
+	if err := group.Wait(); err != nil {
+		return fmt.Errorf("observe windows: %w", err)
+	}
+
+	for i, index := range indices {
+		if index >= 0 {
+			o.Manifest.Windows[index].Options = settingsList[i]
+		}
 	}
 
 	return nil
@@ -422,51 +515,88 @@ func (o *Observation) panes(
 	snapshot gotmux.Snapshot,
 	outputLimit int64,
 ) error {
-	var total int64
+	type paneResult struct {
+		index    int
+		settings []model.Option
+		data     []byte
+		omitted  bool
+	}
 
-	for _, info := range snapshot.Panes() {
+	infos := snapshot.Panes()
+	results := make([]paneResult, len(infos))
+	matched := make([]bool, len(infos))
+	perPaneLimit := min(outputLimit, model.MaxArtifactBytes)
+
+	for i, info := range infos {
 		index := slices.IndexFunc(
 			o.Manifest.Panes,
 			func(p model.Pane) bool { return p.ID == ref("p", string(info.ID)) },
 		)
-		if index < 0 {
+		if index >= 0 {
+			results[i].index = index
+			matched[i] = true
+		}
+	}
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(captureWorkerLimit)
+
+	for i, info := range infos {
+		if !matched[i] {
 			continue
 		}
 
-		settings, err := options(ctx, "pane", info.Handle().Options())
-		if err != nil {
-			return err
-		}
+		group.Go(func() error {
+			settings, optErr := options(groupCtx, "pane", info.Handle().Options())
+			if optErr != nil {
+				return optErr
+			}
 
-		o.Manifest.Panes[index].Options = settings
+			data, omitted, capErr := captureWithinBudget(groupCtx, info.Handle(), perPaneLimit)
+			if capErr != nil {
+				return capErr
+			}
 
-		data, omitted, err := captureWithinBudget(
-			ctx,
-			info.Handle(),
-			min(outputLimit, model.MaxArtifactBytes, model.MaxGenerationBytes-total),
-		)
-		if err != nil {
-			return err
-		}
+			results[i].settings = settings
+			results[i].data = data
+			results[i].omitted = omitted
 
-		if omitted {
+			return nil
+		})
+	}
+
+	if err := group.Wait(); err != nil {
+		return fmt.Errorf("observe panes: %w", err)
+	}
+
+	var total int64
+
+	for i, info := range infos {
+		if !matched[i] {
 			continue
 		}
 
-		total += int64(len(data))
-		hash := sha256.Sum256(data)
+		res := results[i]
+		o.Manifest.Panes[res.index].Options = res.settings
+
+		if res.omitted || int64(len(res.data)) > model.MaxGenerationBytes-total {
+			continue
+		}
+
+		total += int64(len(res.data))
+		hash := sha256.Sum256(res.data)
 		id := ref("a", string(info.ID))
-		o.Artifacts[id] = data
+		o.Artifacts[id] = res.data
 		o.Manifest.Artifacts = append(
 			o.Manifest.Artifacts,
 			model.Artifact{
 				ID:     id,
 				Kind:   "terminal-text",
-				Length: int64(len(data)),
+				Length: int64(len(res.data)),
 				SHA256: hex.EncodeToString(hash[:]),
 			},
 		)
-		o.Manifest.Panes[index].Terminal.Artifact = id
+		o.Manifest.Panes[res.index].Terminal.Artifact = id
 	}
 
 	return nil

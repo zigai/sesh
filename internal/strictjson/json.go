@@ -11,7 +11,10 @@ import (
 	"sync"
 )
 
-const maxDepth = 64
+const (
+	maxDepth          = 64
+	bitmaskFieldLimit = 64
+)
 
 var ErrInvalid = errors.New("invalid native JSON")
 
@@ -79,6 +82,10 @@ func requiredFields(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
 	}
 
 	fields := fieldsOf(typ)
+	if len(fields.types) <= bitmaskFieldLimit {
+		return requiredFieldsBitmask(dec, fields, depth)
+	}
+
 	present := make([]bool, len(fields.types))
 
 	for dec.PeekKind() != '}' {
@@ -98,6 +105,37 @@ func requiredFields(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
 	}
 
 	if _, err := dec.ReadToken(); err != nil || slices.Contains(present, false) {
+		return ErrInvalid
+	}
+
+	return nil
+}
+
+func requiredFieldsBitmask(dec *jsontext.Decoder, fields *structFields, depth int) error {
+	var mask uint64
+
+	for dec.PeekKind() != '}' {
+		name, err := dec.ReadToken()
+		if err != nil {
+			return ErrInvalid
+		}
+
+		indexes := fields.byName[name.String()]
+		if err := requiredMember(dec, fields, indexes, depth); err != nil {
+			return err
+		}
+
+		for _, index := range indexes {
+			mask |= uint64(1) << uint(index)
+		}
+	}
+
+	want := uint64(1)<<uint(len(fields.types)) - 1
+	if len(fields.types) == bitmaskFieldLimit {
+		want = ^uint64(0)
+	}
+
+	if _, err := dec.ReadToken(); err != nil || mask != want {
 		return ErrInvalid
 	}
 

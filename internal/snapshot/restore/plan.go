@@ -50,9 +50,9 @@ func BuildPlan(m model.Manifest, selected []string) (Plan, error) {
 		return Plan{}, planFailure("manifest", "invalid_manifest", err)
 	}
 
-	// Restore materializes inherited session and window options locally, so it works from the
-	// option lists tmux reported rather than the manifest's compact form.
-	m = withoutPinnedWindowSize(m).WithInheritedOptions()
+	// Restore applies only options explicitly set on each session, window, or pane so global
+	// configuration on the target tmux server stays authoritative.
+	m = withoutPinnedWindowSize(m)
 
 	requested, err := validateSelection(m, selected)
 	if err != nil {

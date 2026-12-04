@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/samber/oops"
 	"golang.org/x/sys/unix"
 
 	"github.com/zigai/sesh/internal/privatefs"
@@ -380,4 +381,41 @@ func TestGenerationUsageUnavailable(t *testing.T) {
 	if !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("GenerationUsage error = %v, want ErrUnavailable", err)
 	}
+}
+
+func (r *Repository) GenerationUsage(ctx context.Context, id string) (int64, error) {
+	lock, err := r.root.Lock(ctx, "repository.lock")
+	if err != nil {
+		return 0, repositoryError(
+			"usage",
+			oops.In("snapshot.store").
+				With("operation", "lock_repository_usage").
+				Wrapf(err, "lock repository usage"),
+		)
+	}
+
+	size, usageErr := r.generationUsageByIDLocked(ctx, id)
+	closeErr := lock.Close()
+
+	if err := errors.Join(usageErr, closeErr); err != nil {
+		return 0, repositoryError("usage", err)
+	}
+
+	return size, nil
+}
+
+func (r *Repository) generationUsageByIDLocked(ctx context.Context, id string) (int64, error) {
+	catalog, err := r.catalog()
+	if err != nil {
+		return 0, err
+	}
+
+	index := catalog.generationIndex(id)
+	if index < 0 {
+		return 0, ErrUnavailable
+	}
+
+	size, _, err := r.generationUsage(ctx, catalog.Generations[index])
+
+	return size, err
 }

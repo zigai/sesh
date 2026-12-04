@@ -9,6 +9,7 @@ import (
 
 func nestedLayoutFixture() model.Manifest {
 	m := baseFixture()
+	m.Sessions[0].Directory = model.Bytes("/tmp")
 	m.Links[0].Index = 5
 	m.Windows[0].Layout = model.Layout{Width: 80, Height: 24, Axis: "x", Children: []model.Layout{
 		{Width: 39, Height: 24, Axis: "y", Children: []model.Layout{

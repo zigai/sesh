@@ -97,7 +97,6 @@ func (f collisionFixture) config(
 		LaunchProcesses:   false,
 		MissingWorkingDir: restore.MissingWorkingDirLaunch,
 		OnCollision:       policy,
-		Profile:           engine.RecoveryPractical,
 	}
 }
 

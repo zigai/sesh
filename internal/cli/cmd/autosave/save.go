@@ -149,7 +149,6 @@ func executeAutosaveSave(ctx context.Context, cmd *cobra.Command, env Env) error
 		ProcessEnrichment:      true,
 		ProcessEnvironmentKeys: processEnv,
 		AgentSource:            env.workspace.AgentSource(),
-		Profile:                engine.RecoveryPractical,
 	})
 
 	return finishAutosave(ctx, cmd, env, repo, lock, result, saveErr)
@@ -399,7 +398,6 @@ func executeFinalSave(
 		ProcessEnrichment:      true,
 		ProcessEnvironmentKeys: processEnv,
 		AgentSource:            env.workspace.AgentSource(),
-		Profile:                engine.RecoveryPractical,
 	})
 
 	closeErr := repo.Close()
