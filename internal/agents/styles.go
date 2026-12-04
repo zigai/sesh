@@ -19,6 +19,7 @@ const (
 	styleOwnerOption            = "@sesh-agent-style"
 	stylePriorOption            = "@sesh-agent-style-prior"
 	styleLockChannel            = "sesh_style_lock"
+	maxStyleSetCommands         = 3
 )
 
 var emptyOwnedWindowStyle ownedWindowStyle
@@ -247,12 +248,6 @@ func (c *TmuxStyleController) adoptWindow(
 	ctx context.Context,
 	window gotmux.Window,
 ) (ownedWindowStyle, error) {
-	if record, ok, err := c.readRecord(ctx, window); err != nil {
-		return ownedWindowStyle{}, err
-	} else if ok {
-		return record, nil
-	}
-
 	status, err := c.readOption(ctx, window, windowStatusStyleOption)
 	if err != nil {
 		return ownedWindowStyle{}, err
@@ -273,6 +268,14 @@ func (c *TmuxStyleController) adoptWindow(
 			Wrap(err)
 	}
 
+	if handled, err := c.adoptWindowBatched(ctx, window, string(encoded)); handled {
+		if err != nil {
+			return ownedWindowStyle{}, err
+		}
+
+		return record, nil
+	}
+
 	options := window.Options()
 
 	if err := options.SetUser(ctx, stylePriorOption, string(encoded)); err != nil {
@@ -287,22 +290,71 @@ func (c *TmuxStyleController) adoptWindow(
 			Code("tmux_failed").
 			With("operation", "record_window_style").
 			Wrap(err)
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultLockTimeout)
-		cleanupErr := options.UnsetUser(cleanupCtx, stylePriorOption)
 
-		cancel()
-
-		if cleanupErr != nil {
-			cleanupErr = oops.In("agents").
-				Code("tmux_failed").
-				With("operation", "rollback_window_style_prior").
-				Wrap(cleanupErr)
-		}
-
-		return ownedWindowStyle{}, errors.Join(ownerErr, cleanupErr)
+		return ownedWindowStyle{}, errors.Join(ownerErr, rollbackPriorOption(ctx, window))
 	}
 
 	return record, nil
+}
+
+func (c *TmuxStyleController) adoptWindowBatched(
+	ctx context.Context,
+	window gotmux.Window,
+	encoded string,
+) (bool, error) {
+	if c.server == nil || c.server.Transport() != gotmux.TransportSubprocess {
+		return false, nil
+	}
+
+	seq, ok := adoptWindowSequence(string(window.ID()), encoded)
+	if !ok {
+		return false, nil
+	}
+
+	if _, runErr := c.server.RunSequence(ctx, seq); runErr != nil {
+		ownerErr := oops.In("agents").
+			Code("tmux_failed").
+			With("operation", "record_window_style").
+			Wrap(runErr)
+
+		cleanupErr := rollbackPriorOption(ctx, window)
+		if errors.Is(cleanupErr, gotmux.ErrNotFound) || errors.Is(cleanupErr, gotmux.ErrNoServer) {
+			return true, ownerErr
+		}
+
+		return true, errors.Join(ownerErr, cleanupErr)
+	}
+
+	return true, nil
+}
+
+func adoptWindowSequence(wid string, encoded string) (gotmux.CommandSequence, bool) {
+	priorCmd, priorErr := gotmux.NewCommand(
+		"set-option", "-w", "-t", wid, "--", stylePriorOption, encoded,
+	)
+	ownerCmd, ownerErr := gotmux.NewCommand(
+		"set-option", "-w", "-t", wid, "--", styleOwnerOption, "",
+	)
+
+	seq, seqErr := gotmux.Sequence(priorCmd, ownerCmd)
+
+	return seq, errors.Join(priorErr, ownerErr, seqErr) == nil
+}
+
+func rollbackPriorOption(ctx context.Context, window gotmux.Window) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultLockTimeout)
+	cleanupErr := window.Options().UnsetUser(cleanupCtx, stylePriorOption)
+
+	cancel()
+
+	if cleanupErr != nil {
+		return oops.In("agents").
+			Code("tmux_failed").
+			With("operation", "rollback_window_style_prior").
+			Wrap(cleanupErr)
+	}
+
+	return nil
 }
 
 func (c *TmuxStyleController) checkManualEdits(
@@ -373,6 +425,10 @@ func (c *TmuxStyleController) applyStyleSelective(
 	style string,
 	applyStatus bool, applyBell bool,
 ) error {
+	if handled, err := c.applyStyleBatched(ctx, window, style, applyStatus, applyBell); handled {
+		return err
+	}
+
 	options := window.Options()
 
 	if err := options.SetUser(ctx, styleOwnerOption, style); err != nil {
@@ -401,6 +457,62 @@ func (c *TmuxStyleController) applyStyleSelective(
 	}
 
 	return nil
+}
+
+func (c *TmuxStyleController) applyStyleBatched(
+	ctx context.Context,
+	window gotmux.Window,
+	style string,
+	applyStatus bool, applyBell bool,
+) (bool, error) {
+	if c.server == nil || c.server.Transport() != gotmux.TransportSubprocess {
+		return false, nil
+	}
+
+	seq, ok := c.styleSetSequence(string(window.ID()), style, applyStatus, applyBell)
+	if !ok {
+		return false, nil
+	}
+
+	if _, runErr := c.server.RunSequence(ctx, seq); runErr != nil {
+		return true, oops.In("agents").
+			Code("tmux_failed").
+			With("operation", "set_window_status_style").
+			Wrap(runErr)
+	}
+
+	return true, nil
+}
+
+func (c *TmuxStyleController) styleSetSequence(
+	wid string,
+	style string,
+	applyStatus bool, applyBell bool,
+) (gotmux.CommandSequence, bool) {
+	names := make([]string, 0, maxStyleSetCommands)
+	names = append(names, styleOwnerOption)
+
+	if c.setStatusStyle && applyStatus {
+		names = append(names, windowStatusStyleOption)
+	}
+
+	if c.setBellStyle && applyBell {
+		names = append(names, windowStatusBellStyleOption)
+	}
+
+	cmds := make([]gotmux.Command, 0, len(names))
+	for _, name := range names {
+		cmd, err := gotmux.NewCommand("set-option", "-w", "-t", wid, "--", name, style)
+		if err != nil {
+			return gotmux.CommandSequence{}, false
+		}
+
+		cmds = append(cmds, cmd)
+	}
+
+	seq, err := gotmux.Sequence(cmds...)
+
+	return seq, err == nil
 }
 
 func (c *TmuxStyleController) releaseWindow(ctx context.Context, window gotmux.Window) error {
@@ -450,6 +562,28 @@ func (c *TmuxStyleController) releaseOwnershipMarkers(
 	ctx context.Context,
 	window gotmux.Window,
 ) error {
+	if c.server != nil && c.server.Transport() == gotmux.TransportSubprocess {
+		wid := string(window.ID())
+		priorCmd, priorErr := gotmux.NewCommand(
+			"set-option", "-w", "-t", wid, "-u", "--", stylePriorOption,
+		)
+		ownerCmd, ownerErr := gotmux.NewCommand(
+			"set-option", "-w", "-t", wid, "-u", "--", styleOwnerOption,
+		)
+
+		seq, seqErr := gotmux.Sequence(priorCmd, ownerCmd)
+		if errors.Join(priorErr, ownerErr, seqErr) == nil {
+			if _, runErr := c.server.RunSequence(ctx, seq); runErr != nil {
+				return oops.In("agents").
+					Code("tmux_failed").
+					With("operation", "release_window_style_owner").
+					Wrap(runErr)
+			}
+
+			return nil
+		}
+	}
+
 	options := window.Options()
 
 	if err := options.UnsetUser(ctx, stylePriorOption); err != nil {

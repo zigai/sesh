@@ -12,6 +12,7 @@ import (
 	"github.com/samber/oops"
 	"github.com/spf13/cobra"
 	"github.com/zigai/aht/v2/pkg/aht"
+	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/agents"
@@ -40,6 +41,109 @@ type recordingTracker struct {
 	*agents.Tracker
 
 	recorder *work.Recorder
+	panes    *snapshotPaneCache
+}
+
+type snapshotPaneCache struct {
+	server *gotmux.Server
+	styles agents.StyleController
+
+	//exhaustruct:optional
+	mu     sync.Mutex
+	loaded bool
+	panes  []gotmux.PaneInfo
+	err    error
+}
+
+func (c *snapshotPaneCache) ActivePanes(ctx context.Context) (map[string]agents.ActivePane, error) {
+	panes, err := c.load(ctx)
+	if err != nil {
+		return nil, oops.In("agents").Code("tmux_failed").With("operation", "list_panes").Wrap(err)
+	}
+
+	active := make(map[string]agents.ActivePane, len(panes))
+	for _, info := range panes {
+		loc := agents.PaneLocationFromInfo(info)
+		active[loc.PaneID] = agents.ActivePane{
+			PaneID:       loc.PaneID,
+			WindowID:     loc.WindowID,
+			PaneActive:   loc.PaneActive,
+			WindowActive: loc.WindowActive,
+		}
+	}
+
+	return active, nil
+}
+
+func (c *snapshotPaneCache) SetWindowStyle(
+	ctx context.Context,
+	windowID string,
+	style string,
+) error {
+	return c.styles.SetWindowStyle(ctx, windowID, style)
+}
+
+func (c *snapshotPaneCache) ClearWindowStyle(ctx context.Context, windowID string) error {
+	return c.styles.ClearWindowStyle(ctx, windowID)
+}
+
+func (c *snapshotPaneCache) ClearOwned(ctx context.Context) error {
+	return c.styles.ClearOwned(ctx)
+}
+
+func (c *snapshotPaneCache) reset() {
+	c.mu.Lock()
+	c.loaded = false
+	c.panes = nil
+	c.err = nil
+	c.mu.Unlock()
+}
+
+func (c *snapshotPaneCache) load(ctx context.Context) ([]gotmux.PaneInfo, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.loaded {
+		return c.panes, c.err
+	}
+
+	panes, err := c.server.PanesWith(
+		ctx,
+		gotmux.QueryOptions{
+			Filter:      "",
+			ExtraFields: []string{"window_active", task.OptionTask, "socket_path"},
+		},
+	)
+	c.loaded = true
+	c.panes = panes
+	c.err = err
+
+	return panes, err
+}
+
+func (c *snapshotPaneCache) windowPanes(ctx context.Context) (task.PaneTasks, error) {
+	found := task.PaneTasks{Socket: "", TaskByPane: map[string]string{}}
+
+	panes, err := c.load(ctx)
+	if errors.Is(err, gotmux.ErrNoServer) {
+		return found, nil
+	}
+
+	if err != nil {
+		return found, oops.In("cli").With("operation", "list_task_panes").Wrap(err)
+	}
+
+	for _, pane := range panes {
+		if path, _ := pane.Raw("socket_path"); len(path) > 0 {
+			found.Socket = string(path)
+		}
+
+		if taskID, _ := pane.Raw(task.OptionTask); len(taskID) > 0 {
+			found.TaskByPane[string(pane.ID)] = string(taskID)
+		}
+	}
+
+	return found, nil
 }
 
 func NewCommand() *cobra.Command {
@@ -139,6 +243,11 @@ func NewDaemonWindowStatusCommand() *cobra.Command {
 }
 
 func (t recordingTracker) HandleSnapshot(ctx context.Context, sessions []aht.Session) error {
+	if t.panes != nil {
+		t.panes.reset()
+		defer t.panes.reset()
+	}
+
 	return errors.Join(t.Tracker.HandleSnapshot(ctx, sessions), t.recorder.Record(ctx, sessions))
 }
 
@@ -262,11 +371,16 @@ func runAgentStatusRun(cmd *cobra.Command, _ []string) error {
 		resolved.SetWindowStatusStyle,
 		resolved.SetWindowStatusBellStyle,
 	)
-	tracker := agents.NewTracker(styles, statusTrackerOptions(cfg, resolved))
+	paneCache := &snapshotPaneCache{
+		server: server,
+		styles: styles,
+		loaded: false,
+		panes:  nil,
+		err:    nil,
+	}
+	tracker := agents.NewTracker(paneCache, statusTrackerOptions(cfg, resolved))
 	workStore := work.NewStore(workspace.Work)
-	recorder := work.NewRecorder(workStore, func(ctx context.Context) (task.PaneTasks, error) {
-		return task.WindowPanes(ctx, server)
-	})
+	recorder := work.NewRecorder(workStore, paneCache.windowPanes)
 
 	runtime, err := actioncli.OpenRuntime(cmd, cfg)
 	if err != nil {
@@ -292,7 +406,7 @@ func runAgentStatusRun(cmd *cobra.Command, _ []string) error {
 	err = agents.RunStatusTracker(
 		ctx,
 		workspace.AgentSource(),
-		recordingTracker{Tracker: tracker, recorder: recorder},
+		recordingTracker{Tracker: tracker, recorder: recorder, panes: paneCache},
 		watchOptions,
 		resolved.ClearOnShutdown,
 	)

@@ -21,6 +21,11 @@ type TrackerOptions struct {
 	ClearFailedOnVisit bool
 }
 
+type snapshotPane struct {
+	windowID string
+	activity string
+}
+
 type Tracker struct {
 	//exhaustruct:optional
 	mu   sync.Mutex
@@ -34,6 +39,11 @@ type Tracker struct {
 	windowStyles    map[string]string
 	windowWasActive map[string]bool
 	queryEpisode    logging.Episode
+
+	lastSnap        map[string]snapshotPane
+	hasSnapshot     bool
+	hadUnmatched    bool
+	lastQueryFailed bool
 }
 
 func DefaultTrackerOptions() TrackerOptions {
@@ -58,6 +68,10 @@ func NewTracker(tmux StyleController, opts TrackerOptions) *Tracker {
 		windowStyles:    make(map[string]string),
 		windowWasActive: make(map[string]bool),
 		queryEpisode:    logging.Episode{},
+		lastSnap:        nil,
+		hasSnapshot:     false,
+		hadUnmatched:    false,
+		lastQueryFailed: false,
 	}
 }
 
@@ -65,26 +79,40 @@ func (t *Tracker) HandleSnapshot(ctx context.Context, sessions []aht.Session) er
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	currentSnap := buildSnapshotPanes(sessions)
+	if t.canSkipTmuxQuery(currentSnap) {
+		return nil
+	}
+
 	activePanes, err := t.tmux.ActivePanes(ctx)
 	if t.queryEpisode.Observe(err) {
 		logQueryEpisode(ctx, err)
 	}
 
 	if err != nil {
+		t.lastQueryFailed = true
+
 		return nil
 	}
 
+	t.lastQueryFailed = false
 	t.clearActiveUnread(activePanes)
 	t.clearActiveFailed(activePanes)
-	livePanes := t.reconcileSnapshotSessions(sessions, activePanes)
+	livePanes, unmatched := t.reconcileSnapshotSessions(sessions, activePanes)
 	t.cleanupDeadPanes(livePanes)
 
 	if err := t.reconcileWindows(ctx, activePanes); err != nil {
+		t.hasSnapshot = false
+
 		return oops.In("agents").
 			Code("style_reconcile_failed").
 			With("operation", "handle_snapshot").
 			Wrap(err)
 	}
+
+	t.lastSnap = currentSnap
+	t.hadUnmatched = unmatched
+	t.hasSnapshot = true
 
 	return nil
 }
@@ -100,6 +128,8 @@ func (t *Tracker) ClearAll(ctx context.Context) error {
 
 	clear(t.windowStyles)
 	clear(t.windowWasActive)
+	clear(t.lastSnap)
+	t.hasSnapshot = false
 
 	return nil
 }
@@ -123,6 +153,60 @@ func (t *Tracker) PaneFailed(paneID string) bool {
 	defer t.mu.Unlock()
 
 	return t.paneFailed[paneID]
+}
+
+func (t *Tracker) canSkipTmuxQuery(currentSnap map[string]snapshotPane) bool {
+	if !t.hasSnapshot || t.lastQueryFailed || t.hadUnmatched || len(t.windowStyles) > 0 {
+		return false
+	}
+
+	for _, unread := range t.paneUnread {
+		if unread {
+			return false
+		}
+	}
+
+	for _, failed := range t.paneFailed {
+		if failed {
+			return false
+		}
+	}
+
+	for _, pane := range currentSnap {
+		if pane.activity == string(aht.ActivityWaiting) ||
+			pane.activity == string(aht.ActivityFailed) {
+			return false
+		}
+	}
+
+	return maps.Equal(t.lastSnap, currentSnap)
+}
+
+func buildSnapshotPanes(sessions []aht.Session) map[string]snapshotPane {
+	snap := make(map[string]snapshotPane, len(sessions))
+
+	for _, session := range sessions {
+		if session.Presence() != aht.PresenceLive || session.Location.Kind != aht.MultiplexerTmux ||
+			session.Location.PaneID == "" {
+			continue
+		}
+
+		if nonInteractiveAgent(session) {
+			continue
+		}
+
+		activity := string(aht.ActivityIdle)
+		if act := session.Activity(); act != nil && *act != "" {
+			activity = string(*act)
+		}
+
+		snap[session.Location.PaneID] = snapshotPane{
+			windowID: session.Location.WindowID,
+			activity: activity,
+		}
+	}
+
+	return snap
 }
 
 func (t *Tracker) clearActiveUnread(activePanes map[string]ActivePane) {
@@ -180,8 +264,9 @@ func (t *Tracker) clearActiveFailed(activePanes map[string]ActivePane) {
 func (t *Tracker) reconcileSnapshotSessions(
 	sessions []aht.Session,
 	activePanes map[string]ActivePane,
-) map[string]bool {
+) (map[string]bool, bool) {
 	livePanes := make(map[string]bool, len(sessions))
+	unmatched := false
 
 	for _, session := range sessions {
 		if session.Presence() != aht.PresenceLive || session.Location.Kind != aht.MultiplexerTmux ||
@@ -197,6 +282,8 @@ func (t *Tracker) reconcileSnapshotSessions(
 
 		pane, paneExists := activePanes[paneID]
 		if !paneExists {
+			unmatched = true
+
 			continue
 		}
 
@@ -206,6 +293,8 @@ func (t *Tracker) reconcileSnapshotSessions(
 		}
 
 		if windowID == "" {
+			unmatched = true
+
 			continue
 		}
 
@@ -220,7 +309,7 @@ func (t *Tracker) reconcileSnapshotSessions(
 		t.reconcilePaneActivity(paneID, windowID, activity, activePanes)
 	}
 
-	return livePanes
+	return livePanes, unmatched
 }
 
 func (t *Tracker) reconcilePaneActivity(
