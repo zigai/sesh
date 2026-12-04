@@ -5,6 +5,7 @@ package picker
 import (
 	"bytes"
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,12 +95,13 @@ func TestUVPopupRendersImmediatelyAndClosesQuicklyOnEscape(t *testing.T) {
 	}
 	defer model.Close(t.Context())
 
+	runCtx, cancelRun := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 
 	started := time.Now()
 
 	go func() {
-		_, runErr := runUVPopup(t.Context(), model, uvRunOptions{
+		_, runErr := runUVPopup(runCtx, model, uvRunOptions{
 			Input:   slave,
 			Output:  slave,
 			Env:     []string{"TERM=xterm-256color", "COLORTERM=truecolor"},
@@ -111,33 +113,71 @@ func TestUVPopupRendersImmediatelyAndClosesQuicklyOnEscape(t *testing.T) {
 		done <- runErr
 	}()
 
-	var output bytes.Buffer
+	var (
+		outMu  sync.Mutex
+		output bytes.Buffer
+	)
 
-	buf := make([]byte, 4096)
-	deadline := time.Now().Add(2 * time.Second)
-	rendered := false
+	rendered := make(chan struct{})
+	readerDone := make(chan struct{})
 
-	for time.Now().Before(deadline) {
-		_ = master.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+	// Keep draining the PTY master for the full popup lifetime so small PTY
+	// buffers (1 KB on macOS) cannot block renderer writes before Esc is read.
+	go func() {
+		defer close(readerDone)
 
-		n, _ := master.Read(buf)
-		if n > 0 {
-			output.Write(buf[:n])
+		buf := make([]byte, 4096)
+		signaled := false
 
-			if bytes.Contains(output.Bytes(), []byte("beta-uv")) {
-				rendered = true
+		for {
+			n, readErr := master.Read(buf)
+			if n > 0 {
+				outMu.Lock()
+				output.Write(buf[:n])
+				hasBeta := !signaled && bytes.Contains(output.Bytes(), []byte("beta-uv"))
+				outMu.Unlock()
 
-				break
+				if hasBeta {
+					signaled = true
+
+					close(rendered)
+				}
+			}
+
+			if readErr != nil {
+				return
 			}
 		}
+	}()
+
+	exited := false
+
+	defer func() {
+		cancelRun()
+
+		if !exited {
+			if err := <-done; err != nil {
+				t.Logf("cleanup runUVPopup: %v", err)
+			}
+		}
+
+		_ = slave.Close()
+		_ = master.Close()
+
+		<-readerDone
+	}()
+
+	select {
+	case <-rendered:
+	case <-time.After(2 * time.Second):
+		outMu.Lock()
+		got := output.String()
+		outMu.Unlock()
+
+		t.Fatalf("popup did not render beta-uv; got %q", got)
 	}
 
 	renderElapsed := time.Since(started)
-
-	if !rendered {
-		t.Fatalf("popup did not render beta-uv; got %q", output.String())
-	}
-
 	escStarted := time.Now()
 
 	if _, err := master.Write([]byte{escByte}); err != nil {
@@ -146,6 +186,8 @@ func TestUVPopupRendersImmediatelyAndClosesQuicklyOnEscape(t *testing.T) {
 
 	select {
 	case runErr := <-done:
+		exited = true
+
 		if runErr != nil {
 			t.Fatalf("runUVPopup error: %v", runErr)
 		}
