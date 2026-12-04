@@ -27,7 +27,6 @@ const (
 	monitorFlushInterval     = 100 * time.Millisecond
 	monitorDefaultStale      = 45 * time.Second
 	monitorDefaultHide       = 5 * time.Minute
-	monitorDefaultParallel   = 4
 )
 
 var (
@@ -84,6 +83,13 @@ type monitorState struct {
 	dirty             bool
 	configApplied     bool
 	reloadEpisode     logging.Episode
+}
+
+type monitorTimers struct {
+	reconcileTicker *time.Ticker
+	reconcileCh     <-chan time.Time
+	writeTimer      *time.Timer
+	writeCh         <-chan time.Time
 }
 
 func RunMonitor(ctx context.Context, opts MonitorOptions) (resultErr error) {
@@ -276,17 +282,54 @@ func (state *monitorState) reconcileHidden(connections []config.RemoteConnection
 	return changed
 }
 
+func (t *monitorTimers) sync(dirty bool, hasConnections bool) {
+	if dirty && t.writeCh == nil {
+		if t.writeTimer == nil {
+			t.writeTimer = time.NewTimer(monitorFlushInterval)
+		} else {
+			t.writeTimer.Reset(monitorFlushInterval)
+		}
+
+		t.writeCh = t.writeTimer.C
+	}
+
+	switch {
+	case hasConnections && t.reconcileTicker == nil:
+		t.reconcileTicker = time.NewTicker(monitorReconcileInterval)
+		t.reconcileCh = t.reconcileTicker.C
+	case !hasConnections && t.reconcileTicker != nil:
+		t.reconcileTicker.Stop()
+		t.reconcileTicker = nil
+		t.reconcileCh = nil
+	}
+}
+
+func (t *monitorTimers) stop() {
+	if t.reconcileTicker != nil {
+		t.reconcileTicker.Stop()
+	}
+
+	if t.writeTimer != nil {
+		t.writeTimer.Stop()
+	}
+}
+
+func (state *monitorState) hasActiveConnections() bool {
+	return len(state.catalog.Connections) > 0 ||
+		len(state.configured) > 0 ||
+		len(state.hidden) > 0
+}
+
 func (state *monitorState) run(
 	ctx context.Context,
 	opts MonitorOptions,
 	updates <-chan workerUpdate,
 	supervisor *streamSupervisor,
 ) error {
-	reconcileTicker := time.NewTicker(monitorReconcileInterval)
-	writeTicker := time.NewTicker(monitorFlushInterval)
+	var timers monitorTimers
+	defer timers.stop()
 
-	defer reconcileTicker.Stop()
-	defer writeTicker.Stop()
+	timers.sync(state.dirty, state.hasActiveConnections())
 
 	reloadChannel := opts.Reloads
 
@@ -304,6 +347,7 @@ func (state *monitorState) run(
 				Wrapf(ctx.Err(), "remote monitor canceled")
 		case update := <-updates:
 			state.handleUpdate(ctx, update)
+			timers.sync(state.dirty, state.hasActiveConnections())
 		case reload, ok := <-reloadChannel:
 			if !ok {
 				reloadChannel = nil
@@ -312,12 +356,18 @@ func (state *monitorState) run(
 			}
 
 			state.handleReload(ctx, reload, supervisor)
-		case <-writeTicker.C:
+			timers.sync(state.dirty, state.hasActiveConnections())
+		case <-timers.writeCh:
+			timers.writeCh = nil
+
 			if err := state.flush(); err != nil {
 				return err
 			}
-		case <-reconcileTicker.C:
+
+			timers.sync(state.dirty, state.hasActiveConnections())
+		case <-timers.reconcileCh:
 			state.reconcile(ctx)
+			timers.sync(state.dirty, state.hasActiveConnections())
 		}
 	}
 }

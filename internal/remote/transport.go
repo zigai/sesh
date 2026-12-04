@@ -30,7 +30,6 @@ const (
 	defaultConnect      = 10 * time.Second
 	defaultHeartbeat    = 15 * time.Second
 	defaultAction       = 2 * time.Minute
-	defaultParallel     = 4
 )
 
 const (

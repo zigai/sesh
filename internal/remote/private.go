@@ -18,9 +18,8 @@ import (
 )
 
 const (
-	privateDirectoryMode = 0o700
-	privateFileMode      = 0o600
-	temporaryNameBytes   = 8
+	privateFileMode    = 0o600
+	temporaryNameBytes = 8
 )
 
 var (

@@ -18,6 +18,7 @@ const (
 	ChannelStream        = "stream"
 	ChannelAction        = "action"
 	ChannelLookup        = "lookup"
+	ChannelReport        = "report"
 	ChannelAttachPrepare = "attach-prepare"
 	ChannelAttach        = "attach"
 
@@ -26,7 +27,11 @@ const (
 
 // AttachmentPaneOption marks a local pane showing a remote attachment, so sesh keys pressed there
 // go on to the remote tmux.
-const AttachmentPaneOption = "@sesh_remote"
+const (
+	AttachmentPaneOption       = "@sesh_remote"
+	AttachmentHostOption       = "@sesh_remote_host"
+	AttachmentConnectionOption = "@sesh_remote_connection"
+)
 
 var ErrTargetChanged = errors.New("remote attach target changed")
 

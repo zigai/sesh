@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,8 +23,6 @@ import (
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
 )
-
-var errTestConnectionFailed = errors.New("connection failed")
 
 func TestReconcileCatalogHidesNeverConnectedFailureDespiteRetries(t *testing.T) {
 	failedAt := time.Unix(100, 0).UTC()
@@ -120,102 +117,6 @@ func TestAcceptFrameRejectsSecondHelloForStream(t *testing.T) {
 		ErrInvalidFrame,
 	) {
 		t.Fatalf("acceptFrame(foreign incarnation) error = %v, want %v", err, ErrInvalidFrame)
-	}
-}
-
-func TestMonitorStateTransitionLogging(t *testing.T) {
-	var logs bytes.Buffer
-
-	ctx := zerolog.New(&logs).WithContext(t.Context())
-
-	now := time.Unix(1000, 0).UTC()
-	state := &monitorState{
-		now:        func() time.Time { return now },
-		catalog:    EmptyCatalog(),
-		configured: make(map[string]ConnectionState),
-		hidden:     make(map[string]ConnectionState),
-	}
-
-	const connectionID = "work-host"
-
-	connected := ConnectionState{
-		ID:        connectionID,
-		Connected: true,
-		Snapshot:  Snapshot{Health: UnavailableHealth()},
-	}
-	state.catalog.Connections[connectionID] = connected
-
-	state.handleConnectionError(ctx, connectionID, connected, false, errTestConnectionFailed)
-
-	records := decodeLogRecords(t, logs.String())
-	if len(records) != 1 {
-		t.Fatalf("degraded records = %#v, want one boundary", records)
-	}
-
-	if records[0]["status"] != "degraded" || records[0]["operation"] != "connection" ||
-		records[0]["component"] != "remote_monitor" || records[0]["reason"] != ConnectionErrorUnavailable ||
-		records[0]["connection_id"] != connectionID || records[0]["error"] != errTestConnectionFailed.Error() {
-		t.Errorf("degraded record = %#v", records[0])
-	}
-
-	logs.Reset()
-
-	state.storeAcceptedFrame(
-		ctx,
-		connectionID,
-		ConnectionState{
-			ID:        connectionID,
-			Connected: true,
-			Snapshot:  Snapshot{Health: healthyHealth()},
-		},
-		false,
-		FrameSnapshot,
-		nil,
-	)
-
-	records = decodeLogRecords(t, logs.String())
-	if len(records) != 1 || records[0]["status"] != "recovered" ||
-		records[0]["reason"] != "connection_available" ||
-		records[0]["level"] != "info" ||
-		records[0]["connection_id"] != connectionID {
-		t.Fatalf("recovered records = %#v, want one recovery boundary", records)
-	}
-}
-
-func TestMonitorReconcileLogsStaleConnections(t *testing.T) {
-	var logs bytes.Buffer
-
-	ctx := zerolog.New(&logs).WithContext(t.Context())
-
-	now := time.Unix(2000, 0).UTC()
-	catalog := EmptyCatalog()
-	catalog.Connections["private-host"] = ConnectionState{
-		ID:        "private-host",
-		Connected: true,
-		LastSeen:  now.Add(-time.Hour),
-		Snapshot:  Snapshot{Health: UnavailableHealth()},
-	}
-
-	state := &monitorState{
-		now:        func() time.Time { return now },
-		catalog:    catalog,
-		hidden:     make(map[string]ConnectionState),
-		staleAfter: time.Second,
-		hideAfter:  time.Minute,
-	}
-
-	state.reconcile(ctx)
-
-	records := decodeLogRecords(t, logs.String())
-	if len(records) != 1 {
-		t.Fatalf("stale records = %#v, want one boundary", records)
-	}
-
-	if records[0]["level"] != "warn" || records[0]["component"] != "remote_monitor" ||
-		records[0]["operation"] != "reconcile" || records[0]["status"] != "degraded" ||
-		records[0]["reason"] != "connections_stale" || records[0]["stale_count"] != float64(1) ||
-		!reflect.DeepEqual(records[0]["connection_ids"], []any{"private-host"}) {
-		t.Errorf("stale record = %#v", records[0])
 	}
 }
 

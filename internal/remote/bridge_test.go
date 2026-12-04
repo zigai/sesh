@@ -603,3 +603,97 @@ func TestBridgeMessageEncodingIsStable(t *testing.T) {
 		t.Fatalf("encoded message = %s, want lower camel case members", encoded)
 	}
 }
+
+func TestBridgeServerHandlesOpenRequests(t *testing.T) {
+	_, path := openTestBridgeDir(t)
+
+	token, err := NewBridgeToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	socketPath := filepath.Join(path, "bridge.sock")
+
+	var opened []OpenTarget
+
+	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+		SocketPath: socketPath,
+		Token:      token,
+		ExpiresAt:  time.Now().Add(time.Minute),
+		OpenTarget: func(target OpenTarget) error {
+			opened = append(opened, target)
+
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = server.Close() }()
+
+	client := NewBridgeClient(socketPath, token)
+	want := OpenTarget{Target: "/home/alice/shots/proof.png", Line: 12, Column: 3}
+
+	if err := client.RequestOpen(t.Context(), want); err != nil {
+		t.Fatalf("RequestOpen() error = %v", err)
+	}
+
+	if len(opened) != 1 || opened[0] != want {
+		t.Fatalf("opened = %+v, want [%+v]", opened, want)
+	}
+
+	if err := client.RequestOpen(t.Context(), OpenTarget{Target: "relative/file.png"}); !errors.Is(
+		err,
+		ErrBridgeInvalidFrame,
+	) {
+		t.Fatalf("RequestOpen(relative) error = %v, want %v", err, ErrBridgeInvalidFrame)
+	}
+}
+
+func TestBridgeServerRejectsOpenWhenUnsupported(t *testing.T) {
+	_, path := openTestBridgeDir(t)
+
+	token, err := NewBridgeToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	socketPath := filepath.Join(path, "bridge.sock")
+
+	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+		SocketPath: socketPath,
+		Token:      token,
+		ExpiresAt:  time.Now().Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = server.Close() }()
+
+	client := NewBridgeClient(socketPath, token)
+	err = client.RequestOpen(t.Context(), OpenTarget{Target: "/home/alice/shots/proof.png"})
+
+	if !errors.Is(err, ErrBridgeOpenRejected) {
+		t.Fatalf("RequestOpen(unsupported) error = %v, want %v", err, ErrBridgeOpenRejected)
+	}
+}
+
+func TestBridgeAuthFrameOmitsZeroOpenFieldsForOlderPeers(t *testing.T) {
+	var buf bytes.Buffer
+
+	if err := WriteMessage(&buf, Message{
+		Type:  TypeAuthRequest,
+		Token: strings.Repeat("a", 64),
+	}); err != nil {
+		t.Fatalf("WriteMessage(auth) = %v", err)
+	}
+
+	raw := buf.String()
+	for _, field := range []string{"openTarget", "openLine", "openColumn"} {
+		if strings.Contains(raw, field) {
+			t.Fatalf("auth frame unexpectedly serialized %q for older peer: %s", field, raw)
+		}
+	}
+}

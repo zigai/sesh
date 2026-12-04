@@ -92,6 +92,7 @@ func newRemoteCommand() *cobra.Command {
 	}
 	cmd.AddCommand(
 		newRemoteAttachCommand(),
+		newRemoteOpenCommand(),
 		newRemoteLookupCommand(),
 		newRemotePeerCommand(),
 	)
@@ -125,6 +126,12 @@ func newRemotePeerCommand() *cobra.Command {
 			Args:        clibase.UsageArgs(cobra.NoArgs),
 			Annotations: liveAnnotations("remote_peer_lookup"),
 			RunE:        runRemotePeerLookup,
+		},
+		{
+			Use:         "report",
+			Args:        clibase.UsageArgs(cobra.NoArgs),
+			Annotations: liveAnnotations("remote_peer_report"),
+			RunE:        runRemotePeerReport,
 		},
 		{
 			Use:         "attach-prepare",

@@ -262,7 +262,11 @@ func (command *attachExec) Run() error {
 	return errors.Join(runErr, unmarkErr, closeErr)
 }
 
-func markAttachmentPane(ctx context.Context, socket string) (func() error, error) {
+func markAttachmentPane(
+	ctx context.Context,
+	socket string,
+	connection config.RemoteConnectionConfig,
+) (func() error, error) {
 	paneID := os.Getenv("TMUX_PANE")
 	if paneID == "" || os.Getenv("TMUX") == "" {
 		return func() error { return nil }, nil
@@ -278,18 +282,66 @@ func markAttachmentPane(ctx context.Context, socket string) (func() error, error
 		return nil, cliError("find_attachment_pane", err)
 	}
 
-	if err := pane.Options().SetUser(ctx, remote.AttachmentPaneOption, "1"); err != nil {
+	options := pane.Options()
+	if err := options.SetUser(ctx, remote.AttachmentPaneOption, "1"); err != nil {
 		return nil, cliError("mark_attachment_pane", err)
 	}
 
-	return func() error {
-		err := pane.Options().UnsetUser(context.WithoutCancel(ctx), remote.AttachmentPaneOption)
-		if errors.Is(err, gotmux.ErrNotFound) || errors.Is(err, gotmux.ErrNoServer) {
-			return nil
-		}
+	if err := setAttachmentMeta(ctx, pane, connection); err != nil {
+		_ = options.UnsetUser(context.WithoutCancel(ctx), remote.AttachmentPaneOption)
 
-		return cliError("clear_attachment_pane", err)
+		return nil, err
+	}
+
+	return func() error {
+		cleanupCtx := context.WithoutCancel(ctx)
+
+		return errors.Join(
+			clearAttachmentOption(cleanupCtx, pane, remote.AttachmentPaneOption),
+			clearAttachmentOption(cleanupCtx, pane, remote.AttachmentHostOption),
+			clearAttachmentOption(cleanupCtx, pane, remote.AttachmentConnectionOption),
+		)
 	}, nil
+}
+
+func setAttachmentMeta(
+	ctx context.Context,
+	pane gotmux.Pane,
+	connection config.RemoteConnectionConfig,
+) error {
+	options := pane.Options()
+	if connection.Host != "" {
+		if err := options.SetUser(ctx, remote.AttachmentHostOption, connection.Host); err != nil {
+			return cliError("mark_attachment_pane_host", err)
+		}
+	}
+
+	if connection.ID != "" {
+		if err := options.SetUser(
+			ctx,
+			remote.AttachmentConnectionOption,
+			connection.ID,
+		); err != nil {
+			_ = options.UnsetUser(context.WithoutCancel(ctx), remote.AttachmentHostOption)
+
+			return cliError("mark_attachment_pane_connection", err)
+		}
+	}
+
+	return nil
+}
+
+func clearAttachmentOption(
+	ctx context.Context,
+	pane gotmux.Pane,
+	name string,
+) error {
+	err := pane.Options().UnsetUser(ctx, name)
+	if errors.Is(err, gotmux.ErrNotFound) || errors.Is(err, gotmux.ErrNoServer) {
+		return nil
+	}
+
+	return cliError("clear_attachment_pane", err)
 }
 
 func prepareRemoteAttachExec(
@@ -346,6 +398,9 @@ func prepareRemoteAttachExec(
 
 			return originSessions(ctx, originSocket)
 		},
+		OpenTarget: func(target remote.OpenTarget) error {
+			return remote.OpenRemoteTarget(ctx, connection.Host, target)
+		},
 		Now: nil,
 	})
 	if err != nil {
@@ -390,7 +445,7 @@ func prepareRemoteAttachExec(
 		}
 	}
 
-	mark := func() (func() error, error) { return markAttachmentPane(ctx, originSocket) }
+	mark := func() (func() error, error) { return markAttachmentPane(ctx, originSocket, connection) }
 
 	return &attachExec{command: attach, bridge: bridge, finish: finish, mark: mark}, nil
 }
@@ -577,14 +632,22 @@ func (adapter *originPickerAdapter) Dispatch(
 }
 
 func (adapter *originPickerAdapter) client(ctx context.Context) (*remote.BridgeClient, error) {
-	server, err := tmuxserver.Open(adapter.socket)
+	return resolveOriginBridgeClient(ctx, adapter.socket, "")
+}
+
+func resolveOriginBridgeClient(
+	ctx context.Context,
+	socket string,
+	clientName string,
+) (*remote.BridgeClient, error) {
+	server, err := tmuxserver.Open(socket)
 	if err != nil {
 		return nil, cliError("open_origin_picker_endpoint", err)
 	}
 
-	client, err := cmdpicker.InvokingPickerClient(ctx, server)
+	client, err := lookupOriginClient(ctx, server, clientName)
 	if err != nil {
-		return nil, cliError("resolve_origin_picker_client", err)
+		return nil, err
 	}
 
 	terminal, err := os.Open(client.TTY)
@@ -618,13 +681,44 @@ func (adapter *originPickerAdapter) client(ctx context.Context) (*remote.BridgeC
 	}
 
 	identity := client.Handle().ServerIdentity()
-	if record.Target.TmuxServerSocket != adapter.socket ||
+	if record.Target.TmuxServerSocket != socket ||
 		record.Target.TmuxServerPID != identity.PID ||
 		!record.Target.TmuxServerStartedAt.Equal(identity.Started) {
 		return nil, cliError("origin_picker_adapter_client", remote.ErrTargetChanged)
 	}
 
 	return remote.NewBridgeClient(record.BridgeSocket, record.Grant.Token), nil
+}
+
+func lookupOriginClient(
+	ctx context.Context,
+	server *gotmux.Server,
+	clientName string,
+) (gotmux.ClientInfo, error) {
+	if clientName == "" {
+		client, err := cmdpicker.InvokingPickerClient(ctx, server)
+		if err != nil {
+			return gotmux.ClientInfo{}, cliError("resolve_origin_picker_client", err)
+		}
+
+		return client, nil
+	}
+
+	clients, err := server.Clients(ctx)
+	if err != nil {
+		return gotmux.ClientInfo{}, cliError("list_origin_clients", err)
+	}
+
+	for _, client := range clients {
+		if string(client.Name) == clientName || client.TTY == clientName {
+			return client, nil
+		}
+	}
+
+	return gotmux.ClientInfo{}, cliError(
+		"resolve_origin_picker_client",
+		remote.ErrBridgeSocketRequired,
+	)
 }
 
 func sameOriginTarget(ref action.SessionRef, target remote.OriginSession) bool {
@@ -821,6 +915,9 @@ func openRemoteOriginBridge(
 
 			return originSessions(ctx, originSocket)
 		},
+		OpenTarget: func(target remote.OpenTarget) error {
+			return remote.OpenRemoteTarget(ctx, connection.Host, target)
+		},
 		Now: nil,
 	})
 	if err != nil {
@@ -881,7 +978,7 @@ func runRemoteAttachSession(
 		return cliError("build_remote_attach", err)
 	}
 
-	unmark, err := markAttachmentPane(clibase.CommandContext(cmd), originSocket)
+	unmark, err := markAttachmentPane(clibase.CommandContext(cmd), originSocket, connection)
 	if err != nil {
 		return err
 	}

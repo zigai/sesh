@@ -30,7 +30,6 @@ const (
 	MaxActions         = 256
 	MaxBootstrapBytes  = 64 << 10
 	MaxCapabilityBytes = 4 << 10
-	MaxStreamFrames    = 1 << 20
 )
 
 const (

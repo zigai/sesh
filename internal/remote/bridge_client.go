@@ -35,6 +35,7 @@ func (client *BridgeClient) GetCatalog(ctx context.Context) (BridgeCatalog, erro
 		Type: TypeCatalogRequest, Token: "", OK: false, Error: "",
 		OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
+		OpenTarget: "", OpenLine: 0, OpenColumn: 0,
 	})
 	if err != nil {
 		return BridgeCatalog{}, oops.In("remote").With("operation", "get_catalog").Wrap(err)
@@ -73,6 +74,9 @@ func (client *BridgeClient) RequestSwitch(
 		TargetServerPID:       target.TmuxServerPID,
 		TargetServerStartedAt: target.TmuxServerStartedAt,
 		TargetCreatedAt:       target.SessionCreatedAt,
+		OpenTarget:            "",
+		OpenLine:              0,
+		OpenColumn:            0,
 	})
 	if err != nil {
 		return oops.In("remote").With("operation", "request_switch").Wrap(err)
@@ -83,6 +87,42 @@ func (client *BridgeClient) RequestSwitch(
 			With("operation", "request_switch").
 			With("error", response.Error).
 			Wrap(ErrBridgeSwitchRejected)
+	}
+
+	return nil
+}
+
+func (client *BridgeClient) RequestOpen(ctx context.Context, target OpenTarget) error {
+	if err := ValidateOpenTarget(target); err != nil {
+		return oops.In("remote").With("operation", "request_open").Wrap(err)
+	}
+
+	response, err := client.exchange(ctx, Message{
+		Type:                  TypeOpenRequest,
+		Token:                 "",
+		OK:                    false,
+		Error:                 "",
+		OriginID:              "",
+		OriginLabel:           "",
+		CatalogGeneration:     0,
+		Sessions:              nil,
+		TargetID:              "",
+		TargetServerPID:       0,
+		TargetServerStartedAt: time.Time{},
+		TargetCreatedAt:       time.Time{},
+		OpenTarget:            target.Target,
+		OpenLine:              target.Line,
+		OpenColumn:            target.Column,
+	})
+	if err != nil {
+		return oops.In("remote").With("operation", "request_open").Wrap(err)
+	}
+
+	if response.Type != TypeOpenResponse || !response.OK {
+		return oops.In("remote").
+			With("operation", "request_open").
+			With("error", response.Error).
+			Wrap(ErrBridgeOpenRejected)
 	}
 
 	return nil
@@ -156,6 +196,7 @@ func authenticateBridge(connection net.Conn, reader *bufio.Reader, token string)
 		Type: TypeAuthRequest, Token: token, OK: false, Error: "",
 		OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
+		OpenTarget: "", OpenLine: 0, OpenColumn: 0,
 	}); err != nil {
 		return oops.In("remote").With("operation", "authenticate_bridge").Wrap(err)
 	}
