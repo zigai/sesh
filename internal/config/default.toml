@@ -278,10 +278,11 @@
 #   main_size = "60%"
 #   focus = "agent"
 
-# tmux server for task popups, and the config file it starts with. Without a config file,
-# sesh hides the status line, clears the prefix, and binds C-p to close the popup.
+# tmux server for task popups, the config file it starts with, and how non-task popups are
+# scoped ("window" for one per tmux tab, "session" for one per session, or "directory").
 # popup_socket = "sesh-popup"
 # popup_config = ""
+# popup_scope = "window"
 
 # Harnesses offered when a task starts, in menu order. Without entries, every supported
 # harness found on PATH is offered. Commands run in your interactive shell, so aliases and

@@ -136,10 +136,10 @@ var (
 
 	TaskPopup = define(Descriptor{
 		ID:      "task.popup",
-		Title:   "Task terminal",
-		Summary: "Toggle the task's popup terminal",
-		Help: "Open the popup terminal of the task in the invoking window, creating it in the task's " +
-			"directory on first use. The popup keeps running after it is closed.",
+		Title:   "Popup terminal",
+		Summary: "Toggle the task's or directory's persistent popup terminal",
+		Help: "Open the persistent popup terminal for the invoking task window, or for the invoking " +
+			"pane's directory outside a task window. The popup keeps running after it is closed.",
 		Subject:     SubjectNone,
 		Arity:       ArityOne,
 		Params:      nil,

@@ -41,20 +41,20 @@ func Inventory(ctx context.Context, server *gotmux.Server, store Store) ([]Live,
 		return nil, taskError("list_tasks", err)
 	}
 
-	live := make([]Live, 0, len(ledger.Tasks))
+	return buildInventory(ctx, ledger, located), nil
+}
 
-	for _, record := range ledger.Tasks {
-		entry, found := located[record.ID]
-		if !found {
-			entry = absent()
-		}
-
-		entry.Record = record
-		entry.Stalled = Stalled(ctx, record)
-		live = append(live, entry)
+func InventoryFromPanes(
+	ctx context.Context,
+	panes []gotmux.PaneInfo,
+	store Store,
+) ([]Live, error) {
+	ledger, err := store.Load(ctx)
+	if err != nil {
+		return nil, err
 	}
 
-	return live, nil
+	return buildInventory(ctx, ledger, locateTasksFromPanes(panes)), nil
 }
 
 func WindowPanes(ctx context.Context, server *gotmux.Server) (PaneTasks, error) {
@@ -85,6 +85,23 @@ func WindowPanes(ctx context.Context, server *gotmux.Server) (PaneTasks, error) 
 	return found, nil
 }
 
+func buildInventory(ctx context.Context, ledger Ledger, located map[string]Live) []Live {
+	live := make([]Live, 0, len(ledger.Tasks))
+
+	for _, record := range ledger.Tasks {
+		entry, found := located[record.ID]
+		if !found {
+			entry = absent()
+		}
+
+		entry.Record = record
+		entry.Stalled = Stalled(ctx, record)
+		live = append(live, entry)
+	}
+
+	return live
+}
+
 func locateTasks(ctx context.Context, server *gotmux.Server) (map[string]Live, error) {
 	panes, err := server.PanesWith(
 		ctx,
@@ -98,6 +115,10 @@ func locateTasks(ctx context.Context, server *gotmux.Server) (map[string]Live, e
 		return nil, fmt.Errorf("list task panes: %w", err)
 	}
 
+	return locateTasksFromPanes(panes), nil
+}
+
+func locateTasksFromPanes(panes []gotmux.PaneInfo) map[string]Live {
 	located := make(map[string]Live)
 
 	for _, pane := range panes {
@@ -125,7 +146,7 @@ func locateTasks(ctx context.Context, server *gotmux.Server) (map[string]Live, e
 		located[string(taskID)] = entry
 	}
 
-	return located, nil
+	return located
 }
 
 func absent() Live {

@@ -15,6 +15,11 @@ const (
 	HarnessTab = "tab"
 
 	DefaultPopupSocket = "sesh-popup"
+
+	PopupScopeWindow    = "window"
+	PopupScopeSession   = "session"
+	PopupScopeDirectory = "directory"
+	DefaultPopupScope   = PopupScopeWindow
 )
 
 var (
@@ -27,6 +32,9 @@ var (
 	)
 	errPopupConfigInvalid = errors.New(
 		"tasks.popup_config must be empty, an absolute path, or start with ~/",
+	)
+	errPopupScopeInvalid = errors.New(
+		"tasks.popup_scope must be window, session, or directory",
 	)
 	errHarnessNameInvalid   = errors.New("harness names may only contain a-z, 0-9, _ and -")
 	errHarnessNameReserved  = errors.New("harness name is reserved")
@@ -47,6 +55,7 @@ type TasksConfig struct {
 	Layouts     []TaskLayoutConfig `toml:"layouts"`
 	PopupSocket string             `toml:"popup_socket"`
 	PopupConfig string             `toml:"popup_config"`
+	PopupScope  string             `toml:"popup_scope"`
 	// Harness entries are offered in order; without them, every supported harness installed on the
 	// host is offered.
 	Harness       []HarnessConfig `toml:"harness"`
@@ -73,6 +82,7 @@ func DefaultTasksConfig() TasksConfig {
 		Layouts:       nil,
 		PopupSocket:   DefaultPopupSocket,
 		PopupConfig:   "",
+		PopupScope:    DefaultPopupScope,
 		Harness:       nil,
 		WakeOnRestore: WakeOnRestorePrevious,
 		ShowFooter:    true,
@@ -111,6 +121,7 @@ func (t TasksConfig) Clone() TasksConfig {
 		Layouts:       cloneTaskLayouts(t.Layouts),
 		PopupSocket:   t.PopupSocket,
 		PopupConfig:   t.PopupConfig,
+		PopupScope:    t.PopupScope,
 		Harness:       harnesses,
 		WakeOnRestore: t.WakeOnRestore,
 		ShowFooter:    t.ShowFooter,
@@ -146,6 +157,10 @@ func ValidateTasksConfig(tasks TasksConfig) error {
 
 	if tasks.PopupConfig != "" && !configPath(tasks.PopupConfig) {
 		return errPopupConfigInvalid
+	}
+
+	if !validPopupScope(tasks.PopupScope) {
+		return errPopupScopeInvalid
 	}
 
 	if _, err := ParseWakeOnRestore(tasks.WakeOnRestore); err != nil {
@@ -210,6 +225,15 @@ func validateHarness(entry HarnessConfig) error {
 	}
 
 	return nil
+}
+
+func validPopupScope(scope string) bool {
+	switch scope {
+	case "", PopupScopeWindow, PopupScopeSession, PopupScopeDirectory:
+		return true
+	default:
+		return false
+	}
 }
 
 func configPath(path string) bool {

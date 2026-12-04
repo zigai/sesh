@@ -54,6 +54,8 @@ type Place struct {
 	Dir     string
 	Project string
 	Task    string
+	//exhaustruct:optional
+	Window gotmux.WindowID
 }
 
 type Options struct {
@@ -135,6 +137,7 @@ func (s *Service) Locate(ctx context.Context, pane gotmux.PaneID) (Place, error)
 		Dir:     info.CurrentPath,
 		Project: string(projectRoot),
 		Task:    string(taskID),
+		Window:  info.WindowID,
 	}, nil
 }
 

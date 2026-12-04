@@ -331,6 +331,7 @@ A task is a tmux window with its own worktree, agent, and panes. `ctrl+t` starts
 - `wake_on_restore` `(string: "previous")` - Task agents to resume after a restore: `previous` for the ones that were running, `none`, or a count such as `"3"` for the newest ones.
 - `popup_socket` `(string: "sesh-popup")` - tmux server for task popup terminals.
 - `popup_config` `(string: "")` - Config file for that server. Without one, sesh hides its status line and binds `C-p` to close the popup.
+- `popup_scope` `(string: "window")` - Non-task popup session scope: `window` (one per tmux tab), `session`, or `directory`. Task windows always keep their own popup.
 - `show_footer` `(bool: true)` - Show key hints in the new task popup.
 
 Commands in task settings run in your interactive shell, so aliases and functions work. They can use the variables `{task}`, `{title}`, `{branch}`, `{base}`, `{project}`, and `{worktree}`.

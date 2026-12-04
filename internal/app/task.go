@@ -18,18 +18,21 @@ import (
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/agents"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
+	"github.com/zigai/sesh/internal/pickeripc"
 	"github.com/zigai/sesh/internal/project"
 	"github.com/zigai/sesh/internal/session"
+	"github.com/zigai/sesh/internal/setup"
 	"github.com/zigai/sesh/internal/task"
 )
 
 const (
-	paneEnvironment  = "TMUX_PANE"
-	popupWidthShare  = 85
-	popupHeightShare = 80
-	percent          = 100
-	popupBorderCells = 2
-	popupAttachVerb  = "popup-attach"
+	paneEnvironment      = "TMUX_PANE"
+	popupWidthShare      = 85
+	popupHeightShare     = 80
+	defaultPopupExecCols = 80
+	defaultPopupExecRows = 24
+	popupExecVerb        = "popup-exec"
+	popupDetachKey       = "C-p"
 )
 
 var (
@@ -42,6 +45,26 @@ var (
 type TaskOffer struct {
 	Project string
 	Offer   task.Offer
+}
+
+type TaskPopupExecRequest struct {
+	OuterSocket  string
+	OuterClient  string
+	OuterSession string
+	OuterWindow  string
+	OuterDir     string
+	OuterTerm    string
+	OuterTask    string
+	PopupTTY     string
+	TmuxEnv      string
+	Width        int
+	Height       int
+}
+
+type TaskPopupExecPlan struct {
+	Argv        []string
+	Env         []string
+	SessionName string
 }
 
 func (local *Local) registerTaskHandlers() {
@@ -495,61 +518,47 @@ func (local *Local) openTaskPopup(
 		return action.ClosedTaskPopup{Task: ""}, err
 	}
 
-	if place.Task == "" {
-		return action.ClosedTaskPopup{Task: ""}, action.Wrap(action.CodeUnsupported, ErrNotInTask)
-	}
-
 	result := action.ClosedTaskPopup{Task: place.Task}
-
-	record, err := local.taskRecord(ctx, place.Task)
-	if err != nil {
-		return result, err
-	}
 
 	client, err := local.callerClient(ctx, caller, place)
 	if err != nil {
 		return result, err
 	}
 
-	info, err := client.Info(ctx)
-	if err != nil {
-		return result, oops.In("app").With("operation", "inspect_popup_client").Wrap(err)
-	}
-
-	popup, err := local.openPopupServer()
-	if err != nil {
-		return result, err
-	}
-
-	size := gotmux.Size{
-		Width:  max(info.Width*popupWidthShare/percent-popupBorderCells, 1),
-		Height: max(info.Height*popupHeightShare/percent-popupBorderCells, 1),
-	}
-	if _, err := task.EnsurePopupSession(ctx, popup, local.cfg.Tasks, record, size); err != nil {
-		return result, oops.In("app").With("operation", "open_task_popup").Wrap(err)
-	}
+	clientTermBytes, _ := client.Format(ctx, "#{client_termname}")
+	resolvedTerm := task.ResolvePopupTerm(string(clientTermBytes))
 
 	executable, err := seshExecutable()
 	if err != nil {
 		return result, err
 	}
 
+	outerSocket := local.server.Endpoint().SocketPath
+	local.saveTaskPopupCommand(ctx, executable, outerSocket)
+
+	args := local.taskPopupExecArgs(outerSocket)
+	programArgs := taskPopupProgramArgs(executable, outerSocket, args)
+
 	var options gotmux.PopupOptions
 
-	options.Program = gotmux.Exec(
-		executable,
-		"task",
-		popupAttachVerb,
-		record.ID,
-		"--socket",
-		local.server.Endpoint().SocketPath,
-	)
-	options.Dir = record.Directory
+	options.Program = gotmux.Exec(programArgs[0], programArgs[1:]...)
+	options.Dir = task.CanonicalPopupDir(place.Dir)
 	options.Width = strconv.Itoa(popupWidthShare) + "%"
 	options.Height = strconv.Itoa(popupHeightShare) + "%"
 	options.X = "C"
 	options.Y = "C"
 	options.CloseOnExit = true
+	options.TmuxEnv = map[string]string{
+		"TERM":                    resolvedTerm,
+		task.PopupOuterSocketEnv:  outerSocket,
+		task.PopupOuterClientEnv:  string(client.Name()),
+		task.PopupOuterSessionEnv: string(place.Session),
+		task.PopupOuterWindowEnv:  string(place.Window),
+		task.PopupOuterPaneEnv:    string(place.Pane),
+		task.PopupOuterDirEnv:     place.Dir,
+		task.PopupOuterTermEnv:    string(clientTermBytes),
+		task.PopupOuterTaskEnv:    place.Task,
+	}
 
 	if err := client.Popup(ctx, options); err != nil {
 		return result, oops.In("app").With("operation", "open_task_popup").Wrap(err)
@@ -558,28 +567,319 @@ func (local *Local) openTaskPopup(
 	return result, nil
 }
 
-func (local *Local) AttachTaskPopup(
+func (local *Local) PrepareTaskPopupExec(
 	ctx context.Context,
-	taskID string,
-	streams gotmux.Streams,
-) error {
-	popup, err := local.openPopupServer()
+	req TaskPopupExecRequest,
+) (TaskPopupExecPlan, error) {
+	outerSocket := req.OuterSocket
+	if outerSocket == "" {
+		outerSocket = local.server.Endpoint().SocketPath
+	}
+
+	target, err := local.resolvePopupExecTarget(ctx, outerSocket, req)
+	if err != nil {
+		return TaskPopupExecPlan{}, err
+	}
+
+	width := req.Width
+	if width <= 0 {
+		width = defaultPopupExecCols
+	}
+
+	height := req.Height
+	if height <= 0 {
+		height = defaultPopupExecRows
+	}
+
+	resolvedTerm := task.ResolvePopupTerm(req.OuterTerm)
+
+	popup, err := local.openPopupServerWithEnv(req.TmuxEnv)
+	if err != nil {
+		return TaskPopupExecPlan{}, err
+	}
+
+	executable, err := seshExecutable()
+	if err != nil {
+		return TaskPopupExecPlan{}, err
+	}
+
+	handoff := task.PopupHandoff{
+		Executable:   executable,
+		PopupSocket:  local.cfg.Tasks.PopupSocket,
+		OuterSocket:  outerSocket,
+		OuterClient:  req.OuterClient,
+		OuterSession: req.OuterSession,
+		PopupClient:  req.PopupTTY,
+	}
+	if _, err := task.EnsurePopupSessionTarget(
+		ctx,
+		popup,
+		local.cfg.Tasks,
+		target,
+		gotmux.Size{Width: width, Height: height},
+		resolvedTerm,
+		handoff,
+	); err != nil {
+		return TaskPopupExecPlan{}, oops.In("app").With("operation", "open_task_popup").Wrap(err)
+	}
+
+	tmuxBin, err := tmuxserver.ResolveBinary(outerSocket, req.TmuxEnv)
+	if err != nil {
+		return TaskPopupExecPlan{}, oops.In("app").With("operation", "open_task_popup").Wrap(err)
+	}
+
+	return TaskPopupExecPlan{
+		Argv: []string{
+			tmuxBin,
+			"-u",
+			"-L",
+			local.cfg.Tasks.PopupSocket,
+			"-f",
+			local.popupConfigFile(),
+			"attach-session",
+			"-d",
+			"-t",
+			"=" + target.SessionName,
+		},
+		Env: []string{
+			"TERM=" + resolvedTerm,
+			"TMUX",
+			"TMUX_PANE",
+		},
+		SessionName: target.SessionName,
+	}, nil
+}
+
+func (local *Local) PruneOrphanedPopups(ctx context.Context, tmuxEnv string) error {
+	popup, err := local.openPopupServerWithEnv(tmuxEnv)
 	if err != nil {
 		return err
 	}
 
-	popupSession, err := popup.FindSession(ctx, task.PopupSessionName(taskID))
-	if err != nil {
-		return oops.In("app").With("operation", "find_task_popup").Wrap(err)
-	}
-
-	if err := popupSession.Attach(ctx, streams, gotmux.AttachOptions{
-		ReadOnly: false, PreserveEnvironment: false, Detach: gotmux.DetachNone, Dir: "", Flags: nil,
-	}); err != nil {
-		return oops.In("app").With("operation", "attach_task_popup").Wrap(err)
+	if err := task.PruneOrphanedPopups(ctx, local.server, popup); err != nil {
+		return oops.In("app").With("operation", "prune_task_popups").Wrap(err)
 	}
 
 	return nil
+}
+
+func (local *Local) HandoffPopup(
+	ctx context.Context,
+	popupSocket string,
+	popupClient string,
+	key string,
+	reopen bool,
+) error {
+	if popupSocket == "" {
+		popupSocket = local.cfg.Tasks.PopupSocket
+	}
+
+	popup, err := tmuxserver.OpenNamed(local.server.Endpoint().SocketPath, popupSocket, "/dev/null")
+	if err != nil {
+		return oops.In("app").With("operation", "open_popup_server").Wrap(err)
+	}
+
+	outerSocket, outerClient := readPopupClientHandoff(ctx, popup, popupClient)
+	if popupClient != "" {
+		_ = popup.Options().UnsetUser(ctx, task.PopupClientHandoffOption(popupClient))
+	}
+
+	if outerClient == "" {
+		detachPopupClient(ctx, popup, popupClient)
+
+		return nil
+	}
+
+	if outerSocket == "" {
+		outerSocket = local.server.Endpoint().SocketPath
+	}
+
+	outer, err := tmuxserver.OpenInteractive(outerSocket)
+	if err != nil {
+		return oops.In("app").With("operation", "open_outer_server").Wrap(err)
+	}
+
+	clientHandle, err := outer.ClientHandle(gotmux.ClientName(outerClient))
+	if err != nil {
+		detachPopupClient(ctx, popup, popupClient)
+
+		return oops.In("app").With("operation", "popup_handoff_client").Wrap(err)
+	}
+
+	batch := outer.Batch().ClosePopup(clientHandle)
+	if key != "" {
+		batch.SendClientKey(clientHandle, gotmux.Key(key))
+	}
+
+	if reopen {
+		batch.SendClientKey(clientHandle, gotmux.Key(popupDetachKey))
+	}
+
+	if err := batch.Run(ctx); err != nil {
+		return oops.In("app").With("operation", "popup_handoff_key").Wrap(err)
+	}
+
+	return nil
+}
+
+func (local *Local) resolvePopupExecTarget(
+	ctx context.Context,
+	outerSocket string,
+	req TaskPopupExecRequest,
+) (task.PopupTarget, error) {
+	if req.OuterTask != "" {
+		record, err := local.taskRecord(ctx, req.OuterTask)
+		if err != nil {
+			return task.PopupTarget{}, err
+		}
+
+		return task.PopupTarget{
+			SessionName: task.PopupSessionName(record.ID),
+			Directory:   record.Directory,
+			TaskID:      record.ID,
+			Env:         task.Env(record),
+		}, nil
+	}
+
+	dir := task.CanonicalPopupDir(req.OuterDir)
+	name := task.ScopedPopupSessionName(
+		local.cfg.Tasks.PopupScope,
+		outerSocket,
+		req.OuterWindow,
+		req.OuterSession,
+		dir,
+	)
+
+	return task.PopupTarget{
+		SessionName: name,
+		Directory:   dir,
+		TaskID:      "",
+		Env:         nil,
+	}, nil
+}
+
+func (local *Local) saveTaskPopupCommand(
+	ctx context.Context,
+	executable string,
+	outerSocket string,
+) {
+	if local.cfg.Source().Path == "-" {
+		return
+	}
+
+	command := local.taskPopupCommand(executable, outerSocket)
+	_ = local.server.Options().SetUser(ctx, setup.TaskPopupCommandOption, command)
+}
+
+func (local *Local) taskPopupCommand(executable string, outerSocket string) string {
+	base := []string{
+		"display-popup",
+		"-E",
+		"-x",
+		"C",
+		"-y",
+		"C",
+		"-w",
+		strconv.Itoa(popupWidthShare) + "%",
+		"-h",
+		strconv.Itoa(popupHeightShare) + "%",
+		"-d",
+		"##{pane_current_path}",
+		"-e",
+		task.PopupOuterSocketEnv + "=#{socket_path}",
+		"-e",
+		task.PopupOuterClientEnv + "=#{client_name}",
+		"-e",
+		task.PopupOuterSessionEnv + "=#{session_id}",
+		"-e",
+		task.PopupOuterWindowEnv + "=#{window_id}",
+		"-e",
+		task.PopupOuterPaneEnv + "=#{pane_id}",
+		"-e",
+		task.PopupOuterTermEnv + "=#{client_termname}",
+		"-e",
+		task.PopupOuterTaskEnv + "=#{@sesh_task}",
+		"--",
+	}
+
+	args := local.taskPopupExecArgs("#{socket_path}")
+	program := taskPopupProgramArgs(executable, outerSocket, args)
+
+	quoted := make([]string, 0, len(base)+len(program))
+	for _, word := range base {
+		quoted = append(quoted, tmuxPopupWord(word))
+	}
+
+	for _, word := range program {
+		quoted = append(quoted, tmuxPopupWord(word))
+	}
+
+	return strings.Join(quoted, " ")
+}
+
+func (local *Local) taskPopupExecArgs(socketArg string) []string {
+	args := []string{"task", popupExecVerb, "--socket", socketArg}
+
+	source := local.cfg.Source()
+	if source.WithoutConfig {
+		args = append(args, "--no-config")
+	} else if source.Path != "" && source.Path != "-" {
+		args = append(args, "--config", source.Path)
+	}
+
+	return args
+}
+
+func taskPopupProgramArgs(executable string, tmuxSocket string, args []string) []string {
+	if shim, ok := pickeripc.ShimExecutable(executable); ok {
+		if ipcSocket := pickeripc.SocketPath("", tmuxSocket); ipcSocket != "" {
+			return slices.Concat(
+				[]string{shim, "--ipc-socket", ipcSocket, "--fallback", executable, "--"},
+				args,
+			)
+		}
+	}
+
+	return append([]string{executable}, args...)
+}
+
+func tmuxPopupWord(word string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`).Replace(word) + `"`
+}
+
+func detachPopupClient(ctx context.Context, popup *gotmux.Server, popupClient string) {
+	detachArgs := []string{"detach-client"}
+	if popupClient != "" {
+		detachArgs = append(detachArgs, "-t", popupClient)
+	}
+
+	if detachCmd, cmdErr := gotmux.NewCommand(detachArgs[0], detachArgs[1:]...); cmdErr == nil {
+		_, _ = popup.Run(ctx, detachCmd)
+	}
+}
+
+func readPopupClientHandoff(
+	ctx context.Context,
+	popup *gotmux.Server,
+	popupClient string,
+) (string, string) {
+	if popupClient == "" {
+		return "", ""
+	}
+
+	val, err := popup.Options().User(ctx, task.PopupClientHandoffOption(popupClient))
+	if err != nil {
+		return "", ""
+	}
+
+	raw, ok := val.Effective.Get()
+	if !ok {
+		return "", ""
+	}
+
+	outerSocket, outerClient, _ := strings.Cut(raw, "\t")
+
+	return strings.TrimSpace(outerSocket), strings.TrimSpace(outerClient)
 }
 
 func seshExecutable() (string, error) {
@@ -591,19 +891,43 @@ func seshExecutable() (string, error) {
 	return executable, nil
 }
 
-func (local *Local) openPopupServer() (*gotmux.Server, error) {
-	configFile := "/dev/null"
-
+func (local *Local) popupConfigFile() string {
 	if local.cfg.Tasks.PopupConfig != "" {
 		expanded, _ := session.ExpandHomePath(local.cfg.Tasks.PopupConfig)
-		configFile = expanded
+
+		return expanded
 	}
 
-	server, err := tmuxserver.OpenNamed(
-		local.server.Endpoint().SocketPath,
-		local.cfg.Tasks.PopupSocket,
-		configFile,
+	return "/dev/null"
+}
+
+func (local *Local) openPopupServer() (*gotmux.Server, error) {
+	return local.openPopupServerWithEnv("")
+}
+
+func (local *Local) openPopupServerWithEnv(tmuxEnv string) (*gotmux.Server, error) {
+	configFile := local.popupConfigFile()
+
+	var (
+		server *gotmux.Server
+		err    error
 	)
+
+	if tmuxEnv != "" {
+		server, err = tmuxserver.OpenNamedWithEnv(
+			local.server.Endpoint().SocketPath,
+			local.cfg.Tasks.PopupSocket,
+			configFile,
+			tmuxEnv,
+		)
+	} else {
+		server, err = tmuxserver.OpenNamed(
+			local.server.Endpoint().SocketPath,
+			local.cfg.Tasks.PopupSocket,
+			configFile,
+		)
+	}
+
 	if err != nil {
 		return nil, oops.In("app").With("operation", "open_popup_server").Wrap(err)
 	}
