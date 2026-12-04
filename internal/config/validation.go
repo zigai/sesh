@@ -65,13 +65,12 @@ var (
 	errAgentStatusTimeFormatInvalid = errors.New(
 		"invalid agent_sessions.status_time_format",
 	)
-	errAgentStatusTimeStyleInvalid = errors.New("invalid agent_sessions.status_time_style")
-	errInvalidLogLevel             = errors.New("invalid settings.log_level")
-	errShortcutStyleInvalid        = errors.New("invalid settings.shortcut_style")
-	errSessionKeyActionInvalid     = errors.New("invalid settings.session_key_action")
-	errSessionPrefixInvalid        = errors.New("invalid keys.session_prefix")
-	errAgentKeysInvalid            = errors.New("invalid keys.agent_keys")
-	errAutosaveIntervalEmpty       = errors.New(
+	errInvalidLogLevel         = errors.New("invalid settings.log_level")
+	errShortcutStyleInvalid    = errors.New("invalid settings.shortcut_style")
+	errSessionKeyActionInvalid = errors.New("invalid settings.session_key_action")
+	errSessionPrefixInvalid    = errors.New("invalid keys.session_prefix")
+	errAgentKeysInvalid        = errors.New("invalid keys.agent_keys")
+	errAutosaveIntervalEmpty   = errors.New(
 		"invalid autosave.interval: cannot be empty when autosave is enabled",
 	)
 	errAutosaveIntervalNotPositive = errors.New(
@@ -337,17 +336,7 @@ func ValidateAgentSessionsConfig(agentSessions AgentSessionsConfig) error {
 		return err
 	}
 
-	if err := validateAgentSessionStatusFormats(agentSessions); err != nil {
-		return err
-	}
-
-	if agentSessions.Status != nil {
-		if err := ValidateAgentStatusConfig(*agentSessions.Status); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return validateAgentSessionStatusFormats(agentSessions)
 }
 
 func ValidateAgentStatusConfig(status AgentStatusConfig) error {
@@ -513,8 +502,7 @@ func ValidateKeyConfig(keys KeyConfig) error {
 
 func ValidStatusTimeFormat(format string) bool {
 	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "relative", "relative-seconds", "compact", "human", "default", "age", "hh:mm",
-		"clock", "duration", "hms", "hh:mm:ss", "00:00:00", "00:01:23", "timer", "stopwatch", "elapsed":
+	case "relative", "relative-seconds", "clock", "hh:mm":
 		return true
 	default:
 		return false
@@ -523,19 +511,11 @@ func ValidStatusTimeFormat(format string) bool {
 
 func NormalizeStatusTimeFormat(format string) string {
 	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "default", "relative-seconds":
+	case "", "relative-seconds":
 		return "relative-seconds"
 	case "hh:mm":
 		return "hh:mm"
-	case "clock",
-		"duration",
-		"hms",
-		"hh:mm:ss",
-		"00:00:00",
-		"00:01:23",
-		"timer",
-		"stopwatch",
-		"elapsed":
+	case "clock":
 		return "clock"
 	default:
 		return "relative"
@@ -904,7 +884,7 @@ func validateHookTimeout(label string, value string) error {
 func validateAgentSessionStatusFormats(agentSessions AgentSessionsConfig) error {
 	if agentSessions.StatusStyle != "" {
 		switch strings.ToLower(strings.TrimSpace(agentSessions.StatusStyle)) {
-		case "glyph", "circle", "circles", "icon", "icons", "text":
+		case "glyph", "text":
 		default:
 			return fmt.Errorf(
 				"%w %q: expected glyph or text",
@@ -917,19 +897,9 @@ func validateAgentSessionStatusFormats(agentSessions AgentSessionsConfig) error 
 	if agentSessions.StatusTimeFormat != "" {
 		if !ValidStatusTimeFormat(agentSessions.StatusTimeFormat) {
 			return fmt.Errorf(
-				"%w %q: expected relative, relative-seconds, clock (00:01:23), or hh:mm (00:01)",
+				"%w %q: expected relative, relative-seconds, clock, or hh:mm",
 				errAgentStatusTimeFormatInvalid,
 				agentSessions.StatusTimeFormat,
-			)
-		}
-	}
-
-	if agentSessions.StatusTimeStyle != "" {
-		if !ValidStatusTimeFormat(agentSessions.StatusTimeStyle) {
-			return fmt.Errorf(
-				"%w %q: expected relative, clock (00:01:23), or hh:mm (00:01)",
-				errAgentStatusTimeStyleInvalid,
-				agentSessions.StatusTimeStyle,
 			)
 		}
 	}

@@ -74,14 +74,13 @@ func TestDefaultTmuxSocketIgnoresRelativeTmuxTmpdir(t *testing.T) {
 func TestWorkspaceAgentStoreRouting(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.AgentStatus.StorePath = "base.json"
-	cfg.AgentSessions.Status = &config.AgentStatusConfig{StorePath: "nested.json"}
 
 	for _, test := range []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"nested config", nil, "nested.json"},
+		{"config", nil, "base.json"},
 		{"explicit flag", []string{"--agent-state", "explicit.json"}, "explicit.json"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

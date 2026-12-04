@@ -24,16 +24,14 @@ clear_failed_on_visit = false
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	resolved := cfg.ResolvedAgentStatus()
-
-	watch := statusWatchOptions(resolved, false)
+	watch := statusWatchOptions(cfg.AgentStatus, false)
 	if watch.InitialBackoff != 2*time.Second || watch.MaxBackoff != 30*time.Second ||
 		watch.BackoffFactor != 3.0 ||
 		!watch.Quiet {
 		t.Fatalf("watch options = %+v, want configured backoff and quiet", watch)
 	}
 
-	tracker := statusTrackerOptions(cfg, resolved)
+	tracker := statusTrackerOptions(cfg, cfg.AgentStatus)
 	if tracker.ActiveBypass || tracker.ClearFailedOnVisit {
 		t.Fatalf("tracker options = %+v, want configured bypass and visit clearing", tracker)
 	}
@@ -47,7 +45,7 @@ func TestAgentStatusRunQuietFlagOverridesConfig(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	watch := statusWatchOptions(cfg.ResolvedAgentStatus(), true)
+	watch := statusWatchOptions(cfg.AgentStatus, true)
 	if !watch.Quiet {
 		t.Fatal("--quiet must silence the tracker when config leaves quiet unset")
 	}

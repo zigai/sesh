@@ -17,7 +17,6 @@ func TestPeerLocalWorkspaceRouting(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.Snapshot.ProcessEnvironment = environment
 		cfg.AgentStatus.StorePath = "/custom/aht/remote.json"
-		cfg.AgentSessions.Status = &config.AgentStatusConfig{StorePath: "/custom/aht/nested.json"}
 
 		workspace, err := app.Resolve(
 			cfg,
@@ -46,9 +45,9 @@ func TestPeerLocalWorkspaceRouting(t *testing.T) {
 			t.Fatalf("process environment = %#v, %v; want %#v", keys, err, environment)
 		}
 
-		if workspace.AgentSource().StorePath() != "/custom/aht/nested.json" {
+		if workspace.AgentSource().StorePath() != "/custom/aht/remote.json" {
 			t.Fatalf(
-				"peer source did not use the resolved nested store path: %q",
+				"peer source did not use the configured store path: %q",
 				workspace.AgentStore,
 			)
 		}

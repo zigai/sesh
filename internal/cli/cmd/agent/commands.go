@@ -255,7 +255,7 @@ func runAgentStatusRun(cmd *cobra.Command, _ []string) error {
 
 	cfg := workspace.Config
 	quiet, _ := cmd.Flags().GetBool("quiet")
-	resolved := cfg.ResolvedAgentStatus()
+	resolved := cfg.AgentStatus
 
 	styles := agents.NewTmuxStyleController(
 		server,

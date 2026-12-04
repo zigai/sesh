@@ -206,7 +206,6 @@ func TestPickerServicesAHTStorePathRouting(t *testing.T) {
 	t.Run("falls back to configured agent status store path", func(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.AgentStatus.StorePath = "/config/base/aht.json"
-		cfg.AgentSessions.Status = &config.AgentStatusConfig{StorePath: "/config/fallback/aht.json"}
 
 		services, err := newServices(ctx, resolvePickerTestWorkspace(t, cfg, app.Locations{
 			Socket: filepath.Join(
@@ -225,8 +224,8 @@ func TestPickerServicesAHTStorePathRouting(t *testing.T) {
 
 		t.Cleanup(func() { _ = services.Close() })
 
-		if path := servicesStorePath(t, services); path != "/config/fallback/aht.json" {
-			t.Fatalf("StorePath = %q, want /config/fallback/aht.json", path)
+		if path := servicesStorePath(t, services); path != "/config/base/aht.json" {
+			t.Fatalf("StorePath = %q, want /config/base/aht.json", path)
 		}
 	})
 }

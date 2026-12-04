@@ -352,7 +352,7 @@ func (r *commandRuntime) logger() zerolog.Logger {
 
 func quietAgentTracker(cmd *cobra.Command, cfg *config.Config, operation string) bool {
 	return operation == "agent_status_run" &&
-		(getBoolFlag(cmd, "quiet") || cfg.ResolvedAgentStatus().Quiet)
+		(getBoolFlag(cmd, "quiet") || cfg.AgentStatus.Quiet)
 }
 
 func (r *commandRuntime) finish(err error) error {

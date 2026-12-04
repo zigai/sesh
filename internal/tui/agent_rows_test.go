@@ -253,14 +253,6 @@ func TestAgentFormatSupportsClockStatusTimeFormat(t *testing.T) {
 		output := stripANSI(model.renderList(80, 4))
 		requireTextContainsAll(t, output, "01:02:00", "RUNNING", "00:01:23", "IDLE", "00:00:45")
 	})
-
-	t.Run("status_time_style alias with 00:01:23 format value", func(t *testing.T) {
-		model.config.AgentSessions.StatusTimeFormat = ""
-		model.config.AgentSessions.StatusTimeStyle = "00:01:23"
-		model.config.AgentSessions.StatusStyle = "glyph"
-		output := stripANSI(model.renderList(80, 4))
-		requireTextContainsAll(t, output, "01:02:00", "00:01:23", "00:00:45")
-	})
 }
 
 func TestUnreadIdleAgentUsesDistinctStatusUntilViewed(t *testing.T) {

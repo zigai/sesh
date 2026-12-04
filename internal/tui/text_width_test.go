@@ -85,10 +85,6 @@ func TestFormatAgentStatusAgeAt(t *testing.T) {
 	if got := formatAgentStatusAgeAt(at, now, " RELATIVE-SECONDS "); got != "1m" {
 		t.Fatalf("formatAgentStatusAgeAt(relative-seconds) = %q, want 1m", got)
 	}
-
-	if got := formatAgentStatusAgeAt(at, now, "00:01:23"); got != "00:01:23" {
-		t.Fatalf("formatAgentStatusAgeAt(00:01:23) = %q, want 00:01:23", got)
-	}
 }
 
 func TestFormatAgentStatusElapsedHoursWithoutMinutePadding(t *testing.T) {

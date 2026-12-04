@@ -401,6 +401,10 @@ func decodeFileWithPresets(data []byte, current *Config) error {
 		return err
 	}
 
+	if current.Theme.Preset == "" {
+		return nil
+	}
+
 	var probe rawThemePresetProbe
 
 	_ = toml.Unmarshal(data, &probe)
@@ -507,6 +511,12 @@ func overlayAgentStatusTheme(theme *ThemeConfig, status *AgentStatusThemeConfig)
 }
 
 func loadConfigEnvironment(target *Config, baseCfg *Config) error {
+	if !hasConfigEnvVar(os.Environ()) {
+		*target = *baseCfg.Clone()
+
+		return nil
+	}
+
 	strataOpts := []strata.Option{
 		strata.WithoutFileDiscovery(),
 		strata.WithDefaults(*baseCfg),
@@ -519,6 +529,23 @@ func loadConfigEnvironment(target *Config, baseCfg *Config) error {
 	}
 
 	return nil
+}
+
+func hasConfigEnvVar(environ []string) bool {
+	for _, entry := range environ {
+		if !strings.HasPrefix(entry, "SESH_") {
+			continue
+		}
+
+		if strings.HasPrefix(entry, "SESH_CONFIG=") ||
+			strings.HasPrefix(entry, "SESH_TMUX_CLIENT=") {
+			continue
+		}
+
+		return true
+	}
+
+	return false
 }
 
 func strictDecode(data []byte, target any) error {

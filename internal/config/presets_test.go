@@ -164,31 +164,6 @@ failed = "#aa0000"
 			t.Errorf("palette[failed] = %q, want containing #aa0000", palette["failed"])
 		}
 	})
-
-	t.Run("agent_status colors override", func(t *testing.T) {
-		tomlData := `
-[agent_status.colors]
-failed = "#cc0000"
-`
-
-		cfg, err := config.Load(
-			config.WithExplicitPath("-"),
-			config.WithInput(strings.NewReader(tomlData)),
-		)
-		if err != nil {
-			t.Fatalf("Load() error = %v", err)
-		}
-
-		colors := cfg.ResolvedAgentStatusColors()
-		if colors.Failed != "#cc0000" {
-			t.Errorf("Failed = %q, want #cc0000", colors.Failed)
-		}
-
-		palette := cfg.ResolvedPalette()
-		if !strings.Contains(palette["failed"], "#cc0000") {
-			t.Errorf("palette[failed] = %q, want containing #cc0000", palette["failed"])
-		}
-	})
 }
 
 func TestSynthesizeTmuxStyle(t *testing.T) {

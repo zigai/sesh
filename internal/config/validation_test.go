@@ -730,10 +730,6 @@ func TestValidateAgentSessionsStatusStyle(t *testing.T) {
 		{name: "empty valid", style: ""},
 		{name: "glyph valid", style: "glyph"},
 		{name: "text valid", style: "text"},
-		{name: "circle valid", style: "circle"},
-		{name: "circles valid", style: "circles"},
-		{name: "icon valid", style: "icon"},
-		{name: "icons valid", style: "icons"},
 		{name: "uppercase valid", style: "GLYPH"},
 		{name: "invalid style", style: "emoji", wantErr: "invalid agent_sessions.status_style"},
 	}
@@ -759,50 +755,26 @@ func TestValidateAgentSessionsStatusTimeFormat(t *testing.T) {
 	tests := []struct {
 		name    string
 		format  string
-		isStyle bool
 		wantErr string
 	}{
 		{name: "empty valid", format: ""},
 		{name: "relative valid", format: "relative"},
 		{name: "relative seconds valid", format: "relative-seconds"},
-		{name: "compact valid", format: "compact"},
-		{name: "human valid", format: "human"},
 		{name: "clock valid", format: "clock"},
-		{name: "duration valid", format: "duration"},
-		{name: "hms valid", format: "hms"},
-		{name: "hh:mm:ss valid", format: "hh:mm:ss"},
 		{name: "hh:mm valid", format: "hh:mm"},
 		{name: "hh:mm uppercase valid", format: " HH:MM "},
-		{name: "00:00:00 valid", format: "00:00:00"},
-		{name: "00:01:23 valid", format: "00:01:23"},
-		{name: "timer valid", format: "timer"},
 		{name: "uppercase valid", format: "CLOCK"},
-		{name: "whitespace trimmed", format: "  00:01:23  "},
 		{
 			name:    "invalid format",
 			format:  "seconds",
 			wantErr: "invalid agent_sessions.status_time_format",
-		},
-		{name: "style empty valid", isStyle: true, format: ""},
-		{name: "style clock valid", isStyle: true, format: "clock"},
-		{name: "style 00:01:23 valid", isStyle: true, format: "00:01:23"},
-		{
-			name:    "invalid style",
-			isStyle: true,
-			format:  "seconds",
-			wantErr: "invalid agent_sessions.status_time_style",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.DefaultConfig().AgentSessions
-			if tt.isStyle {
-				cfg.StatusTimeFormat = ""
-				cfg.StatusTimeStyle = tt.format
-			} else {
-				cfg.StatusTimeFormat = tt.format
-			}
+			cfg.StatusTimeFormat = tt.format
 
 			err := config.ValidateAgentSessionsConfig(cfg)
 			if tt.wantErr == "" && err != nil {
@@ -861,33 +833,6 @@ func TestLogLevelValidation(t *testing.T) {
 				t.Fatalf("Load() with log_level %q error = %v, want %q", tt.level, err, tt.wantErr)
 			}
 		})
-	}
-}
-
-func TestLogLevelConfigIntegration(t *testing.T) {
-	tempDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", tempDir)
-
-	configDir := filepath.Join(tempDir, "sesh")
-	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatalf("mkdir failed: %v", err)
-	}
-
-	configContent := `[settings]
-log_level = "invalid_level"`
-
-	configPath := filepath.Join(configDir, "config.toml")
-	if err := os.WriteFile(configPath, []byte(configContent), 0o600); err != nil {
-		t.Fatalf("write config failed: %v", err)
-	}
-
-	_, err := config.Load()
-	if err == nil {
-		t.Fatal("Load() error = nil, want log_level validation error")
-	}
-
-	if !strings.Contains(err.Error(), "invalid settings.log_level") {
-		t.Fatalf("Load() error = %v, want invalid settings.log_level", err)
 	}
 }
 
@@ -1121,52 +1066,6 @@ func TestValidateAgentStatusConfig(t *testing.T) {
 	}
 }
 
-func TestAgentStatusPaletteResolution(t *testing.T) {
-	status := config.AgentStatusConfig{
-		StyleWaiting: "fg=yellow",
-		Palette: map[string]string{
-			"failed": "fg=red,bold",
-		},
-	}
-
-	palette := status.ResolvedPalette()
-	if palette["waiting"] != "fg=yellow" {
-		t.Errorf("waiting style = %q, want fg=yellow", palette["waiting"])
-	}
-
-	if palette["failed"] != "fg=red,bold" {
-		t.Errorf("failed style = %q, want fg=red,bold", palette["failed"])
-	}
-
-	if palette["unread"] != "fg=#1e1e2e,bg=#6c7086,bold" {
-		t.Errorf("unread style = %q, want default", palette["unread"])
-	}
-}
-
-func TestResolvedAgentStatusMerging(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.AgentSessions.Status = &config.AgentStatusConfig{
-		Enabled:      false,
-		StyleWaiting: "fg=black,bg=yellow",
-	}
-
-	resolved := cfg.ResolvedAgentStatus()
-	if resolved.Enabled {
-		t.Error("expected resolved agent status to be disabled from nested override")
-	}
-
-	if resolved.StyleWaiting != "fg=black,bg=yellow" {
-		t.Errorf(
-			"expected resolved StyleWaiting to be fg=black,bg=yellow, got %q",
-			resolved.StyleWaiting,
-		)
-	}
-
-	if resolved.MaxBackoff != "5s" {
-		t.Errorf("expected MaxBackoff to be 5s, got %q", resolved.MaxBackoff)
-	}
-}
-
 func TestValidateSnapshotProcessEnvironmentInvalidNames(t *testing.T) {
 	t.Run("rejects empty variable name", func(t *testing.T) {
 		err := config.ValidateProcessEnvironmentKeys([]string{""})
@@ -1275,6 +1174,7 @@ extra = ["~/notes"]
 [tasks]
 popup_socket = "popup"
 popup_config = "~/.config/tmux/popup.conf"
+popup_scope = "session"
 
 [[tasks.harness]]
 name = "codex"
@@ -1298,7 +1198,8 @@ command = ["claude"]
 		t.Errorf("Projects = %+v", cfg.Projects)
 	}
 
-	if cfg.Tasks.PopupSocket != "popup" || cfg.Tasks.PopupConfig != "~/.config/tmux/popup.conf" {
+	if cfg.Tasks.PopupSocket != "popup" || cfg.Tasks.PopupConfig != "~/.config/tmux/popup.conf" ||
+		cfg.Tasks.PopupScope != config.PopupScopeSession {
 		t.Errorf("Tasks = %+v", cfg.Tasks)
 	}
 
@@ -1432,6 +1333,7 @@ func TestLoadRejectsInvalidProjectsAndTasks(t *testing.T) {
 		},
 		{name: "socket path", content: "[tasks]\npopup_socket = \"/tmp/popup\""},
 		{name: "relative popup config", content: "[tasks]\npopup_config = \"popup.conf\""},
+		{name: "invalid popup scope", content: "[tasks]\npopup_scope = \"pane\""},
 		{
 			name:    "reserved harness name",
 			content: "[[tasks.harness]]\nname = \"tab\"\ncommand = [\"bash\"]",

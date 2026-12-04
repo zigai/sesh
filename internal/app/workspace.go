@@ -13,7 +13,6 @@ import (
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/integration/process"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
-	"github.com/zigai/sesh/internal/privatefs"
 	"github.com/zigai/sesh/internal/snapshot/store"
 )
 
@@ -88,7 +87,7 @@ func Resolve(cfg *config.Config, locations Locations) (Workspace, error) {
 			locations.FinalSaveStatus,
 			filepath.Join(stateDir, automation.FinalSaveStatusName),
 		},
-		{&workspace.AgentStore, locations.AgentStore, cfg.ResolvedAgentStatus().StorePath},
+		{&workspace.AgentStore, locations.AgentStore, cfg.AgentStatus.StorePath},
 		{&workspace.WorktreeDir, os.Getenv(worktreeDirEnvironment), filepath.Join(home, "Worktrees")},
 	} {
 		value := path.value
@@ -142,19 +141,6 @@ func (w Workspace) OpenExistingRepository(ctx context.Context) (*store.Repositor
 	}
 
 	return repository, nil
-}
-
-func (w Workspace) EnsureLeaseRoot() error {
-	dir, err := privatefs.Ensure(w.LeaseRoot)
-	if err != nil {
-		return oops.In("app").With("operation", "ensure_lease_root").Wrap(err)
-	}
-
-	if err := dir.Close(); err != nil {
-		return oops.In("app").With("operation", "close_lease_root").Wrap(err)
-	}
-
-	return nil
 }
 
 func (w Workspace) AgentSource() *agents.AHTStore {

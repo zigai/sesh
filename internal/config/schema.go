@@ -186,50 +186,24 @@ type AgentSessionsConfig struct {
 	RefreshInterval        string             `toml:"refresh_interval"`
 	StatusStyle            string             `toml:"status_style,omitempty"`
 	StatusTimeFormat       string             `toml:"status_time_format,omitempty"`
-	StatusTimeStyle        string             `toml:"status_time_style,omitempty"`
-	Status                 *AgentStatusConfig `toml:"status,omitempty"`
 }
 
 type AgentStatusConfig struct {
-	Enabled                  bool                    `toml:"enabled"`
-	StorePath                string                  `toml:"store_path,omitempty"`
-	TmuxBinary               string                  `toml:"tmux_binary,omitempty"`
-	StyleWaiting             string                  `toml:"style_waiting,omitempty"`
-	StyleFailed              string                  `toml:"style_failed,omitempty"`
-	StyleUnread              string                  `toml:"style_unread,omitempty"`
-	Colors                   *AgentStatusThemeConfig `toml:"colors,omitempty"`
-	Palette                  map[string]string       `toml:"palette,omitempty"`
-	SetWindowStatusStyle     bool                    `toml:"set_window_status_style"`
-	SetWindowStatusBellStyle bool                    `toml:"set_window_status_bell_style"`
-	ActiveBypass             bool                    `toml:"active_bypass"`
-	ClearFailedOnVisit       bool                    `toml:"clear_failed_on_visit"`
-	InitialBackoff           string                  `toml:"initial_backoff"`
-	MaxBackoff               string                  `toml:"max_backoff"`
-	BackoffFactor            float64                 `toml:"backoff_factor"`
-	ClearOnShutdown          bool                    `toml:"clear_on_shutdown"`
-	Quiet                    bool                    `toml:"quiet"`
-
-	explicitBools map[string]bool
-}
-
-type rawAgentStatus struct {
-	Enabled                  *bool                   `toml:"enabled"`
-	StorePath                *string                 `toml:"store_path"`
-	TmuxBinary               *string                 `toml:"tmux_binary"`
-	StyleWaiting             *string                 `toml:"style_waiting"`
-	StyleFailed              *string                 `toml:"style_failed"`
-	StyleUnread              *string                 `toml:"style_unread"`
-	Colors                   *AgentStatusThemeConfig `toml:"colors"`
-	Palette                  map[string]string       `toml:"palette"`
-	SetWindowStatusStyle     *bool                   `toml:"set_window_status_style"`
-	SetWindowStatusBellStyle *bool                   `toml:"set_window_status_bell_style"`
-	ActiveBypass             *bool                   `toml:"active_bypass"`
-	ClearFailedOnVisit       *bool                   `toml:"clear_failed_on_visit"`
-	InitialBackoff           *string                 `toml:"initial_backoff"`
-	MaxBackoff               *string                 `toml:"max_backoff"`
-	BackoffFactor            *float64                `toml:"backoff_factor"`
-	ClearOnShutdown          *bool                   `toml:"clear_on_shutdown"`
-	Quiet                    *bool                   `toml:"quiet"`
+	Enabled                  bool    `toml:"enabled"`
+	StorePath                string  `toml:"store_path,omitempty"`
+	TmuxBinary               string  `toml:"tmux_binary,omitempty"`
+	StyleWaiting             string  `toml:"style_waiting,omitempty"`
+	StyleFailed              string  `toml:"style_failed,omitempty"`
+	StyleUnread              string  `toml:"style_unread,omitempty"`
+	SetWindowStatusStyle     bool    `toml:"set_window_status_style"`
+	SetWindowStatusBellStyle bool    `toml:"set_window_status_bell_style"`
+	ActiveBypass             bool    `toml:"active_bypass"`
+	ClearFailedOnVisit       bool    `toml:"clear_failed_on_visit"`
+	InitialBackoff           string  `toml:"initial_backoff"`
+	MaxBackoff               string  `toml:"max_backoff"`
+	BackoffFactor            float64 `toml:"backoff_factor"`
+	ClearOnShutdown          bool    `toml:"clear_on_shutdown"`
+	Quiet                    bool    `toml:"quiet"`
 }
 
 type RemoteConfig struct {
@@ -269,12 +243,6 @@ type HookCommand struct {
 	Command      string   `toml:"command,omitempty"`
 	Args         []string `toml:"args,omitempty"`
 	Timeout      string   `toml:"timeout,omitempty"`
-}
-
-func (c *Config) SetDefaults() {
-	if c.Theme.Primary == "" {
-		*c = *DefaultConfig().Clone()
-	}
 }
 
 func FilterProcessEnvironmentKeys(keys []string) []string {
@@ -324,12 +292,6 @@ func (c *Config) Clone() *Config {
 	cp.Hooks.TmuxStartupPost = cloneHookCommands(c.Hooks.TmuxStartupPost)
 
 	cp.AgentSessions.SessionOrder = slices.Clone(c.AgentSessions.SessionOrder)
-
-	if c.AgentSessions.Status != nil {
-		clonedStatus := c.AgentSessions.Status.Clone()
-		cp.AgentSessions.Status = &clonedStatus
-	}
-
 	cp.Remote.Connections = slices.Clone(c.Remote.Connections)
 	cp.Actions = c.Actions.Clone()
 	cp.Projects = c.Projects.Clone()
@@ -340,7 +302,6 @@ func (c *Config) Clone() *Config {
 	cp.Finish = FinishConfig{Run: slices.Clone(c.Finish.Run)}
 	cp.Keys.Bind = cloneKeyBinds(c.Keys.Bind)
 
-	cp.AgentStatus = c.AgentStatus.Clone()
 	if c.Theme.AgentStatus != nil {
 		cloned := *c.Theme.AgentStatus
 		cp.Theme.AgentStatus = &cloned
@@ -362,51 +323,12 @@ func (a ActionsConfig) Clone() ActionsConfig {
 	return cloned
 }
 
-func (c *AgentStatusConfig) Clone() AgentStatusConfig {
-	cp := *c
-	if c.Palette != nil {
-		cp.Palette = maps.Clone(c.Palette)
-	}
-
-	if c.Colors != nil {
-		cloned := *c.Colors
-		cp.Colors = &cloned
-	}
-
-	if c.explicitBools != nil {
-		cp.explicitBools = maps.Clone(c.explicitBools)
-	}
-
-	return cp
-}
-
 func (r RemoteConnectionConfig) ResolvedSeshPath() string {
 	if r.SeshPath != "" {
 		return r.SeshPath
 	}
 
 	return "sesh"
-}
-
-func (c *AgentStatusConfig) UnmarshalTOML(data []byte) error {
-	var raw rawAgentStatus
-
-	d := toml.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-
-	if err := d.Decode(&raw); err != nil {
-		return fmt.Errorf("decode toml: %w", err)
-	}
-
-	c.explicitBools = make(map[string]bool)
-	c.applyRawBooleans(&raw)
-	c.applyRawStringsAndFloats(&raw)
-
-	if raw.Palette != nil {
-		c.Palette = raw.Palette
-	}
-
-	return nil
 }
 
 func (h *HookConfig) UnmarshalTOML(data []byte) error {
@@ -501,8 +423,6 @@ func DefaultConfig() *Config {
 			RefreshInterval:        defaultAgentSessionsRefreshInterval.String(),
 			StatusStyle:            "glyph",
 			StatusTimeFormat:       "relative-seconds",
-			StatusTimeStyle:        "",
-			Status:                 nil,
 		},
 		Remote: RemoteConfig{
 			Enabled:             false,
@@ -532,7 +452,6 @@ func DefaultConfig() *Config {
 			StyleWaiting:             "fg=#1e1e2e,bg=#ffdd57,bold",
 			StyleFailed:              "fg=#1e1e2e,bg=#ff5555,bold",
 			StyleUnread:              "fg=#1e1e2e,bg=#6c7086,bold",
-			Palette:                  map[string]string{},
 			SetWindowStatusStyle:     true,
 			SetWindowStatusBellStyle: true,
 			ActiveBypass:             true,
@@ -542,8 +461,6 @@ func DefaultConfig() *Config {
 			BackoffFactor:            defaultBackoffFactor,
 			ClearOnShutdown:          true,
 			Quiet:                    false,
-			Colors:                   nil,
-			explicitBools:            nil,
 		},
 	}
 }
@@ -562,35 +479,7 @@ func (c AgentSessionsConfig) NormalizedStatusTimeFormat() string {
 		return NormalizeStatusTimeFormat(c.StatusTimeFormat)
 	}
 
-	if c.StatusTimeStyle != "" {
-		return NormalizeStatusTimeFormat(c.StatusTimeStyle)
-	}
-
 	return "relative-seconds"
-}
-
-func (c *AgentStatusConfig) ResolvedPalette() map[string]string {
-	palette := map[string]string{
-		"waiting": resolveStatusStyle(
-			c.StyleWaiting,
-			c.colorForRole("waiting"),
-			"fg=#1e1e2e,bg=#ffdd57,bold",
-		),
-		"failed": resolveStatusStyle(
-			c.StyleFailed,
-			c.colorForRole("failed"),
-			"fg=#1e1e2e,bg=#ff5555,bold",
-		),
-		"unread": resolveStatusStyle(
-			c.StyleUnread,
-			c.colorForRole("unread"),
-			"fg=#1e1e2e,bg=#6c7086,bold",
-		),
-	}
-
-	maps.Copy(palette, c.Palette)
-
-	return palette
 }
 
 func (c *Config) ResolvedAgentStatusColors() AgentStatusThemeConfig {
@@ -601,22 +490,18 @@ func (c *Config) ResolvedAgentStatusColors() AgentStatusThemeConfig {
 	colors := defaultStatusColors(c.Theme)
 	applyThemeStatusColors(&colors, c.Theme.AgentStatus)
 
-	if c.AgentStatus.Colors != nil {
-		applyThemeStatusColors(&colors, c.AgentStatus.Colors)
-	}
-
 	return colors
 }
 
 func (c *Config) ResolvedPalette() map[string]string {
 	if c == nil {
-		return DefaultConfig().AgentStatus.ResolvedPalette()
+		return DefaultConfig().ResolvedPalette()
 	}
 
-	statusCfg := c.ResolvedAgentStatus()
+	statusCfg := c.AgentStatus
 	colors := c.ResolvedAgentStatusColors()
 
-	palette := map[string]string{
+	return map[string]string{
 		"waiting": resolveStatusStyle(
 			statusCfg.StyleWaiting,
 			colors.Waiting,
@@ -633,10 +518,6 @@ func (c *Config) ResolvedPalette() map[string]string {
 			"fg=#1e1e2e,bg=#6c7086,bold",
 		),
 	}
-
-	maps.Copy(palette, statusCfg.Palette)
-
-	return palette
 }
 
 func SynthesizeTmuxStyle(color string) string {
@@ -689,23 +570,6 @@ func ContrastForeground(hexColor string) string {
 	return "#ffffff"
 }
 
-func (c *AgentStatusConfig) colorForRole(role string) string {
-	if c.Colors == nil {
-		return ""
-	}
-
-	switch role {
-	case "waiting":
-		return c.Colors.Waiting
-	case "failed":
-		return c.Colors.Failed
-	case "unread":
-		return c.Colors.Idle
-	default:
-		return ""
-	}
-}
-
 func resolveStatusStyle(configured string, customColor string, fallback string) string {
 	if customColor != "" && (configured == "" || configured == fallback) {
 		return SynthesizeTmuxStyle(customColor)
@@ -751,227 +615,6 @@ func applyThemeStatusColors(target *AgentStatusThemeConfig, source *AgentStatusT
 
 	if source.Idle != "" {
 		target.Idle = source.Idle
-	}
-}
-
-func (c *AgentStatusConfig) applyRawBooleans(raw *rawAgentStatus) {
-	if raw.Enabled != nil {
-		c.Enabled = *raw.Enabled
-		c.explicitBools["enabled"] = true
-	}
-
-	if raw.SetWindowStatusStyle != nil {
-		c.SetWindowStatusStyle = *raw.SetWindowStatusStyle
-		c.explicitBools["set_window_status_style"] = true
-	}
-
-	if raw.SetWindowStatusBellStyle != nil {
-		c.SetWindowStatusBellStyle = *raw.SetWindowStatusBellStyle
-		c.explicitBools["set_window_status_bell_style"] = true
-	}
-
-	if raw.ActiveBypass != nil {
-		c.ActiveBypass = *raw.ActiveBypass
-		c.explicitBools["active_bypass"] = true
-	}
-
-	if raw.ClearFailedOnVisit != nil {
-		c.ClearFailedOnVisit = *raw.ClearFailedOnVisit
-		c.explicitBools["clear_failed_on_visit"] = true
-	}
-
-	if raw.ClearOnShutdown != nil {
-		c.ClearOnShutdown = *raw.ClearOnShutdown
-		c.explicitBools["clear_on_shutdown"] = true
-	}
-
-	if raw.Quiet != nil {
-		c.Quiet = *raw.Quiet
-		c.explicitBools["quiet"] = true
-	}
-}
-
-func (c *AgentStatusConfig) applyRawStringsAndFloats(raw *rawAgentStatus) {
-	if raw.StorePath != nil {
-		c.StorePath = *raw.StorePath
-	}
-
-	if raw.TmuxBinary != nil {
-		c.TmuxBinary = *raw.TmuxBinary
-	}
-
-	if raw.StyleWaiting != nil {
-		c.StyleWaiting = *raw.StyleWaiting
-	}
-
-	if raw.StyleFailed != nil {
-		c.StyleFailed = *raw.StyleFailed
-	}
-
-	if raw.StyleUnread != nil {
-		c.StyleUnread = *raw.StyleUnread
-	}
-
-	if raw.Colors != nil {
-		cloned := *raw.Colors
-		c.Colors = &cloned
-	}
-
-	if raw.InitialBackoff != nil {
-		c.InitialBackoff = *raw.InitialBackoff
-	}
-
-	if raw.MaxBackoff != nil {
-		c.MaxBackoff = *raw.MaxBackoff
-	}
-
-	if raw.BackoffFactor != nil {
-		c.BackoffFactor = *raw.BackoffFactor
-	}
-}
-
-func (c *Config) ResolvedAgentStatus() AgentStatusConfig {
-	if c == nil {
-		return DefaultConfig().AgentStatus.Clone()
-	}
-
-	if c.AgentSessions.Status == nil {
-		return c.AgentStatus.Clone()
-	}
-
-	return mergeAgentStatus(c.AgentStatus, *c.AgentSessions.Status)
-}
-
-func mergeAgentStatus(base AgentStatusConfig, override AgentStatusConfig) AgentStatusConfig {
-	merged := base.Clone()
-
-	if override.explicitBools == nil {
-		applyImplicitBools(&merged, base, override)
-	} else {
-		applyExplicitBools(&merged, override)
-	}
-
-	applyStringAndPaletteOverrides(&merged, override)
-
-	return merged
-}
-
-func applyImplicitBools(
-	merged *AgentStatusConfig,
-	base AgentStatusConfig,
-	override AgentStatusConfig,
-) {
-	if override.Enabled != base.Enabled {
-		merged.Enabled = override.Enabled
-	}
-
-	if override.ClearFailedOnVisit != base.ClearFailedOnVisit {
-		merged.ClearFailedOnVisit = override.ClearFailedOnVisit
-	}
-
-	if override.SetWindowStatusStyle != base.SetWindowStatusStyle {
-		merged.SetWindowStatusStyle = override.SetWindowStatusStyle
-	}
-
-	if override.SetWindowStatusBellStyle != base.SetWindowStatusBellStyle {
-		merged.SetWindowStatusBellStyle = override.SetWindowStatusBellStyle
-	}
-
-	if override.ActiveBypass != base.ActiveBypass {
-		merged.ActiveBypass = override.ActiveBypass
-	}
-
-	if override.ClearOnShutdown != base.ClearOnShutdown {
-		merged.ClearOnShutdown = override.ClearOnShutdown
-	}
-
-	if override.Quiet != base.Quiet {
-		merged.Quiet = override.Quiet
-	}
-}
-
-func applyExplicitBools(merged *AgentStatusConfig, override AgentStatusConfig) {
-	if override.explicitBools["enabled"] {
-		merged.Enabled = override.Enabled
-	}
-
-	if override.explicitBools["set_window_status_style"] {
-		merged.SetWindowStatusStyle = override.SetWindowStatusStyle
-	}
-
-	if override.explicitBools["set_window_status_bell_style"] {
-		merged.SetWindowStatusBellStyle = override.SetWindowStatusBellStyle
-	}
-
-	if override.explicitBools["active_bypass"] {
-		merged.ActiveBypass = override.ActiveBypass
-	}
-
-	if override.explicitBools["clear_failed_on_visit"] {
-		merged.ClearFailedOnVisit = override.ClearFailedOnVisit
-	}
-
-	if override.explicitBools["clear_on_shutdown"] {
-		merged.ClearOnShutdown = override.ClearOnShutdown
-	}
-
-	if override.explicitBools["quiet"] {
-		merged.Quiet = override.Quiet
-	}
-}
-
-func applyStringAndPaletteOverrides(merged *AgentStatusConfig, override AgentStatusConfig) {
-	if override.StorePath != "" {
-		merged.StorePath = override.StorePath
-	}
-
-	if override.TmuxBinary != "" {
-		merged.TmuxBinary = override.TmuxBinary
-	}
-
-	applyStyleOverrides(merged, override)
-
-	if override.Colors != nil {
-		if merged.Colors == nil {
-			cloned := *override.Colors
-			merged.Colors = &cloned
-		} else {
-			applyThemeStatusColors(merged.Colors, override.Colors)
-		}
-	}
-
-	if len(override.Palette) > 0 {
-		if merged.Palette == nil {
-			merged.Palette = make(map[string]string, len(override.Palette))
-		}
-
-		maps.Copy(merged.Palette, override.Palette)
-	}
-
-	if override.InitialBackoff != "" {
-		merged.InitialBackoff = override.InitialBackoff
-	}
-
-	if override.MaxBackoff != "" {
-		merged.MaxBackoff = override.MaxBackoff
-	}
-
-	if override.BackoffFactor > 0 {
-		merged.BackoffFactor = override.BackoffFactor
-	}
-}
-
-func applyStyleOverrides(merged *AgentStatusConfig, override AgentStatusConfig) {
-	if override.StyleWaiting != "" {
-		merged.StyleWaiting = override.StyleWaiting
-	}
-
-	if override.StyleFailed != "" {
-		merged.StyleFailed = override.StyleFailed
-	}
-
-	if override.StyleUnread != "" {
-		merged.StyleUnread = override.StyleUnread
 	}
 }
 
