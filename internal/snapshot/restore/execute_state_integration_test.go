@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -2531,5 +2532,172 @@ func requireFloatingPanes(t *testing.T, server *gotmux.Server) {
 
 	if !info.Version.AtLeast(3, 7) {
 		t.Skipf("floating panes need tmux 3.7 or newer, test server runs %s", info.Version)
+	}
+}
+
+func TestExecutorPreservesAbsentLastWindow(t *testing.T) {
+	cases := []struct {
+		name      string
+		baseIndex int
+		setup     func(t *testing.T, ctx context.Context, server *gotmux.Server) gotmux.Session
+	}{
+		{
+			name:      "base-index 1 active first window with no last window",
+			baseIndex: 1,
+			setup: func(t *testing.T, ctx context.Context, server *gotmux.Server) gotmux.Session {
+				t.Helper()
+
+				if err := server.GlobalSessionOptions().Set(ctx, "base-index", "1"); err != nil {
+					t.Fatalf("set base-index failed: %v", err)
+				}
+
+				sess, err := server.NewSession(ctx, gotmux.NewSessionOptions{
+					Name:    "agent",
+					Program: gotmux.Exec("sleep", "300"),
+					Start:   gotmux.StartPolicyExistingOnly,
+				})
+				if err != nil {
+					t.Fatalf("NewSession failed: %v", err)
+				}
+
+				if _, err := sess.NewWindow(ctx, gotmux.NewWindowOptions{
+					Name:    "second",
+					Program: gotmux.Exec("sleep", "300"),
+					Select:  false,
+				}); err != nil {
+					t.Fatalf("NewWindow failed: %v", err)
+				}
+
+				disableAutomaticRename(t, ctx, sess)
+
+				return sess
+			},
+		},
+		{
+			name:      "index 0 inactive with active window 1 and no last window",
+			baseIndex: 0,
+			setup: func(t *testing.T, ctx context.Context, server *gotmux.Server) gotmux.Session {
+				t.Helper()
+
+				sess, err := server.NewSession(ctx, gotmux.NewSessionOptions{
+					Name:    "agent-zero",
+					Program: gotmux.Exec("sleep", "300"),
+					Start:   gotmux.StartPolicyExistingOnly,
+				})
+				if err != nil {
+					t.Fatalf("NewSession failed: %v", err)
+				}
+
+				_, links, err := sess.WindowInfos(ctx)
+				if err != nil || len(links) != 1 {
+					t.Fatalf("WindowInfos failed: links=%v err=%v", links, err)
+				}
+
+				slotOne := 1
+				if _, err := links[0].Handle().Move(ctx, sess, gotmux.LinkOptions{
+					Index:   &slotOne,
+					Select:  false,
+					Replace: false,
+				}); err != nil {
+					t.Fatalf("Move initial window to slot 1 failed: %v", err)
+				}
+
+				slotZero := 0
+				if _, err := sess.NewWindow(ctx, gotmux.NewWindowOptions{
+					Name:    "inactive-zero",
+					Program: gotmux.Exec("sleep", "300"),
+					Index:   &slotZero,
+					Select:  false,
+				}); err != nil {
+					t.Fatalf("NewWindow at slot 0 failed: %v", err)
+				}
+
+				disableAutomaticRename(t, ctx, sess)
+
+				return sess
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sourceServer := tmuxtest.NewServer(t)
+			targetServer := tmuxtest.NewServer(t)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+
+			if tc.baseIndex != 0 {
+				if err := targetServer.GlobalSessionOptions().
+					Set(ctx, "base-index", strconv.Itoa(tc.baseIndex)); err != nil {
+					t.Fatalf("set target base-index failed: %v", err)
+				}
+			}
+
+			source := tc.setup(t, ctx, sourceServer)
+
+			obs, err := capture.Observe(ctx, sourceServer, []gotmux.SessionID{source.ID()})
+			if err != nil {
+				t.Fatalf("capture.Observe failed: %v", err)
+			}
+
+			for _, link := range obs.Manifest.Links {
+				if link.Last {
+					t.Fatalf(
+						"test fixture must have no last window, got links: %+v",
+						obs.Manifest.Links,
+					)
+				}
+			}
+
+			repoDir := filepath.Join(t.TempDir(), "repo")
+			generation := commitObservationToRepo(t, ctx, repoDir, obs)
+
+			plan, err := BuildPlan(obs.Manifest, []string{obs.Manifest.Sessions[0].ID})
+			if err != nil {
+				t.Fatalf("BuildPlan failed: %v", err)
+			}
+
+			repo, err := store.Open(ctx, repoDir)
+			if err != nil {
+				t.Fatalf("store.Open failed: %v", err)
+			}
+			defer func() { _ = repo.Close() }()
+
+			operation := registerPlanOperation(
+				t,
+				ctx,
+				repo,
+				"absent-last-window",
+				generation,
+				targetServer.Endpoint().SocketPath,
+				plan,
+			)
+
+			report, err := NewExecutor(targetServer, obs.Manifest, DefaultExecuteConfig()).
+				Execute(ctx, plan, newPlanJournal(t, ctx, repo, operation))
+			if err != nil {
+				t.Fatalf("Execute failed: %v", err)
+			}
+
+			if _, err := ImportScopedState(
+				ctx,
+				targetServer,
+				plan,
+				report.Receipts,
+				Ownership{},
+			); err != nil {
+				t.Fatalf("ImportScopedState failed: %v", err)
+			}
+
+			verification, err := Verify(ctx, targetServer, plan, report.Receipts, Ownership{})
+			if err != nil {
+				t.Fatalf("Verify failed: %v", err)
+			}
+
+			if !verification.Verified {
+				t.Fatalf("verification failed: %+v", verification.Mismatches)
+			}
+		})
 	}
 }

@@ -502,9 +502,13 @@ func assignWindowOwnership(g model.Manifest, roles groupRoles, idx entityIndexes
 			continue
 		}
 
+		hasLast := sessionHasLastLink(idx.linksBySession[s.ID])
+
 		for _, l := range idx.linksBySession[s.ID] {
 			if ownerSession[l.Window] == s.ID {
-				if l.Index == 0 {
+				// Reusing an inactive slot-0 window when the session has no last window would
+				// push slot 0 into tmux's last-window stack once select-window switches away.
+				if l.Index == 0 && (l.Active || hasLast) {
 					initialWindowOf[s.ID] = l.Window
 					initialWindowIndex[s.ID] = l.Index
 				}
@@ -520,6 +524,16 @@ func assignWindowOwnership(g model.Manifest, roles groupRoles, idx entityIndexes
 		initialWindowOf:    initialWindowOf,
 		initialWindowIndex: initialWindowIndex,
 	}
+}
+
+func sessionHasLastLink(links []model.Link) bool {
+	for _, l := range links {
+		if l.Last {
+			return true
+		}
+	}
+
+	return false
 }
 
 func newStepRegistry(

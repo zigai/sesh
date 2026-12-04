@@ -77,6 +77,7 @@ type planIndex struct {
 	stepsByID            map[string]Step
 	splitStepsByWindow   map[string][]*SplitPaneStep
 	placeStepBySession   map[string]*PlaceInitialWindowStep
+	selectStepBySession  map[string]*SelectWindowStep
 	initialPaneByWindow  map[string]string
 	ownerSessionByWindow map[string]string
 	panesByID            map[string]model.Pane
@@ -137,6 +138,7 @@ func NewExecutor(server *gotmux.Server, manifest model.Manifest, cfg ExecuteConf
 			stepsByID:            map[string]Step{},
 			splitStepsByWindow:   map[string][]*SplitPaneStep{},
 			placeStepBySession:   map[string]*PlaceInitialWindowStep{},
+			selectStepBySession:  map[string]*SelectWindowStep{},
 			initialPaneByWindow:  map[string]string{},
 			ownerSessionByWindow: map[string]string{},
 			panesByID:            panesByID,
@@ -401,6 +403,7 @@ func indexPlan(plan Plan) planIndex {
 		stepsByID:            make(map[string]Step, len(plan.Steps)),
 		splitStepsByWindow:   map[string][]*SplitPaneStep{},
 		placeStepBySession:   map[string]*PlaceInitialWindowStep{},
+		selectStepBySession:  map[string]*SelectWindowStep{},
 		initialPaneByWindow:  map[string]string{},
 		ownerSessionByWindow: map[string]string{},
 		panesByID:            map[string]model.Pane{},
@@ -431,8 +434,10 @@ func indexPlan(plan Plan) planIndex {
 				index.initialPaneByWindow[s.InitialWindowID] = s.InitialPaneID
 				index.ownerSessionByWindow[s.InitialWindowID] = s.SessionID
 			}
+		case *SelectWindowStep:
+			index.selectStepBySession[s.SessionID] = s
 		case *LinkWindowStep, *CloseBootstrapWindowStep, *ApplyLayoutStep,
-			*SelectPaneStep, *ApplyZoomStep, *SelectWindowStep, *SetPaneTitleStep:
+			*SelectPaneStep, *ApplyZoomStep, *SetPaneTitleStep:
 		}
 	}
 
@@ -1524,6 +1529,14 @@ func (e *Executor) prepareSetPaneTitle(step SetPaneTitleStep) (stepEffect, error
 }
 
 func (e *Executor) prepareCloseBootstrap(step CloseBootstrapWindowStep) (stepEffect, error) {
+	session, ok := e.sessions[step.SessionID]
+	if !ok {
+		return stepEffect{}, oops.In("snapshot.restore").
+			Code("restore_failed").
+			With("operation", "prepare_step", "step_id", step.SessionID).
+			Wrapf(errSessionNotFound, "%s", step.SessionID)
+	}
+
 	bootLink, ok := e.bootstraps[step.SessionID]
 	if !ok {
 		return stepEffect{}, oops.In("snapshot.restore").
@@ -1532,8 +1545,23 @@ func (e *Executor) prepareCloseBootstrap(step CloseBootstrapWindowStep) (stepEff
 			Wrapf(errBootstrapNotFound, "%s", step.SessionID)
 	}
 
+	selectStep := e.index.selectStepBySession[step.SessionID]
+
 	return stepEffect{
 		run: func(ctx context.Context) (string, error) {
+			if selectStep != nil {
+				_, links, err := session.WindowInfos(ctx)
+				if err != nil {
+					return "", fmt.Errorf("window infos for session %s: %w", step.SessionID, err)
+				}
+
+				// Switch off the bootstrap window to the saved active slot before unlinking so
+				// only the bootstrap window enters tmux's last-window stack and vanishes on unlink.
+				if err := selectWindowAt(ctx, links, selectStep.ActiveIndex, "active"); err != nil {
+					return "", err
+				}
+			}
+
 			if err := bootLink.UnlinkWith(ctx, gotmux.UnlinkOptions{Force: true}); err != nil {
 				return "", fmt.Errorf("close bootstrap window for %s: %w", step.SessionID, err)
 			}
