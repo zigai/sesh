@@ -141,6 +141,9 @@ build:
     commit=$(git rev-parse --short HEAD)
     build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     go build -ldflags "-X github.com/zigai/sesh/internal/cli.version=${version} -X github.com/zigai/sesh/internal/cli.commit=${commit} -X github.com/zigai/sesh/internal/cli.date=${build_date}" -o bin/{{ BINARY }} ./cmd/sesh
+    if command -v cc >/dev/null 2>&1; then
+        cc -O2 -Wall -Wextra -Werror -std=c11 "-DSESH_BUILD_ID=\"${version}-${commit}\"" -o bin/{{ BINARY }}-popup ./cmd/sesh-popup/main.c
+    fi
 
 # Install the command and restart running services using the old binary
 install: install-binary && (report-install PREFIX / BINARY) restart-services
@@ -153,6 +156,13 @@ install-binary:
     commit=$(git rev-parse --short HEAD)
     build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     CGO_ENABLED=0 GOBIN={{ quote(PREFIX) }} go install -trimpath -ldflags "-s -w -X github.com/zigai/sesh/internal/cli.version=${version} -X github.com/zigai/sesh/internal/cli.commit=$commit -X github.com/zigai/sesh/internal/cli.date=$build_date" ./cmd/sesh
+    if command -v cc >/dev/null 2>&1; then
+        tmp_popup=$(mktemp "{{ PREFIX }}/.sesh-popup.XXXXXX")
+        trap 'rm -f "$tmp_popup"' EXIT
+        cc -O2 -Wall -Wextra -Werror -std=c11 "-DSESH_BUILD_ID=\"${version}-${commit}\"" -o "$tmp_popup" ./cmd/sesh-popup/main.c
+        chmod 0755 "$tmp_popup"
+        mv -f "$tmp_popup" "{{ PREFIX }}/{{ BINARY }}-popup"
+    fi
 
 # Remove generated output and caches
 clean: (remove "bin" "sesh" "sesh.exe" "dist" "coverage.out" "*.test" "*.prof" "coverage")

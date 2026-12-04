@@ -52,6 +52,7 @@ var packageLayers = map[string]layer{
 	"internal/logging":    layerBase,
 	"internal/git":        layerBase,
 	"internal/display":    layerBase,
+	"internal/pickeripc":  layerBase,
 
 	"internal/snapshot/model": layerModel,
 	"internal/snapshot/store": layerStorage,

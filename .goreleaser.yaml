@@ -6,7 +6,8 @@ before:
     - go mod tidy
 
 builds:
-  - main: ./cmd/sesh
+  - id: sesh
+    main: ./cmd/sesh
     binary: sesh
     env:
       - CGO_ENABLED=0
@@ -22,6 +23,9 @@ builds:
       - -X github.com/zigai/sesh/internal/cli.commit={{.ShortCommit}}
       - -X github.com/zigai/sesh/internal/cli.date={{.Date}}
       - -X github.com/zigai/sesh/internal/cli.dirty=false
+    hooks:
+      post:
+        - sh -c 'case "{{ .Arch }}-{{ .Os }}" in amd64-linux) t=x86_64-linux-musl;; arm64-linux) t=aarch64-linux-musl;; amd64-darwin) t=x86_64-macos;; arm64-darwin) t=aarch64-macos;; *) exit 1;; esac; mkdir -p "dist/sesh-popup/{{ .Os }}_{{ .Arch }}" && zig cc -target "$t" -O2 -s -Wall -Wextra -Werror -std=c11 "-DSESH_BUILD_ID=\"{{ .Version }}-{{ .ShortCommit }}\"" -o "dist/sesh-popup/{{ .Os }}_{{ .Arch }}/sesh-popup" ./cmd/sesh-popup/main.c'
 
 archives:
   - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
@@ -30,6 +34,9 @@ archives:
     files:
       - README.md
       - docs/*.md
+      - src: "dist/sesh-popup/{{ .Os }}_{{ .Arch }}/sesh-popup"
+        dst: "."
+        strip_parent: true
 
 nfpms:
   - id: "sesh"
@@ -42,6 +49,11 @@ nfpms:
       - deb
       - rpm
     bindir: /usr/bin
+    contents:
+      - src: "dist/sesh-popup/{{ .Os }}_{{ .Arch }}/sesh-popup"
+        dst: "/usr/bin/sesh-popup"
+        file_info:
+          mode: 0755
 
 checksum:
   name_template: "checksums.txt"
