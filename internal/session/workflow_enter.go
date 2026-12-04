@@ -7,7 +7,6 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,10 +16,25 @@ import (
 )
 
 const (
-	switchVerifyAttempts  = 3
-	switchVerifyDelay     = 20 * time.Millisecond
-	parallelSwitchQueries = 2
+	switchVerifyAttempts = 3
+	switchVerifyDelay    = 20 * time.Millisecond
 )
+
+type PopupSwitchRequest struct {
+	Target          Session
+	ClientName      string
+	OriginSessionID string
+	PaneID          string
+}
+
+type PopupSwitchResult struct {
+	Outcome      EnterOutcome
+	Client       gotmux.ClientInfo
+	ServerPID    int
+	TargetPane   *gotmux.PaneInfo
+	PreviousPane *gotmux.PaneInfo
+	PopupClosed  bool
+}
 
 type previousSession struct {
 	Name string
@@ -116,12 +130,6 @@ func (w *Workflow) EnterSession(ctx context.Context, name string) (EnterOutcome,
 	return w.AttachSession(ctx, name)
 }
 
-func (w *Workflow) SwitchSession(ctx context.Context, name string) error {
-	_, err := w.SwitchSessionOutcome(ctx, name)
-
-	return err
-}
-
 func (w *Workflow) SwitchSessionOutcome(ctx context.Context, name string) (EnterOutcome, error) {
 	return w.switchSessionOutcome(ctx, name, "", "")
 }
@@ -165,42 +173,220 @@ func (w *Workflow) SwitchSessionOutcomeForClientTarget(
 		)
 	}
 
-	target, err := w.server.SessionHandle(gotmux.SessionID(expected.ID))
-	if err != nil {
-		return out, w.fail(ctx, "switch", lookupSessionError(err))
-	}
-
-	var (
-		info      gotmux.SessionInfo
-		targetErr error
-		client    gotmux.ClientInfo
-		previous  previousSession
-		clientErr error
-		queries   sync.WaitGroup
+	target, client, previous, _, err := w.validateClientSwitchTarget(
+		ctx,
+		expected,
+		clientName,
+		originSessionID,
+		"",
 	)
-
-	queries.Add(parallelSwitchQueries)
-
-	go func() {
-		defer queries.Done()
-
-		info, targetErr = target.Info(ctx)
-	}()
-
-	go func() {
-		defer queries.Done()
-
-		client, previous, clientErr = w.clientForSession(ctx, clientName, originSessionID)
-	}()
-
-	queries.Wait()
-
-	if targetErr != nil {
-		return out, w.fail(ctx, "switch", lookupSessionError(targetErr))
+	if err != nil {
+		return out, w.fail(ctx, "switch", err)
 	}
 
-	target = info.Handle()
-	identity := target.ServerIdentity()
+	return w.switchSessionOutcomeWithClient(ctx, out, target, client, previous)
+}
+
+func (w *Workflow) SwitchPopupClient(
+	ctx context.Context,
+	req PopupSwitchRequest,
+) (PopupSwitchResult, error) {
+	var result PopupSwitchResult
+
+	if err := w.validatePopupSwitchRequest(ctx, req); err != nil {
+		result.Outcome = newSessionSwitchOutcome(req.Target.Name)
+
+		return result, err
+	}
+
+	out := newSessionSwitchOutcome(req.Target.Name)
+
+	target, client, previous, panes, err := w.validateClientSwitchTarget(
+		ctx,
+		req.Target,
+		req.ClientName,
+		req.OriginSessionID,
+		req.PaneID,
+	)
+	if err != nil {
+		result.Outcome = out
+
+		return result, w.fail(ctx, "switch", err)
+	}
+
+	result.Client = client
+	result.ServerPID = target.ServerIdentity().PID
+	out.SessionID = string(target.ID())
+	out.Client = string(client.Name)
+
+	var targetPane, prevPane *gotmux.PaneInfo
+	if req.PaneID != "" {
+		targetPane, prevPane = resolveSwitchPanes(panes, req.Target.ID, req.Target.Name, req.PaneID)
+		if targetPane == nil {
+			result.Outcome = out
+
+			return result, w.fail(ctx, "switch", lookupSessionError(gotmux.ErrNotFound))
+		}
+
+		result.TargetPane = targetPane
+		result.PreviousPane = prevPane
+	}
+
+	event := HookEvent{
+		Name:          EventSessionSwitchPre,
+		Phase:         "pre",
+		Action:        "switch",
+		PrevSession:   previous.Name,
+		Session:       out.SessionName,
+		PrevSessionID: previous.ID,
+		SessionID:     out.SessionID,
+		Source:        w.source,
+	}
+
+	hasPreHooks := len(w.hooks.SessionSwitchPre) > 0
+	if hasPreHooks {
+		_ = client.Handle().ClosePopup(ctx)
+		result.PopupClosed = true
+
+		preHooks, hookErr := w.runHookBoundary(ctx, event)
+		if hookErr != nil {
+			result.Outcome = out
+
+			return result, w.fail(ctx, "switch", hookErr)
+		}
+
+		out.Hooks = preHooks
+	}
+
+	if err := w.runPopupClientSwitch(ctx, client.Handle(), target, !hasPreHooks); err != nil {
+		result.Outcome = out
+
+		return result, w.fail(ctx, "switch", err)
+	}
+
+	result.PopupClosed = true
+	out.Started = true
+
+	var paneErr error
+	if targetPane != nil && (prevPane == nil || prevPane.ID != targetPane.ID) {
+		paneErr = w.focusPopupSwitchPane(ctx, targetPane, prevPane)
+	}
+
+	return w.finalizePopupSwitch(ctx, result, out, event, paneErr)
+}
+
+func (w *Workflow) finalizePopupSwitch(
+	ctx context.Context,
+	result PopupSwitchResult,
+	out EnterOutcome,
+	event HookEvent,
+	paneErr error,
+) (PopupSwitchResult, error) {
+	if len(w.hooks.SessionSwitchPost) > 0 {
+		event.Name, event.Phase = EventSessionSwitchPost, "post"
+
+		postHooks, postErr := w.runHookBoundary(ctx, event)
+		out.Hooks = mergeHookSummaries(out.Hooks, postHooks)
+
+		if postErr != nil {
+			result.Outcome = out
+
+			return result, w.fail(ctx, "switch", errors.Join(paneErr, postErr))
+		}
+	}
+
+	if !w.deferSwitchHistory {
+		if err := w.recordSwitch(ctx, out.SessionName); err != nil {
+			result.Outcome = out
+
+			return result, w.fail(
+				ctx,
+				"switch",
+				errors.Join(
+					paneErr,
+					oops.In("session").
+						Code("history_failed").
+						With("operation", "record_switch").
+						Wrap(err),
+				),
+			)
+		}
+	}
+
+	if paneErr != nil {
+		result.Outcome = out
+
+		return result, w.fail(ctx, "switch", paneErr)
+	}
+
+	zerolog.Ctx(ctx).Info().
+		Str("component", "session").
+		Str("operation", "switch").
+		Str("status", "ok").
+		Msg("session switched")
+
+	result.Outcome = out
+
+	return result, nil
+}
+
+func (w *Workflow) validateClientSwitchTarget(
+	ctx context.Context,
+	expected Session,
+	clientName string,
+	originSessionID string,
+	paneID string,
+) (gotmux.Session, gotmux.ClientInfo, previousSession, []gotmux.PaneInfo, error) {
+	if !gotmux.SessionID(expected.ID).Valid() {
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, lookupSessionError(
+			gotmux.ErrInvalidArgument,
+		)
+	}
+
+	if !gotmux.ClientName(clientName).Valid() {
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, oops.In("session").
+			Code("client_unavailable").
+			With("operation", "select_client").
+			Wrap(ErrInvokingClientUnavailable)
+	}
+
+	req := gotmux.ReadRequest{
+		Sessions: gotmux.PresentValue(gotmux.QueryOptions{
+			Filter:      gotmux.Format("#{==:#{session_id}," + expected.ID + "}"),
+			ExtraFields: nil,
+		}),
+		Clients: gotmux.PresentValue(gotmux.QueryOptions{
+			Filter:      "",
+			ExtraFields: []string{"session_name"},
+		}),
+	}
+
+	if paneID != "" && gotmux.PaneID(paneID).Valid() {
+		req.Panes = gotmux.PresentValue(gotmux.QueryOptions{
+			Filter: gotmux.Format(
+				"#{&&:#{==:#{session_id}," + expected.ID + "}," +
+					"#{||:#{==:#{pane_id}," + paneID + "},#{&&:#{window_active},#{pane_active}}}}",
+			),
+			ExtraFields: []string{"window_active"},
+		})
+	}
+
+	res, err := w.server.Read(ctx, req)
+	if err != nil {
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, lookupSessionError(
+			err,
+		)
+	}
+
+	if len(res.Sessions) == 0 {
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, lookupSessionError(
+			gotmux.ErrNotFound,
+		)
+	}
+
+	info := res.Sessions[0]
+	target := info.Handle()
+	identity := res.Server.Identity
 
 	socket := identity.ReportedSocket
 	if socket == "" {
@@ -209,14 +395,87 @@ func (w *Workflow) SwitchSessionOutcomeForClientTarget(
 
 	current := buildLiveSession(info, socket, identity, "")
 	if current.RuntimeKey() != expected.RuntimeKey() {
-		return out, w.fail(ctx, "switch", lookupSessionError(gotmux.ErrNotFound))
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, lookupSessionError(
+			gotmux.ErrNotFound,
+		)
 	}
 
-	if clientErr != nil {
-		return out, w.fail(ctx, "switch", clientErr)
+	client, previous, err := selectOriginClient(res.Clients, clientName, originSessionID)
+	if err != nil {
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, err
 	}
 
-	return w.switchSessionOutcomeWithClient(ctx, out, target, client, previous)
+	return target, client, previous, res.Panes, nil
+}
+
+func selectOriginClient(
+	clients []gotmux.ClientInfo,
+	clientName string,
+	originSessionID string,
+) (gotmux.ClientInfo, previousSession, error) {
+	for _, client := range clients {
+		if string(client.Name) != clientName {
+			continue
+		}
+
+		displayed, ok := client.SessionID.Get()
+		if client.Control || !ok || string(displayed) != originSessionID {
+			return gotmux.ClientInfo{}, previousSession{}, oops.In("session").
+				Code("client_unavailable").
+				With("operation", "select_client").
+				Wrap(ErrInvokingClientUnavailable)
+		}
+
+		originName, ok := client.Raw("session_name")
+		if !ok || len(originName) == 0 {
+			return gotmux.ClientInfo{}, previousSession{}, oops.In("session").
+				Code("invoking_context_failed").
+				With("operation", "resolve_invoking_session").
+				Wrap(gotmux.ErrProtocol)
+		}
+
+		return client, previousSession{Name: string(originName), ID: originSessionID}, nil
+	}
+
+	return gotmux.ClientInfo{}, previousSession{}, oops.In("session").
+		Code("client_unavailable").
+		With("operation", "select_client").
+		Wrap(ErrInvokingClientUnavailable)
+}
+
+func resolveSwitchPanes(
+	panes []gotmux.PaneInfo,
+	sessionID string,
+	sessionName string,
+	paneID string,
+) (*gotmux.PaneInfo, *gotmux.PaneInfo) {
+	var targetPane, prevPane *gotmux.PaneInfo
+
+	for i := range panes {
+		pane := &panes[i]
+
+		sid, ok := pane.SessionID.Get()
+		if !ok || string(sid) != sessionID {
+			continue
+		}
+
+		if name, hasName := pane.SessionName.Get(); hasName && sessionName != "" &&
+			name != sessionName {
+			continue
+		}
+
+		if string(pane.ID) == paneID {
+			targetPane = pane
+		}
+
+		if pane.Active {
+			if raw, has := pane.Raw("window_active"); has && strings.TrimSpace(string(raw)) == "1" {
+				prevPane = pane
+			}
+		}
+	}
+
+	return targetPane, prevPane
 }
 
 func validateLiveSwitchTarget(expected Session) error {
@@ -619,6 +878,84 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+func (w *Workflow) validatePopupSwitchRequest(
+	ctx context.Context,
+	req PopupSwitchRequest,
+) error {
+	if req.ClientName == "" || req.OriginSessionID == "" {
+		return oops.In("session").
+			Code("client_unavailable").
+			With("operation", "select_client").
+			Wrap(ErrInvokingClientUnavailable)
+	}
+
+	if err := validateLiveSwitchTarget(req.Target); err != nil {
+		return w.fail(ctx, "switch", lookupSessionError(err))
+	}
+
+	if w.server == nil {
+		return w.fail(
+			ctx,
+			"switch",
+			oops.In("session").Code("endpoint_required").Wrap(errServerRequired),
+		)
+	}
+
+	return nil
+}
+
+func (w *Workflow) runPopupClientSwitch(
+	ctx context.Context,
+	client gotmux.Client,
+	target gotmux.Session,
+	closePopup bool,
+) error {
+	batch := w.server.Batch()
+	if closePopup {
+		batch.ClosePopup(client)
+	}
+
+	batch.SwitchClient(
+		client,
+		target,
+		gotmux.SwitchOptions{ToggleReadOnly: false, PreserveEnvironment: false},
+	)
+
+	if err := batch.Run(ctx); err != nil {
+		return oops.In("session").Code("switch_failed").With("operation", "switch_client").Wrap(err)
+	}
+
+	return nil
+}
+
+func (w *Workflow) focusPopupSwitchPane(
+	ctx context.Context,
+	targetPane *gotmux.PaneInfo,
+	prevPane *gotmux.PaneInfo,
+) error {
+	batch := w.server.Batch()
+
+	if prevPane == nil || prevPane.WindowID != targetPane.WindowID {
+		if winHandle, winErr := w.server.WindowHandle(targetPane.WindowID); winErr == nil {
+			batch.SelectWindow(
+				winHandle,
+				gotmux.SelectWindowOptions{PreserveZoom: false, Last: false},
+			)
+		}
+	}
+
+	batch.SelectPane(
+		targetPane.Handle(),
+		gotmux.SelectPaneOptions{PreserveZoom: false, Last: false},
+	)
+
+	if err := batch.Run(ctx); err != nil {
+		return oops.In("session").Code("switch_failed").With("operation", "select_pane").Wrap(err)
+	}
+
+	return nil
 }
 
 func validateSessionName(name string) error {

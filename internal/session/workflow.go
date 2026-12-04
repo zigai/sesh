@@ -123,28 +123,6 @@ func (e loggedOutcomeError) Error() string       { return e.err.Error() }
 func (e loggedOutcomeError) Unwrap() error       { return e.err }
 func (e loggedOutcomeError) OutcomeLogged() bool { return true }
 
-func NewWorkflow(server *gotmux.Server, repo *store.Repository, historyPath string) *Workflow {
-	return NewWorkflowWithOptions(WorkflowOptions{
-		Server:      server,
-		Repository:  repo,
-		LeaseRoot:   "",
-		HistoryPath: historyPath,
-		Hooks: config.HookConfig{
-			Timeout:           "",
-			SessionSwitchPre:  nil,
-			SessionSwitchPost: nil,
-			SessionAttachPre:  nil,
-			SessionAttachPost: nil,
-			TmuxStartupPost:   nil,
-		},
-		HookRunner:         nil,
-		Getenv:             nil,
-		Streams:            gotmux.Streams{In: nil, Out: nil, Err: nil},
-		Source:             "",
-		DeferSwitchHistory: false,
-	})
-}
-
 func NewWorkflowWithOptions(opts WorkflowOptions) *Workflow {
 	getenv := opts.Getenv
 	if getenv == nil {

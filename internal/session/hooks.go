@@ -47,7 +47,6 @@ var (
 	ErrHookTimeoutInvalid = errors.New("invalid hook timeout")
 	ErrHookLimitExceeded  = errors.New("hook limit exceeded")
 	ErrHookCommandEmpty   = errors.New("hook command cannot be empty")
-	ErrHookExecution      = errors.New("hook execution failed")
 )
 
 type HookStatus string

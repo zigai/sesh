@@ -428,7 +428,7 @@ func (f *workflowFixture) recordedSwitch(t *testing.T, name string) int64 {
 		t.Fatalf("loading history: %v", err)
 	}
 
-	return state.GetLastSwitchIdentity(f.historyIdentity(name))
+	return state.GetLastSwitch(f.historyIdentity(name))
 }
 
 func TestWorkflow_LiveSessionLifecycle(t *testing.T) {
@@ -469,8 +469,13 @@ func TestWorkflow_LiveSessionLifecycle(t *testing.T) {
 		t.Fatalf("expected ErrSessionAlreadyExists, got %v", err)
 	}
 
-	if err := wf.RenameSession(t.Context(), "alpha-session", "beta-session"); err != nil {
-		t.Fatalf("RenameSession failed: %v", err)
+	if _, err := wf.RenameSessionTargetOutcome(
+		t.Context(),
+		"alpha-session",
+		"beta-session",
+		"",
+	); err != nil {
+		t.Fatalf("RenameSessionTargetOutcome failed: %v", err)
 	}
 
 	if _, err := fixture.server.FindSession(
@@ -487,8 +492,8 @@ func TestWorkflow_LiveSessionLifecycle(t *testing.T) {
 		t.Fatalf("FindSession for renamed session failed: %v", err)
 	}
 
-	if err := wf.KillSession(t.Context(), "beta-session", false); err != nil {
-		t.Fatalf("KillSession failed: %v", err)
+	if err := wf.KillSessionTarget(t.Context(), "beta-session", "", false); err != nil {
+		t.Fatalf("KillSessionTarget failed: %v", err)
 	}
 
 	if _, err := fixture.server.FindSession(
@@ -506,9 +511,9 @@ func TestWorkflow_RenameTargetRejectsReplacementIdentity(t *testing.T) {
 	fixture := newWorkflowFixture(t)
 	wf := fixture.workflow(nil, nil, config.HookConfig{})
 
-	err := wf.RenameSessionTarget(t.Context(), "fixture", "renamed", "$replacement")
+	_, err := wf.RenameSessionTargetOutcome(t.Context(), "fixture", "renamed", "$replacement")
 	if !errors.Is(err, session.ErrSessionReplaced) {
-		t.Fatalf("RenameSessionTarget error = %v, want ErrSessionReplaced", err)
+		t.Fatalf("RenameSessionTargetOutcome error = %v, want ErrSessionReplaced", err)
 	}
 
 	if _, err := fixture.server.FindSession(t.Context(), "fixture"); err != nil {
@@ -1166,9 +1171,9 @@ func TestWorkflow_DeleteRefusesPendingSaveBeforeMutation(t *testing.T) {
 
 	wf := fixture.workflow(nil, repo, config.HookConfig{})
 
-	_, _, err := wf.DeleteSession(t.Context(), "fixture", false)
+	_, err := wf.DeleteSessionEverywhere(t.Context(), "fixture", false)
 	if !errors.Is(err, store.ErrRecoveryRequired) {
-		t.Fatalf("DeleteSession error = %v, want ErrRecoveryRequired", err)
+		t.Fatalf("DeleteSessionEverywhere error = %v, want ErrRecoveryRequired", err)
 	}
 
 	if _, err := fixture.server.FindSession(t.Context(), target.Name); err != nil {
@@ -1666,9 +1671,9 @@ func TestWorkflow_RenamePropagatesHistoryFailure(t *testing.T) {
 		Source:      "test",
 	})
 
-	outcome, err := wf.RenameSessionOutcome(t.Context(), "rename-source", "rename-target")
+	outcome, err := wf.RenameSessionTargetOutcome(t.Context(), "rename-source", "rename-target", "")
 	if err == nil {
-		t.Fatal("RenameSessionOutcome succeeded with an unusable history path")
+		t.Fatal("RenameSessionTargetOutcome succeeded with an unusable history path")
 	}
 
 	if !outcome.Renamed {

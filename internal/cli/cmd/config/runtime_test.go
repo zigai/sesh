@@ -134,7 +134,7 @@ func TestListSharesWorkflowHistoryPath(t *testing.T) {
 		}
 
 		if _, err := session.UpdateState(t.Context(), path, func(state *session.State) {
-			state.RecordSwitchIdentity(sessions[1].SemanticIdentity())
+			state.RecordSwitch(sessions[1].SemanticIdentity())
 		}); err != nil {
 			t.Fatal(err)
 		}

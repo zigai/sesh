@@ -20,7 +20,6 @@ const (
 )
 
 const (
-	ReasonUnavailable       = "unavailable"
 	ReasonIncompatible      = "incompatible"
 	ReasonNotFound          = "not_found"
 	ReasonNotRunning        = "not_running"

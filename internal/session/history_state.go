@@ -24,11 +24,6 @@ import (
 const CurrentHistoryVersion = 3
 
 const (
-	historyVersionWithoutSessionKeys  = 1
-	historyVersionWithoutPopupHeights = 2
-)
-
-const (
 	maxHistoryFileSize     = 1 << 20
 	maxSwitchHistory       = 1024
 	maxRemoteSwitchHistory = 1024
@@ -381,17 +376,6 @@ func (e *HistoryVersionError) Unwrap() error {
 	return ErrInvalidHistoryVersion
 }
 
-func HistoryUpgradeFilter(version int) (string, bool) {
-	switch version {
-	case historyVersionWithoutSessionKeys:
-		return ".version = 3 | .sessionKeys = [] | .popupHeights = []", true
-	case historyVersionWithoutPopupHeights:
-		return ".version = 3 | .popupHeights = []", true
-	}
-
-	return "", false
-}
-
 func (s *Service) executeStateUpdate(
 	ctx context.Context,
 	dir *privatefs.Dir,
@@ -617,24 +601,25 @@ func validatePath(path string) (string, string, error) {
 }
 
 func decodeState(data []byte) (State, error) {
+	state, err := strictjson.Decode[State](data)
+	if err == nil {
+		if state.Version != CurrentHistoryVersion {
+			return State{}, &HistoryVersionError{Version: state.Version}
+		}
+
+		return state, nil
+	}
+
 	var header struct {
 		Version *int `json:"version"`
 	}
 
-	if err := json.Unmarshal(data, &header); err != nil {
-		return State{}, errors.Join(strictjson.ErrInvalid, err)
-	}
-
-	if header.Version != nil && *header.Version != CurrentHistoryVersion {
+	if headerErr := json.Unmarshal(data, &header); headerErr == nil &&
+		header.Version != nil && *header.Version != CurrentHistoryVersion {
 		return State{}, &HistoryVersionError{Version: *header.Version}
 	}
 
-	state, err := strictjson.Decode[State](data)
-	if err != nil {
-		return State{}, errors.Join(strictjson.ErrInvalid, err)
-	}
-
-	return state, nil
+	return State{}, errors.Join(strictjson.ErrInvalid, err)
 }
 
 func defaultState() *State {
@@ -704,10 +689,6 @@ func openHistoryDir(dirPath string, create bool) (*privatefs.Dir, error) {
 }
 
 func (s *State) RecordSwitch(ident Identity) {
-	s.RecordSwitchIdentity(ident)
-}
-
-func (s *State) RecordSwitchIdentity(ident Identity) {
 	if ident.Name == "" {
 		return
 	}
@@ -739,10 +720,6 @@ func (s *State) RecordSwitchIdentity(ident Identity) {
 }
 
 func (s *State) GetLastSwitch(ident Identity) int64 {
-	return s.GetLastSwitchIdentity(ident)
-}
-
-func (s *State) GetLastSwitchIdentity(ident Identity) int64 {
 	if ident.Name == "" {
 		return 0
 	}
@@ -772,7 +749,7 @@ func (s *State) RecordRemoteSwitch(ident Identity) {
 	for index := range s.RemoteSwitchHistory {
 		if s.RemoteSwitchHistory[index].Session == ident {
 			s.RemoteSwitchHistory[index].LastSwitchUnix = now
-			s.RecordSwitchIdentity(ident)
+			s.RecordSwitch(ident)
 
 			return
 		}
@@ -794,7 +771,7 @@ func (s *State) RecordRemoteSwitch(ident Identity) {
 		s.RemoteSwitchHistory = slices.Delete(s.RemoteSwitchHistory, oldest, oldest+1)
 	}
 
-	s.RecordSwitchIdentity(ident)
+	s.RecordSwitch(ident)
 }
 
 func (s *State) GetLastRemoteSwitch(ident Identity) int64 {
@@ -865,27 +842,7 @@ func (s *State) GetLastAgentView(ident Identity, paneID string) int64 {
 	return 0
 }
 
-func (s *State) LastUsedSession() string {
-	var (
-		selected  string
-		timestamp int64
-	)
-
-	for _, entry := range s.SwitchHistory {
-		if entry.LastSwitchUnix > timestamp {
-			selected = entry.Session.Name
-			timestamp = entry.LastSwitchUnix
-		}
-	}
-
-	return selected
-}
-
 func (s *State) DeleteSession(ident Identity) {
-	s.DeleteSessionIdentity(ident)
-}
-
-func (s *State) DeleteSessionIdentity(ident Identity) {
 	if ident.Name == "" {
 		return
 	}
@@ -910,10 +867,6 @@ func (s *State) DeleteSessionIdentity(ident Identity) {
 }
 
 func (s *State) RenameSession(oldIdent Identity, newIdent Identity) {
-	s.RenameSessionIdentity(oldIdent, newIdent)
-}
-
-func (s *State) RenameSessionIdentity(oldIdent Identity, newIdent Identity) {
 	if oldIdent.Name == "" || newIdent.Name == "" || oldIdent == newIdent {
 		return
 	}

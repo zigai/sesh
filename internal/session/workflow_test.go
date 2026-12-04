@@ -31,7 +31,7 @@ func TestWorkflow_CreateValidation(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	wf := session.NewWorkflow(nil, nil, "")
+	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{})
 
 	invalid := []string{
 		"",
@@ -77,13 +77,14 @@ func TestWorkflow_RenameValidation(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	wf := session.NewWorkflow(nil, nil, "")
+	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{})
 
 	for _, name := range []string{"", "invalid:name", "$3", "line\nbreak"} {
-		if _, err := wf.RenameSessionOutcome(
+		if _, err := wf.RenameSessionTargetOutcome(
 			ctx,
 			"old",
 			name,
+			"",
 		); !errors.Is(
 			err,
 			session.ErrInvalidSessionName,
@@ -97,7 +98,7 @@ func TestWorkflow_EnterValidation(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	wf := session.NewWorkflow(nil, nil, "")
+	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{})
 
 	if _, err := wf.EnterOrCreateSession(
 		ctx,
@@ -115,7 +116,7 @@ func TestWorkflow_RequiresEndpointBeforeTmuxWork(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	wf := session.NewWorkflow(nil, nil, "")
+	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{})
 
 	operations := map[string]func() error{
 		"create": func() error {
@@ -129,7 +130,9 @@ func TestWorkflow_RequiresEndpointBeforeTmuxWork(t *testing.T) {
 			return wrapWorkflowCall("enter", err)
 		},
 		"switch": func() error {
-			return wrapWorkflowCall("switch", wf.SwitchSession(ctx, "dev"))
+			_, err := wf.SwitchSessionOutcome(ctx, "dev")
+
+			return wrapWorkflowCall("switch", err)
 		},
 		"attach": func() error {
 			_, err := wf.AttachSession(ctx, "dev")
@@ -137,10 +140,12 @@ func TestWorkflow_RequiresEndpointBeforeTmuxWork(t *testing.T) {
 			return wrapWorkflowCall("attach", err)
 		},
 		"rename": func() error {
-			return wrapWorkflowCall("rename", wf.RenameSession(ctx, "dev", "renamed"))
+			_, err := wf.RenameSessionTargetOutcome(ctx, "dev", "renamed", "")
+
+			return wrapWorkflowCall("rename", err)
 		},
 		"kill": func() error {
-			return wrapWorkflowCall("kill", wf.KillSession(ctx, "dev", false))
+			return wrapWorkflowCall("kill", wf.KillSessionTarget(ctx, "dev", "", false))
 		},
 		"delete": func() error {
 			_, err := wf.DeleteSessionEverywhere(ctx, "dev", false)

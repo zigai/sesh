@@ -38,12 +38,6 @@ type deleteLiveTarget struct {
 	serverPID int
 }
 
-func (w *Workflow) DeleteSession(ctx context.Context, name string, force bool) (bool, bool, error) {
-	out, err := w.DeleteSessionEverywhere(ctx, name, force)
-
-	return out.LiveKilled, out.SavedDeleted, err
-}
-
 func (w *Workflow) DeleteSavedSessionTarget(
 	ctx context.Context,
 	generationID string, sessionID string,

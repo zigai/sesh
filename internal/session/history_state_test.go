@@ -416,7 +416,7 @@ func TestStatePrunesOldestSwitchWhenExceedingBound(t *testing.T) {
 	st := &State{}
 
 	for i := range maxSwitchHistory + 5 {
-		st.RecordSwitchIdentity(Identity{
+		st.RecordSwitch(Identity{
 			Name: "session-" + strconv.Itoa(i),
 		})
 	}
@@ -643,13 +643,13 @@ func TestCrossSocketSameNameIsolation(t *testing.T) {
 	first := Identity{Socket: "/tmp/tmux-1000/one", Name: "shared"}
 	second := Identity{Socket: "/tmp/tmux-1000/two", Name: "shared"}
 
-	st.RecordSwitchIdentity(first)
+	st.RecordSwitch(first)
 
-	if st.GetLastSwitchIdentity(first) == 0 {
+	if st.GetLastSwitch(first) == 0 {
 		t.Fatal("recorded switch for first socket not found")
 	}
 
-	if st.GetLastSwitchIdentity(second) != 0 {
+	if st.GetLastSwitch(second) != 0 {
 		t.Fatal("switch on first socket bled into second socket")
 	}
 
@@ -660,24 +660,24 @@ func TestCrossSocketSameNameIsolation(t *testing.T) {
 
 	st.DeleteSession(localDefault)
 
-	if st.GetLastSwitchIdentity(first) == 0 {
+	if st.GetLastSwitch(first) == 0 {
 		t.Fatal("DeleteSession(localDefault) cross-deleted socket-bound session")
 	}
 
 	st.RenameSession(localDefault, Identity{Name: "renamed"})
 
-	if st.GetLastSwitchIdentity(first) == 0 {
+	if st.GetLastSwitch(first) == 0 {
 		t.Fatal("RenameSession(localDefault) cross-renamed socket-bound session")
 	}
 
 	st.RenameSession(first, Identity{Socket: "/tmp/tmux-1000/one", Name: "renamed"})
 
-	if st.GetLastSwitchIdentity(first) != 0 {
+	if st.GetLastSwitch(first) != 0 {
 		t.Fatal("old socket identity still present after rename")
 	}
 
 	renamed := Identity{Socket: "/tmp/tmux-1000/one", Name: "renamed"}
-	if st.GetLastSwitchIdentity(renamed) == 0 {
+	if st.GetLastSwitch(renamed) == 0 {
 		t.Fatal("renamed socket identity not found")
 	}
 }
@@ -889,7 +889,7 @@ func TestStateRenameMovesAndDeleteKeepsSessionKeys(t *testing.T) {
 
 	renamed := live
 	renamed.Name = "site"
-	st.RenameSessionIdentity(live, renamed)
+	st.RenameSession(live, renamed)
 
 	if key, ok := st.SessionKey(
 		Identity{Origin: string(OriginLocal), Name: "site"},
@@ -902,7 +902,7 @@ func TestStateRenameMovesAndDeleteKeepsSessionKeys(t *testing.T) {
 		t.Fatal("old name kept its key after rename")
 	}
 
-	st.DeleteSessionIdentity(
+	st.DeleteSession(
 		Identity{Origin: string(OriginLocal), RepositorySource: "default", Name: "site"},
 	)
 
@@ -927,7 +927,7 @@ func TestStateRenameOntoKeyedNameKeepsRenamedKey(t *testing.T) {
 		{Session: Identity{Origin: string(OriginLocal), Name: "site"}, Key: "s"},
 	}}
 
-	st.RenameSessionIdentity(
+	st.RenameSession(
 		Identity{Origin: string(OriginLocal), Name: "blog"},
 		Identity{Origin: string(OriginLocal), Name: "site"},
 	)

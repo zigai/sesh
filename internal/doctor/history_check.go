@@ -69,7 +69,7 @@ func (s *Service) checkHistory() Result {
 		).withReason(ReasonCorrupt).
 			withCommand(moveAside)
 	case errors.Is(loadErr, session.ErrInvalidHistoryVersion):
-		return incompatibleHistory(path, loadErr, moveAside)
+		return incompatibleHistory(loadErr, moveAside)
 	default:
 		return newResult(CheckHistoryFile, StatusFail, "Cannot load: "+loadErr.Error()).
 			withReason(ReasonInspectionFailed).
@@ -77,7 +77,7 @@ func (s *Service) checkHistory() Result {
 	}
 }
 
-func incompatibleHistory(path string, loadErr error, moveAside string) Result {
+func incompatibleHistory(loadErr error, moveAside string) Result {
 	versionErr, ok := errors.AsType[*session.HistoryVersionError](loadErr)
 	if !ok {
 		return newResult(
@@ -88,40 +88,13 @@ func incompatibleHistory(path string, loadErr error, moveAside string) Result {
 			withCommand(moveAside)
 	}
 
-	filter, ok := session.HistoryUpgradeFilter(versionErr.Version)
-	if !ok {
-		return newResult(
-			CheckHistoryFile,
-			StatusFail,
-			fmt.Sprintf("Has unsupported schema version %d", versionErr.Version),
-		).
-			withReason(ReasonIncompatible).
-			withCommand(moveAside)
-	}
-
-	file, temp := shellPath(path), shellPath(path+".tmp")
-
 	return newResult(
 		CheckHistoryFile,
 		StatusFail,
-		fmt.Sprintf(
-			"Has schema version %d; convert it to version %d",
-			versionErr.Version,
-			session.CurrentHistoryVersion,
-		),
+		fmt.Sprintf("Has unsupported schema version %d", versionErr.Version),
 	).
 		withReason(ReasonIncompatible).
-		withCommand(
-			fmt.Sprintf(
-				"jq %s %s > %s && chmod 600 %s && mv %s %s",
-				shellArg(filter),
-				file,
-				temp,
-				temp,
-				temp,
-				file,
-			),
-		)
+		withCommand(moveAside)
 }
 
 func (s *Service) unsafeHistory() Result {

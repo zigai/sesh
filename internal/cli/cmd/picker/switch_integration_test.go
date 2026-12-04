@@ -224,7 +224,7 @@ func TestPopupHandoffSwitchesOnlyOpeningClientAfterPopupSelection(t *testing.T) 
 		Socket: server.Endpoint().SocketPath,
 		Name:   "mobile-target",
 	}
-	if st.GetLastSwitchIdentity(switched) == 0 {
+	if st.GetLastSwitch(switched) == 0 {
 		t.Fatal("popup handoff did not record the switch in history")
 	}
 

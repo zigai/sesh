@@ -93,10 +93,6 @@ type Session struct {
 	Agents                 []AgentSession  `json:"agents,omitempty"`
 }
 
-type SavedSession struct {
-	Name string
-}
-
 type AgentSummary struct {
 	TmuxServerSocket  string
 	TmuxSessionID     string

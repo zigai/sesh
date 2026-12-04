@@ -9,26 +9,6 @@ import (
 	"github.com/samber/oops"
 )
 
-func (w *Workflow) RenameSession(ctx context.Context, oldName string, newName string) error {
-	return w.RenameSessionTarget(ctx, oldName, newName, "")
-}
-
-func (w *Workflow) RenameSessionTarget(
-	ctx context.Context,
-	oldName string, newName string, expectedSessionID string,
-) error {
-	_, err := w.RenameSessionTargetOutcome(ctx, oldName, newName, expectedSessionID)
-
-	return err
-}
-
-func (w *Workflow) RenameSessionOutcome(
-	ctx context.Context,
-	oldName string, newName string,
-) (RenameOutcome, error) {
-	return w.RenameSessionTargetOutcome(ctx, oldName, newName, "")
-}
-
 func (w *Workflow) RenameSessionTargetOutcome(
 	ctx context.Context,
 	oldName string,
@@ -132,10 +112,6 @@ func (w *Workflow) renameHistory(ctx context.Context, oldName string, newName st
 	})
 
 	return err
-}
-
-func (w *Workflow) KillSession(ctx context.Context, name string, force bool) error {
-	return w.KillSessionTarget(ctx, name, "", force)
 }
 
 func (w *Workflow) KillSessionTarget(
