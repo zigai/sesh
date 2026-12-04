@@ -191,6 +191,7 @@ func parseLogsOptions(cmd *cobra.Command) (logview.Options, error) {
 		Color:     colorEnabled,
 		Verbose:   getBoolFlag(cmd, "verbose"),
 		Relative:  getBoolFlag(cmd, "relative"),
+		Width:     clibase.CommandOutputWidth(cmd),
 		Lines:     defaultLogLines,
 		Level:     zerolog.NoLevel,
 		HasLevel:  false,

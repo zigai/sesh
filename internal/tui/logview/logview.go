@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 
@@ -51,6 +52,7 @@ type Options struct {
 	Color     bool
 	Verbose   bool
 	Relative  bool
+	Width     int
 	Lines     int
 	Level     zerolog.Level
 	HasLevel  bool
@@ -78,6 +80,7 @@ type Styles struct {
 	verbose   bool
 	relative  bool
 	shortTime bool
+	width     int
 	now       time.Time
 }
 
@@ -87,6 +90,13 @@ type LogStreamWriter struct {
 	options     Options
 	styles      Styles
 	lineNumber  int
+}
+
+type logLineWrapper struct {
+	builder      strings.Builder
+	continuation string
+	available    int
+	lineWidth    int
 }
 
 func (o Options) toLoggingFilter() logging.FilterOptions {
@@ -199,25 +209,27 @@ func RenderLogLine(line []byte, styles Styles) (string, error) {
 
 	fields := renderLogFields(record, styles)
 
-	sections := []string{
-		styles.timestamp.Render(paddedTimestamp),
-		styledLevel,
-		styledComponent,
-		message,
+	prefix := styles.timestamp.Render(paddedTimestamp) + " " + styledLevel + " "
+
+	content := prefix + styledComponent + " " + message
+	if len(fields) > 0 {
+		content += " " + strings.Join(fields, " ")
 	}
 
-	content := strings.Join(sections, " ")
-	if fields == "" {
+	if styles.width <= 0 || lipgloss.Width(content) <= styles.width {
 		return content, nil
 	}
 
-	return content + " " + fields, nil
+	tokens := append([]string{styledComponent}, strings.Fields(message)...)
+
+	return wrapLogLine(prefix, append(tokens, fields...), styles.width), nil
 }
 
 func NewLogStyles(color bool, extra ...any) Styles {
 	var (
 		isVerbose  bool
 		isRelative bool
+		width      int
 	)
 
 	now := time.Now().UTC()
@@ -229,10 +241,12 @@ func NewLogStyles(color bool, extra ...any) Styles {
 		case Options:
 			isVerbose = v.Verbose
 			isRelative = v.Relative
+			width = v.Width
 		case *Options:
 			if v != nil {
 				isVerbose = v.Verbose
 				isRelative = v.Relative
+				width = v.Width
 			}
 		}
 	}
@@ -254,6 +268,7 @@ func NewLogStyles(color bool, extra ...any) Styles {
 			verbose:   isVerbose,
 			relative:  isRelative,
 			shortTime: false,
+			width:     width,
 			now:       now,
 		}
 	}
@@ -274,6 +289,7 @@ func NewLogStyles(color bool, extra ...any) Styles {
 		verbose:   isVerbose,
 		relative:  isRelative,
 		shortTime: false,
+		width:     width,
 		now:       now,
 	}
 }
@@ -613,7 +629,7 @@ func formatRelativeTime(t time.Time, now time.Time) string {
 	}
 }
 
-func renderLogFields(record map[string]any, styles Styles) string {
+func renderLogFields(record map[string]any, styles Styles) []string {
 	keys := orderedLogFieldKeys(record)
 
 	fields := make([]string, 0, len(keys))
@@ -663,7 +679,7 @@ func renderLogFields(record map[string]any, styles Styles) string {
 		fields = append(fields, styles.fieldKey.Render(displayKey)+eq+valStyle.Render(displayVal))
 	}
 
-	return strings.Join(fields, " ")
+	return fields
 }
 
 func orderedLogFieldKeys(record map[string]any) []string {
@@ -828,4 +844,86 @@ func parseRecordTime(value string) (time.Time, error) {
 	}
 
 	return t, nil
+}
+
+func wrapLogLine(prefix string, tokens []string, width int) string {
+	indent := lipgloss.Width(prefix)
+
+	available := width - indent
+	if available < 1 {
+		return prefix + strings.Join(tokens, " ")
+	}
+
+	wrapper := &logLineWrapper{
+		builder:      strings.Builder{},
+		continuation: "\n" + strings.Repeat(" ", indent),
+		available:    available,
+		lineWidth:    0,
+	}
+	wrapper.builder.WriteString(prefix)
+
+	for _, token := range tokens {
+		if lipgloss.Width(token) <= available {
+			wrapper.place(token)
+
+			continue
+		}
+
+		wrapper.breakLine()
+
+		for word := range strings.SplitSeq(token, " ") {
+			wrapper.placeWord(word)
+		}
+	}
+
+	return wrapper.builder.String()
+}
+
+func (w *logLineWrapper) place(token string) {
+	tokenWidth := lipgloss.Width(token)
+
+	if w.lineWidth > 0 && w.lineWidth+1+tokenWidth > w.available {
+		w.breakLine()
+	}
+
+	if w.lineWidth > 0 {
+		w.builder.WriteString(" ")
+
+		w.lineWidth++
+	}
+
+	w.builder.WriteString(token)
+
+	w.lineWidth += tokenWidth
+}
+
+func (w *logLineWrapper) placeWord(word string) {
+	if lipgloss.Width(word) <= w.available {
+		w.place(word)
+
+		return
+	}
+
+	w.breakLine()
+
+	pieces := strings.Split(ansi.Hardwrap(word, w.available, false), "\n")
+	for i, piece := range pieces {
+		if i > 0 {
+			w.builder.WriteString(w.continuation)
+		}
+
+		w.builder.WriteString(piece)
+	}
+
+	w.lineWidth = lipgloss.Width(pieces[len(pieces)-1])
+}
+
+func (w *logLineWrapper) breakLine() {
+	if w.lineWidth == 0 {
+		return
+	}
+
+	w.builder.WriteString(w.continuation)
+
+	w.lineWidth = 0
 }

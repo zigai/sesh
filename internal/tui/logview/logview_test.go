@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zigai/sesh/internal/logging"
 )
@@ -367,6 +368,90 @@ func TestLogStylesStatusHighlighting(t *testing.T) {
 	wantDegraded := styles.warn.Render("degraded")
 	if !strings.Contains(rendered, wantDegraded) {
 		t.Errorf("rendered output missing warn-styled degraded: %s", rendered)
+	}
+}
+
+const degradedDependencyRecord = `{"time":"2026-08-06T14:48:04Z","level":"warn","component":"tui",` +
+	`"message":"tui dependency degraded","operation":"load_origin_sessions","status":"degraded",` +
+	`"reason":"dependency_unavailable","error_domain":"cli",` +
+	`"error_step":"resolve_invoking_picker_session","error":"tmux: Server.CurrentFrom: not inside tmux"}` + "\n"
+
+func TestLogRendererWrapsBetweenFieldsWithHangingIndent(t *testing.T) {
+	rendered, err := RenderLogLine(
+		[]byte(degradedDependencyRecord),
+		NewLogStyles(false, Options{Width: 80}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	indent := strings.Repeat(" ", 26)
+	want := "2026-08-06 14:48:04 WARN  tui: tui dependency degraded\n" +
+		indent + "operation=load_origin_sessions status=degraded\n" +
+		indent + "reason=dependency_unavailable error_domain=cli\n" +
+		indent + "error_step=resolve_invoking_picker_session\n" +
+		indent + `error="tmux: Server.CurrentFrom: not inside tmux"`
+
+	if rendered != want {
+		t.Fatalf("rendered =\n%s\nwant\n%s", rendered, want)
+	}
+}
+
+func TestLogRendererKeepsRecordOnOneLineWhenItFitsOrWidthIsUnknown(t *testing.T) {
+	want := "2026-08-06 14:48:04 WARN  tui: tui dependency degraded operation=load_origin_sessions " +
+		"status=degraded reason=dependency_unavailable error_domain=cli " +
+		`error_step=resolve_invoking_picker_session error="tmux: Server.CurrentFrom: not inside tmux"`
+
+	for _, width := range []int{0, len(want)} {
+		rendered, err := RenderLogLine(
+			[]byte(degradedDependencyRecord),
+			NewLogStyles(false, Options{Width: width}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if rendered != want {
+			t.Fatalf("width %d: rendered = %q, want %q", width, rendered, want)
+		}
+	}
+}
+
+func TestLogRendererSplitsTooWideFieldsWithinStyledWidth(t *testing.T) {
+	const width = 50
+
+	rendered, err := RenderLogLine(
+		[]byte(degradedDependencyRecord),
+		NewLogStyles(true, Options{Width: width}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(ansi.Strip(rendered), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("rendered = %q, want wrapped lines", rendered)
+	}
+
+	for i, line := range lines {
+		if lipgloss.Width(line) > width {
+			t.Errorf(
+				"line %d is %d cells wide, want at most %d: %q",
+				i,
+				lipgloss.Width(line),
+				width,
+				line,
+			)
+		}
+
+		if i > 0 && (!strings.HasPrefix(line, strings.Repeat(" ", 26)) || line[26] == ' ') {
+			t.Errorf("line %d = %q, want text starting at column 26", i, line)
+		}
+	}
+
+	joined := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+	if !strings.Contains(joined, `error="tmux: Server.CurrentFrom: not inside tmux"`) {
+		t.Errorf("wrapped output lost words of the error value: %q", joined)
 	}
 }
 
