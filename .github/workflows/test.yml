@@ -64,7 +64,7 @@ jobs:
       - name: Restore test timings
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/test-timings.txt
+          path: ~/test-timings.txt
           key: test-timings-linux-${{ github.run_id }}
           restore-keys: test-timings-linux-
       - name: Select this shard's packages
@@ -72,7 +72,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           go list -tags=integration ./... >"$RUNNER_TEMP/packages.txt"
-          sh .github/scripts/test-shard.sh "$RUNNER_TEMP/test-timings.txt" "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
+          sh .github/scripts/test-shard.sh "$HOME/test-timings.txt" "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
       - name: Restore pinned tmux
         id: tmux
         uses: actions/cache@v4
@@ -115,34 +115,6 @@ jobs:
           path: ${{ runner.temp }}/shard-timings.txt
           retention-days: 1
 
-  test-timings-linux:
-    needs: test-linux
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-      - name: Restore test timings
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/test-timings.txt
-          key: test-timings-linux-${{ github.run_id }}
-          restore-keys: test-timings-linux-
-      - name: Download shard timings
-        uses: actions/download-artifact@v8
-        with:
-          pattern: test-timings-linux-*
-          path: ${{ runner.temp }}/shards
-      - name: Merge shard timings
-        run: |
-          sh .github/scripts/test-timings.sh merge "$RUNNER_TEMP/test-timings.txt" "$RUNNER_TEMP"/shards/*/shard-timings.txt >"$RUNNER_TEMP/merged.txt"
-          mv "$RUNNER_TEMP/merged.txt" "$RUNNER_TEMP/test-timings.txt"
-      - name: Save test timings
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/test-timings.txt
-          key: test-timings-linux-${{ github.run_id }}-${{ github.run_attempt }}
-
   test-macos:
     strategy:
       fail-fast: false
@@ -163,7 +135,7 @@ jobs:
       - name: Restore test timings
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/test-timings.txt
+          path: ~/test-timings.txt
           key: test-timings-macos-${{ github.run_id }}
           restore-keys: test-timings-macos-
       - name: Select this shard's packages
@@ -171,7 +143,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           go list -tags=integration ./... >"$RUNNER_TEMP/packages.txt"
-          sh .github/scripts/test-shard.sh "$RUNNER_TEMP/test-timings.txt" "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
+          sh .github/scripts/test-shard.sh "$HOME/test-timings.txt" "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
       - name: Restore pinned tmux
         id: tmux
         uses: actions/cache@v4
@@ -220,30 +192,35 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: ./sesh --version && ./sesh --help
 
-  test-timings-macos:
-    needs: test-macos
+  test-timings:
+    needs: [test-linux, test-macos]
     if: ${{ !cancelled() }}
-    runs-on: macos-latest
+    strategy:
+      matrix:
+        os: [linux, macos]
+    # macOS runners are scarce, so both merges run on Linux and share the
+    # cache with macOS through the same unexpanded path.
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - name: Restore test timings
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/test-timings.txt
-          key: test-timings-macos-${{ github.run_id }}
-          restore-keys: test-timings-macos-
+          path: ~/test-timings.txt
+          key: test-timings-${{ matrix.os }}-${{ github.run_id }}
+          restore-keys: test-timings-${{ matrix.os }}-
       - name: Download shard timings
         uses: actions/download-artifact@v8
         with:
-          pattern: test-timings-macos-*
+          pattern: test-timings-${{ matrix.os }}-*
           path: ${{ runner.temp }}/shards
       - name: Merge shard timings
         run: |
-          sh .github/scripts/test-timings.sh merge "$RUNNER_TEMP/test-timings.txt" "$RUNNER_TEMP"/shards/*/shard-timings.txt >"$RUNNER_TEMP/merged.txt"
-          mv "$RUNNER_TEMP/merged.txt" "$RUNNER_TEMP/test-timings.txt"
+          sh .github/scripts/test-timings.sh merge "$HOME/test-timings.txt" "$RUNNER_TEMP"/shards/*/shard-timings.txt >"$RUNNER_TEMP/merged.txt"
+          mv "$RUNNER_TEMP/merged.txt" "$HOME/test-timings.txt"
       - name: Save test timings
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/test-timings.txt
-          key: test-timings-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ~/test-timings.txt
+          key: test-timings-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
