@@ -980,8 +980,7 @@ func (m *Model) handleModelMessage(msg tea.Msg) func() (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		return func() (tea.Model, tea.Cmd) {
-			m.width = msg.Width
-			m.height = msg.Height
+			m.handleWindowSize(msg)
 
 			return m, nil
 		}
@@ -1103,6 +1102,15 @@ func (m *Model) handleResultMessage(msg tea.Msg) func() (tea.Model, tea.Cmd) {
 	default:
 		return nil
 	}
+}
+
+func (m *Model) handleWindowSize(msg tea.WindowSizeMsg) {
+	if msg.Height > m.height && m.listViewportPolicy == listViewportFollowSelection {
+		m.listTop = max(m.listTop-(msg.Height-m.height), 0)
+	}
+
+	m.width = msg.Width
+	m.height = msg.Height
 }
 
 func (m *Model) handlePopupStartupDeadline() (tea.Model, tea.Cmd) {

@@ -1133,6 +1133,157 @@ func TestTallSelectedAgentGroupStartsAtItsParent(t *testing.T) {
 	}
 }
 
+func TestVisibleAgentRowsDoNotScrollIntoEmptySessionsToSkipOrphan(t *testing.T) {
+	model := newTestModel()
+	model.displayMode = displayModeAgents
+	model.filtered = []session.Session{
+		{Name: "busy", Agents: append(threeAgentsForTest(), threeAgentsForTest()...)},
+		{Name: "middle", Agents: []session.AgentSession{{Harness: "pi"}}},
+		{Name: "current", Agents: []session.AgentSession{{Harness: "claude"}}},
+		{Name: "empty-1"},
+		{Name: "empty-2"},
+		{Name: "empty-3"},
+		{Name: "empty-4"},
+		{Name: "empty-5"},
+	}
+	model.cursor = 2
+	model.agentCursor = 0
+
+	rows := model.visibleListRows(8)
+	if len(rows) != 8 {
+		t.Fatalf("visible row count = %d, want 8", len(rows))
+	}
+
+	for _, row := range rows {
+		if row.isSeparator() || row.sessionIndex >= 3 {
+			t.Fatalf("visible rows pulled empty sessions into viewport: %#v", rows)
+		}
+	}
+
+	wantSelected := popupListRow{sessionIndex: 2, agentIndex: 0}
+	if !rows[len(rows)-1].equal(wantSelected) {
+		t.Fatalf(
+			"last visible row = %#v, want selected current agent %#v",
+			rows[len(rows)-1],
+			wantSelected,
+		)
+	}
+}
+
+func TestVisibleAgentRowsPullBackToTopWhenCurrentSessionMovesAboveSeparator(t *testing.T) {
+	model := newTestModel()
+	model.displayMode = displayModeAgents
+	model.initialAgentSelectionPending = true
+	model.sessions = []session.Session{
+		{ID: "$1", Name: "first", Agents: threeAgentsForTest()},
+		{ID: "$2", Name: "second", Agents: threeAgentsForTest()},
+		{ID: "$3", Name: "empty-1"},
+		{ID: "$4", Name: "empty-2"},
+		{ID: "$5", Name: "empty-3"},
+		{ID: "$6", Name: "empty-4"},
+		{ID: "$7", Name: "empty-5"},
+		{ID: "$8", Name: "current", Current: true},
+	}
+	model.refreshDisplaySessions()
+	model.filterSessions()
+	model.restoreSelectedSession(emptySessionIdentity())
+
+	initialRows := model.visibleListRows(10)
+	if len(initialRows) != 10 || model.listTop == 0 {
+		t.Fatalf(
+			"initial viewport top = %d (rows=%d), want scrolled down to empty current session",
+			model.listTop,
+			len(initialRows),
+		)
+	}
+
+	model.applyAgentSummaries([]session.AgentSummary{
+		{TmuxSessionID: "$1", TmuxSessionName: "first", Total: 3, Agents: threeAgentsForTest()},
+		{TmuxSessionID: "$2", TmuxSessionName: "second", Total: 3, Agents: threeAgentsForTest()},
+		{
+			TmuxSessionID:   "$8",
+			TmuxSessionName: "current",
+			Total:           1,
+			Agents:          []session.AgentSession{{Harness: "claude", PaneID: "%8"}},
+		},
+	})
+
+	rows := model.visibleListRows(10)
+	if len(rows) != 10 {
+		t.Fatalf("visible row count = %d, want 10", len(rows))
+	}
+
+	if model.listTop != 0 {
+		t.Fatalf("listTop after current session gained agent = %d, want 0", model.listTop)
+	}
+
+	if rows[0] != (popupListRow{sessionIndex: 0, agentIndex: parentAgentIndex}) {
+		t.Fatalf("first visible row = %#v, want first session heading", rows[0])
+	}
+
+	wantSelected := model.selectedListRow()
+	if !rows[len(rows)-1].equal(wantSelected) {
+		t.Fatalf("last visible row = %#v, want current agent %#v", rows[len(rows)-1], wantSelected)
+	}
+}
+
+func TestVisibleAgentRowsPullUpToParentHeadingWhenSelectionStillFits(t *testing.T) {
+	model := newTestModel()
+	model.displayMode = displayModeAgents
+	model.filtered = []session.Session{
+		{
+			Name:   "first",
+			Agents: []session.AgentSession{{Harness: "pi"}, {Harness: testSupportHarnessCodex}},
+		},
+		{
+			Name:   "second",
+			Agents: []session.AgentSession{{Harness: "claude"}, {Harness: "grok"}},
+		},
+		{Name: "third", Agents: []session.AgentSession{{Harness: "pi"}}},
+	}
+	model.listTop = 2
+	model.cursor = 1
+	model.agentCursor = 1
+
+	rows := model.visibleListRows(6)
+	if len(rows) != 6 {
+		t.Fatalf("visible row count = %d, want 6", len(rows))
+	}
+
+	wantFirst := popupListRow{sessionIndex: 0, agentIndex: parentAgentIndex}
+	if model.listTop != 0 || rows[0] != wantFirst {
+		t.Fatalf("listTop/first row = %d/%#v, want 0/first heading", model.listTop, rows[0])
+	}
+}
+
+func TestMouseScrollIntoEmptySessionsRemainsPreservedWhenAgentsFit(t *testing.T) {
+	model := newTestModel()
+	model.displayMode = displayModeAgents
+	model.width = 80
+	model.height = 10
+	model.filtered = []session.Session{
+		{Name: "first", Agents: []session.AgentSession{{Harness: "pi"}}},
+		{Name: "second", Agents: []session.AgentSession{{Harness: "claude"}}},
+		{Name: "empty-1"},
+		{Name: "empty-2"},
+		{Name: "empty-3"},
+		{Name: "empty-4"},
+	}
+	model.cursor = 1
+	model.agentCursor = 0
+
+	if !model.scrollListBy(3) {
+		t.Fatal("scrollListBy() = false, want visual scroll into empty sessions")
+	}
+
+	height := model.popupMouseLayout().layout.listHeight
+
+	rows := model.visibleListRows(height)
+	if model.listTop == 0 {
+		t.Fatalf("mouse scroll snapped back to top: rows=%#v", rows)
+	}
+}
+
 func TestAgentsModeRegularSessionsSeparatorAndSwitch(t *testing.T) {
 	model := newTestModel()
 	model.mode = modePopup

@@ -228,16 +228,47 @@ func (m *Model) visibleListStart(rows []popupListRow, height int) int {
 		return min(max(start, 0), maxTop)
 	}
 
-	groupStart, groupEnd := selectedListRange(rows, m.selectedListRow())
+	selected := m.selectedListRow()
+	groupStart, groupEnd := selectedListRange(rows, selected)
+	agentEnd := m.agentSectionEnd(rows)
+
+	if agentEnd > 0 && groupEnd > 0 && groupEnd <= agentEnd {
+		start = min(start, max(agentEnd-height, 0))
+	}
+
 	if groupStart >= 0 {
 		start = alignListStartToGroup(start, height, groupStart, groupEnd)
 	}
 
-	start = alignListStartToSelection(rows, start, height, m.selectedListRow())
+	start = alignListStartToSelection(rows, start, height, selected)
 
-	start = alignListStartToParent(rows, start, m.cursor, maxTop)
+	parentMaxTop := maxTop
+	if m.displayMode == displayModeAgents {
+		parentMaxTop = max(agentEnd-height, 0)
+	}
+
+	start = alignListStartToParent(rows, start, height, groupEnd, m.cursor, parentMaxTop)
 
 	return min(max(start, 0), maxTop)
+}
+
+func (m *Model) agentSectionEnd(rows []popupListRow) int {
+	if m.displayMode != displayModeAgents {
+		return len(rows)
+	}
+
+	for index, row := range rows {
+		if row.isSeparator() {
+			return index
+		}
+
+		if row.sessionIndex >= 0 && row.sessionIndex < len(m.filtered) &&
+			len(m.filtered[row.sessionIndex].Agents) == 0 {
+			return index
+		}
+	}
+
+	return len(rows)
 }
 
 func alignListStartToSelection(
@@ -281,10 +312,22 @@ func selectedListRange(rows []popupListRow, selected popupListRow) (int, int) {
 	return selectedGroupRange(rows, selected.sessionIndex)
 }
 
-func alignListStartToParent(rows []popupListRow, start int, selectedSession int, maxTop int) int {
+func alignListStartToParent(
+	rows []popupListRow,
+	start int,
+	height int,
+	groupEnd int,
+	selectedSession int,
+	maxTop int,
+) int {
 	if start < 0 || start >= len(rows) || !rows[start].isAgent() ||
 		rows[start].sessionIndex == selectedSession {
 		return start
+	}
+
+	if parent := parentRowIndex(rows, start); parent >= 0 &&
+		groupEnd > 0 && groupEnd <= parent+height {
+		return parent
 	}
 
 	for index := start + 1; index < len(rows) && index <= maxTop; index++ {
@@ -294,6 +337,22 @@ func alignListStartToParent(rows []popupListRow, start int, selectedSession int,
 	}
 
 	return start
+}
+
+func parentRowIndex(rows []popupListRow, start int) int {
+	sessionIndex := rows[start].sessionIndex
+
+	for index := start - 1; index >= 0; index-- {
+		if rows[index].sessionIndex != sessionIndex {
+			return -1
+		}
+
+		if !rows[index].isAgent() {
+			return index
+		}
+	}
+
+	return -1
 }
 
 func alignListStartToGroup(start int, height int, groupStart int, groupEnd int) int {

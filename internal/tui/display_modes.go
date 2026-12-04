@@ -102,6 +102,7 @@ func (m *Model) cycleDisplayMode() bool {
 
 	m.initialAgentSelectionPending = false
 	m.listViewportPolicy = listViewportFollowSelection
+	m.listTop = 0
 	m.clearSessionFocus()
 
 	previousMode := m.displayMode
@@ -375,6 +376,10 @@ func (m *Model) restoreCurrentSession() bool {
 	m.cursor = currentIndex
 	m.restoreCurrentAgent(m.filtered[currentIndex])
 
+	if m.listViewportPolicy == listViewportFollowSelection {
+		m.listTop = 0
+	}
+
 	return true
 }
 
@@ -414,6 +419,10 @@ func (m *Model) settleInitialAgentSelection() {
 
 	if m.agentCursor == parentAgentIndex {
 		m.restoreCurrentAgent(m.filtered[currentIndex])
+	}
+
+	if m.listViewportPolicy == listViewportFollowSelection {
+		m.listTop = 0
 	}
 
 	m.initialAgentSelectionPending = false
