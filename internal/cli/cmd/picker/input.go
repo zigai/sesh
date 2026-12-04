@@ -18,10 +18,11 @@ const (
 	csiUEscape               = "\x1b[27u"
 )
 
-var _ term.File = terminalInput{file: nil}
+var _ term.File = terminalInput{file: nil, beforeWait: nil}
 
 type terminalInput struct {
-	file *os.File
+	file       *os.File
+	beforeWait func()
 }
 
 func programInput(input io.Reader) io.Reader {
@@ -30,13 +31,17 @@ func programInput(input io.Reader) io.Reader {
 		return input
 	}
 
-	return terminalInput{file: file}
+	return terminalInput{file: file, beforeWait: nil}
 }
 
 func (i terminalInput) Read(data []byte) (int, error) {
 	n, err := i.file.Read(data)
 	if err != nil || n != 1 || data[0] != escByte || len(data) < len(csiUEscape) {
 		return n, err
+	}
+
+	if i.beforeWait != nil {
+		i.beforeWait()
 	}
 
 	// Bubble Tea / ultraviolet waits 50ms on a bare 0x1b byte even when tmux forwards Escape with

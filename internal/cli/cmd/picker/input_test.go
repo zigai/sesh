@@ -74,17 +74,20 @@ func TestProgramInputPreservesEscapeSequences(t *testing.T) {
 		}
 	}
 
+	splitReader := terminalInput{
+		file: slave,
+		beforeWait: func() {
+			if _, err := master.WriteString("[B"); err != nil {
+				t.Errorf("write split seq tail: %v", err)
+			}
+		},
+	}
+
 	if _, err := master.Write([]byte{escByte}); err != nil {
 		t.Fatal(err)
 	}
 
-	go func() {
-		time.Sleep(time.Millisecond)
-
-		_, _ = master.WriteString("[B")
-	}()
-
-	n, err := reader.Read(buf)
+	n, err := splitReader.Read(buf)
 	if err != nil {
 		t.Fatalf("read split seq: %v", err)
 	}
