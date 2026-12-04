@@ -24,7 +24,7 @@ const (
 	popupDetachKey        = "C-p"
 	popupPickerKey        = "C-o"
 	popupNoPrefix         = "None"
-	popupDefaultTerm      = "xterm-ghostty"
+	popupDefaultTerm      = "xterm-256color"
 	popupDirHashBytes     = 4
 	rootKeyTable          = gotmux.KeyTable("root")
 	copyModeViTable       = gotmux.KeyTable("copy-mode-vi")
@@ -544,6 +544,7 @@ func applyPopupServerOptions(ctx context.Context, popup *gotmux.Server) error {
 
 	for _, feature := range []string{
 		"*:hyperlinks",
+		"xterm-256color:RGB:extkeys:sync:cstyle:ccolour",
 		"xterm-ghostty:RGB:extkeys:sync:cstyle:ccolour",
 		"tmux-256color:RGB:cstyle:ccolour:sync",
 	} {

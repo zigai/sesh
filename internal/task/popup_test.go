@@ -40,9 +40,9 @@ func TestResolvePopupTermFallbacks(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"", "xterm-ghostty"},
-		{"tmux-256color", "xterm-ghostty"},
-		{"screen-256color", "xterm-ghostty"},
+		{"", "xterm-256color"},
+		{"tmux-256color", "xterm-256color"},
+		{"screen-256color", "xterm-256color"},
 		{"xterm-kitty", "xterm-kitty"},
 		{"xterm-ghostty", "xterm-ghostty"},
 	}

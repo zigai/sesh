@@ -560,7 +560,7 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 			"SESH_OUTER_SESSION="+string(origin.ID),
 			"SESH_OUTER_WINDOW="+liveWin1,
 			"SESH_OUTER_DIR="+workDir,
-			"SESH_OUTER_TERM=xterm-ghostty",
+			"SESH_OUTER_TERM=xterm-256color",
 		)
 
 		if err := shimCmd.Start(); err != nil {
