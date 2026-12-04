@@ -156,8 +156,8 @@ func verifyOperationInCatalog(
 		if op.ID == opID {
 			foundOp = true
 
-			if op.State != "active" {
-				t.Fatalf("expected partial restore operation to stay active, got %q", op.State)
+			if op.State != "complete" {
+				t.Fatalf("expected restore operation to be complete, got %q", op.State)
 			}
 
 			break

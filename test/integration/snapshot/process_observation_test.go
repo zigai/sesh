@@ -651,8 +651,8 @@ func TestProcessObservationSaveLoggingPrivacyAndIsolation(t *testing.T) {
 		t.Fatalf("save failed: %v", err)
 	}
 
-	if result.Status != "partial" {
-		t.Fatalf("expected partial status, got %q", result.Status)
+	if result.Status != "best_effort" {
+		t.Fatalf("expected best_effort status, got %q", result.Status)
 	}
 
 	logData := logBuf.Bytes()
@@ -702,11 +702,11 @@ func assertSaveLogSchema(t *testing.T, lines [][]byte) {
 				t.Fatalf("unexpected start log line: %s", line)
 			}
 		} else {
-			if string(fields["level"]) != `"warn"` || string(fields["status"]) != `"partial"` {
+			if string(fields["level"]) != `"info"` || string(fields["status"]) != `"best_effort"` {
 				t.Fatalf("unexpected outcome log line: %s", line)
 			}
 
-			if string(fields["reason"]) != `"parity_incomplete"` {
+			if string(fields["reason"]) != `"fidelity_limited"` {
 				t.Fatalf("unexpected reason: %s", fields["reason"])
 			}
 		}

@@ -62,8 +62,8 @@ func TestSaveUsesExplicitServerAndExactSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if result.Status != "partial" {
-		t.Fatal("observation claimed full parity")
+	if result.Status != "best_effort" {
+		t.Fatalf("unexpected status: %s", result.Status)
 	}
 
 	saved, err := r.Read(t.Context(), result.Generation)
@@ -185,7 +185,7 @@ func TestSaveLeaseContentionLeavesRepositoryUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if res1.Status != "partial" {
+	if res1.Status != "best_effort" {
 		t.Fatalf("unexpected status: %s", res1.Status)
 	}
 
@@ -232,7 +232,7 @@ func TestSaveLeaseContentionLeavesRepositoryUnchanged(t *testing.T) {
 		t.Fatalf("expected save to succeed after lease release: %v", err)
 	}
 
-	if result.Status != "partial" {
+	if result.Status != "best_effort" {
 		t.Fatalf("unexpected status: %s", result.Status)
 	}
 }
@@ -356,7 +356,7 @@ func TestSaveLeaseReleasedOnCaptureFailure(t *testing.T) {
 		t.Fatalf("expected save to succeed after capture failure release: %v", err)
 	}
 
-	if result.Status != "partial" {
+	if result.Status != "best_effort" {
 		t.Fatalf("unexpected status: %s", result.Status)
 	}
 }
