@@ -31,7 +31,6 @@ func openSaveLockDir(path string) (*privatefs.Dir, error) {
 func acquireSaveLockFile(
 	ctx context.Context,
 	dir *privatefs.Dir,
-	path string,
 	name string,
 	mode SaveLockMode,
 ) (*SaveLock, bool, error) {
@@ -49,7 +48,6 @@ func acquireSaveLockFile(
 	}
 
 	return &SaveLock{
-		path: path,
 		release: onceRelease(func() error {
 			return errors.Join(
 				unlockSaveLockFile(file),

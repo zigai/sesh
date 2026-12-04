@@ -15,8 +15,6 @@ import (
 	gotmux "github.com/zigai/gotmux/tmux"
 )
 
-const DefaultStopGrace = 5 * time.Second
-
 var (
 	ErrSocketRequired = errors.New("an explicit absolute tmux socket is required")
 	ErrStopGrace      = errors.New("tmux supervisor stop grace must be positive")

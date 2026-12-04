@@ -8,8 +8,6 @@ import (
 	"github.com/samber/oops"
 )
 
-const defaultDirMode = 0o755
-
 const SystemConfigPath = "/etc/sesh/config.toml"
 
 var ErrNilConfig = errors.New("config is nil")
@@ -90,15 +88,4 @@ func GetLogFile(cfg *Config) (string, error) {
 	}
 
 	return filepath.Join(GetXDGPaths().StateHome, "sesh", "sesh.log"), nil
-}
-
-func EnsureDir(path string) error {
-	if err := os.MkdirAll(path, defaultDirMode); err != nil {
-		return oops.In("config").
-			Code("directory_create_failed").
-			With("operation", "ensure_dir", "path", path).
-			Wrap(err)
-	}
-
-	return nil
 }

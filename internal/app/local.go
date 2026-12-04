@@ -147,10 +147,6 @@ func (local *Local) Server() *gotmux.Server {
 	return local.server
 }
 
-func (repository *Repository) Existing(ctx context.Context) (*store.Repository, bool, error) {
-	return repository.open(ctx, false)
-}
-
 func (repository *Repository) Ensure(ctx context.Context) (*store.Repository, error) {
 	repo, _, err := repository.open(ctx, true)
 

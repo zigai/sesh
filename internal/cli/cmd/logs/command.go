@@ -17,11 +17,7 @@ import (
 	"github.com/zigai/sesh/internal/tui/logview"
 )
 
-const (
-	annotationStreaming = clibase.AnnotationStreaming
-	defaultLogLines     = logview.DefaultLogLines
-	hoursPerDay         = 24
-)
+const defaultLogLines = logview.DefaultLogLines
 
 var (
 	errInvalidFilterLogLevel = errors.New(
@@ -49,10 +45,6 @@ func NewCommand() *cobra.Command {
 }
 
 func ValidateCommand(cmd *cobra.Command) error {
-	return validateLogsCommand(cmd)
-}
-
-func ValidateLogsCommand(cmd *cobra.Command) error {
 	return validateLogsCommand(cmd)
 }
 

@@ -231,7 +231,7 @@ func commandUsesLiveIO(cmd *cobra.Command) bool {
 }
 
 func (r *commandRuntime) prepareStreaming(cmd *cobra.Command) error {
-	if err := cmdlogs.ValidateLogsCommand(cmd); err != nil {
+	if err := cmdlogs.ValidateCommand(cmd); err != nil {
 		return err
 	}
 

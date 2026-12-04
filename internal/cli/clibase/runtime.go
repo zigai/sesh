@@ -40,14 +40,6 @@ func NewCommandResultError(err error) error {
 	return &CommandResultError{error: err}
 }
 
-func NewConfigurationError(err error) error {
-	if err == nil {
-		return nil
-	}
-
-	return &ConfigurationError{err: err}
-}
-
 func CommandContext(cmd *cobra.Command) context.Context {
 	if cmd == nil {
 		return context.Background()

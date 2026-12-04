@@ -213,16 +213,9 @@ func AddJSONFlag(cmd *cobra.Command) {
 }
 
 func CommandErrorWasRendered(err error) bool {
-	if _, ok := errors.AsType[*RenderedCommandError](err); ok {
-		return true
-	}
+	_, ok := errors.AsType[*RenderedCommandError](err)
 
-	var marker interface{ RenderedCommandError() bool }
-	if errors.As(err, &marker) && marker.RenderedCommandError() {
-		return true
-	}
-
-	return false
+	return ok
 }
 
 func JSONCommandName(cmd *cobra.Command) string {

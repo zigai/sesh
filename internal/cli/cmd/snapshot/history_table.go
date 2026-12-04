@@ -16,7 +16,6 @@ import (
 const (
 	defaultHistoryLimit = 20
 	historyTimeLayout   = "2006-01-02 15:04"
-	shortDigest         = 12
 )
 
 type historyEntry struct {

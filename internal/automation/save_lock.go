@@ -32,7 +32,6 @@ var (
 type SaveLockMode int
 
 type SaveLock struct {
-	path    string
 	release func() error
 }
 
@@ -67,7 +66,7 @@ func AcquireSaveLock(ctx context.Context, path string, mode SaveLockMode) (*Save
 		return nil, false, err
 	}
 
-	lock, acquired, err := acquireSaveLockFile(ctx, dir, path, filepath.Base(path), mode)
+	lock, acquired, err := acquireSaveLockFile(ctx, dir, filepath.Base(path), mode)
 	if err != nil || !acquired {
 		return lock, acquired, errors.Join(err, dir.Close())
 	}

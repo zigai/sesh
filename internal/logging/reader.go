@@ -192,33 +192,6 @@ func StreamLogs(ctx context.Context, path string, opts ReadOptions, out io.Write
 	return streamBoundedLogs(ctx, paths, path, opts, out)
 }
 
-func ReadRecords(ctx context.Context, path string, opts ReadOptions) ([][]byte, error) {
-	var buf boundedBuffer
-
-	buf.maxBytes = MaxRetainedLogBytes
-
-	if err := StreamLogs(ctx, path, opts, &buf); err != nil {
-		return nil, err
-	}
-
-	raw := buf.Bytes()
-	if len(raw) == 0 {
-		return nil, nil
-	}
-
-	var records [][]byte
-
-	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		if len(line) == 0 {
-			continue
-		}
-
-		records = append(records, append(append([]byte(nil), line...), '\n'))
-	}
-
-	return records, nil
-}
-
 func truncateInParent(ctx context.Context, parentFile *os.File, baseName string) (retErr error) {
 	parentFd := int(parentFile.Fd())
 

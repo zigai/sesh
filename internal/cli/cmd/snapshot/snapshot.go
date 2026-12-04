@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	snapshotCmd       = "snapshot"
 	colWidthID        = 8
 	colWidthState     = 10
 	colWidthDigest    = 14

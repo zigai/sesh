@@ -2,10 +2,7 @@
 
 package automation
 
-import (
-	"errors"
-	"time"
-)
+import "time"
 
 const DefaultInterval = 3 * time.Minute
 
@@ -30,8 +27,6 @@ const (
 	ReasonSaveFailed        = "save_failed"
 	ReasonPublicationUnsafe = "publication_uncertain"
 )
-
-var ErrDisabled = errors.New("autosave is disabled")
 
 type DueDecision struct {
 	Due     bool

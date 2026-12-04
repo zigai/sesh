@@ -53,12 +53,6 @@ type gcResultJSON struct {
 	Bytes       int64                `json:"bytes"`
 }
 
-type renderedCommandError struct{ error }
-
-func (e *renderedCommandError) Unwrap() error { return e.error }
-
-func (e *renderedCommandError) RenderedCommandError() bool { return true }
-
 func newSnapshotPruneCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "prune",
@@ -323,7 +317,7 @@ func renderPruneResult(cmd *cobra.Command, result pruneResultJSON, err error) er
 			return errors.Join(err, writeErr)
 		}
 
-		return &renderedCommandError{error: err}
+		return clibase.NewRenderedCommandError(err)
 	}
 
 	return nil
@@ -363,7 +357,7 @@ func renderGCResult(cmd *cobra.Command, result gcResultJSON, err error) error {
 			return errors.Join(err, writeErr)
 		}
 
-		return &renderedCommandError{error: err}
+		return clibase.NewRenderedCommandError(err)
 	}
 
 	return nil

@@ -16,8 +16,6 @@ const (
 	exitCodePipe    = 141
 )
 
-type ExitError = clibase.ExitError
-
 type fileDescriptor interface {
 	Fd() uintptr
 }

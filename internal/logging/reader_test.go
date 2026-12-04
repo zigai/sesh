@@ -1140,3 +1140,30 @@ func TestTruncateReturnsStatErrorsNotSwallowed(t *testing.T) {
 		t.Fatalf("Truncate error = %v, want permission/EACCES error", err)
 	}
 }
+
+func ReadRecords(ctx context.Context, path string, opts ReadOptions) ([][]byte, error) {
+	var buf boundedBuffer
+
+	buf.maxBytes = MaxRetainedLogBytes
+
+	if err := StreamLogs(ctx, path, opts, &buf); err != nil {
+		return nil, err
+	}
+
+	raw := buf.Bytes()
+	if len(raw) == 0 {
+		return nil, nil
+	}
+
+	var records [][]byte
+
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+
+		records = append(records, append(append([]byte(nil), line...), '\n'))
+	}
+
+	return records, nil
+}

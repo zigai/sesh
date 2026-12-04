@@ -103,11 +103,6 @@ func writeUsageHeader(out *strings.Builder, cmd *cobra.Command) {
 		fmt.Fprintf(out, "\n  %s [command]", cmd.CommandPath())
 	}
 
-	if len(cmd.Aliases) > 0 {
-		out.WriteString("\n\nAliases:\n  ")
-		out.WriteString(cmd.NameAndAliases())
-	}
-
 	if cmd.HasExample() {
 		out.WriteString("\n\nExamples:\n")
 		out.WriteString(cmd.Example)
