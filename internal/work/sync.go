@@ -223,6 +223,20 @@ func (f *prFinder) hasRemote(ctx context.Context, dir string) bool {
 		return cached
 	}
 
+	if loc, ok := git.Locate(dir); ok {
+		if loc.CommonDir == "" {
+			f.hasRemotes[dir] = false
+
+			return false
+		}
+
+		if present, resolved := git.HasRemote(loc.CommonDir); resolved {
+			f.hasRemotes[dir] = present
+
+			return present
+		}
+	}
+
 	out, err := git.Output(ctx, dir, "remote")
 	present := err == nil && strings.TrimSpace(out) != ""
 	f.hasRemotes[dir] = present
@@ -269,7 +283,7 @@ func (f *prFinder) find(ctx context.Context, item Item, branch string) ([]PRLink
 	var found []PRLink
 
 	if branch != "" && f.hasRemote(ctx, item.Directory) &&
-		branch != f.defaultBranch(ctx, item.Directory) {
+		!isDefaultBranch(branch, f.defaultBranch(ctx, item.Directory)) {
 		pr, err := f.branchPR(ctx, item.Directory, branch)
 		if err != nil {
 			return nil, err
@@ -295,6 +309,14 @@ func (f *prFinder) find(ctx context.Context, item Item, branch string) ([]PRLink
 	}
 
 	return found, nil
+}
+
+func isDefaultBranch(branch string, configured string) bool {
+	if configured != "" {
+		return branch == configured
+	}
+
+	return branch == "main" || branch == "master"
 }
 
 func (s *State) apply(refreshed map[string]refresh, now time.Time) bool {
@@ -387,6 +409,16 @@ func (i Item) withPR(pr PRLink) Item {
 }
 
 func branchOf(ctx context.Context, dir string) string {
+	if loc, ok := git.Locate(dir); ok {
+		if loc.GitDir == "" {
+			return ""
+		}
+
+		if branch, _, resolved := git.HeadBranch(loc.GitDir); resolved {
+			return branch
+		}
+	}
+
 	branch, err := git.Output(ctx, dir, "branch", "--show-current")
 	if err != nil {
 		return ""
@@ -396,6 +428,18 @@ func branchOf(ctx context.Context, dir string) string {
 }
 
 func projectOf(ctx context.Context, dir string) string {
+	if loc, ok := git.Locate(dir); ok {
+		if loc.CommonDir == "" {
+			return ""
+		}
+
+		if filepath.Base(loc.CommonDir) == ".git" {
+			return filepath.Dir(loc.CommonDir)
+		}
+
+		return loc.Worktree
+	}
+
 	// A linked worktree shares the main checkout's common dir.
 	common, err := git.Output(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
@@ -415,6 +459,16 @@ func projectOf(ctx context.Context, dir string) string {
 }
 
 func defaultBranch(ctx context.Context, dir string) string {
+	if loc, ok := git.Locate(dir); ok {
+		if loc.GitDir == "" {
+			return ""
+		}
+
+		if branch, resolved := git.DefaultOriginBranch(loc.GitDir, loc.CommonDir); resolved {
+			return branch
+		}
+	}
+
 	head, err := git.Output(
 		ctx,
 		dir,
