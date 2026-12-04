@@ -249,22 +249,34 @@ func (o *Observation) processes(
 	filteredKeys := config.FilterProcessEnvironmentKeys(envKeys)
 	records := make(map[string]paneProcessRecord, len(o.Manifest.Panes))
 
-	panes := make(map[string]gotmux.PaneInfo)
+	panes := make(map[string]gotmux.PaneInfo, len(snapshot.Panes()))
 	for _, info := range snapshot.Panes() {
 		panes[ref("p", string(info.ID))] = info
 	}
 
+	paneInfos := make([]gotmux.PaneInfo, len(o.Manifest.Panes))
 	for i := range o.Manifest.Panes {
 		paneID := o.Manifest.Panes[i].ID
-		paneInfo, found := panes[paneID]
 
+		paneInfo, found := panes[paneID]
 		if !found {
 			return nil, ErrChanged
 		}
 
+		paneInfos[i] = paneInfo
+	}
+
+	launches := make([]model.Launch, len(o.Manifest.Panes))
+	results := make([]paneProcessRecord, len(o.Manifest.Panes))
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(captureWorkerLimit)
+
+	for i := range o.Manifest.Panes {
+		paneInfo := paneInfos[i]
 		if paneInfo.Dead || paneInfo.PID <= 0 {
 			o.Manifest.Panes[i].Dead = true
-			o.Manifest.Panes[i].Launch = model.Launch{
+			launches[i] = model.Launch{
 				Executable:  nil,
 				Arguments:   nil,
 				Directory:   nil,
@@ -273,8 +285,7 @@ func (o *Observation) processes(
 				Recovery:    model.RecoveryNonrestartable,
 				Reason:      string(model.ReasonPaneDead),
 			}
-
-			records[paneID] = paneProcessRecord{
+			results[i] = paneProcessRecord{
 				pid:        paneInfo.PID,
 				birth:      process.Identity{BootID: "", StartTime: 0},
 				foreground: nil,
@@ -284,17 +295,32 @@ func (o *Observation) processes(
 			continue
 		}
 
-		launch, record, err := captureProcessLaunch(
-			ctx,
-			paneInfo.PID,
-			filteredKeys,
-			matchingAgentResume(liveAgents, endpoint, paneInfo),
-		)
-		if err != nil {
-			return nil, err
-		}
+		resume := matchingAgentResume(liveAgents, endpoint, paneInfo)
 
-		o.Manifest.Panes[i].Launch, records[paneID] = launch, record
+		group.Go(func() error {
+			launch, record, err := captureProcessLaunch(
+				groupCtx,
+				paneInfo.PID,
+				filteredKeys,
+				resume,
+			)
+			if err != nil {
+				return err
+			}
+
+			launches[i], results[i] = launch, record
+
+			return nil
+		})
+	}
+
+	if err := group.Wait(); err != nil {
+		return nil, fmt.Errorf("observe pane processes: %w", err)
+	}
+
+	for i := range o.Manifest.Panes {
+		o.Manifest.Panes[i].Launch = launches[i]
+		records[o.Manifest.Panes[i].ID] = results[i]
 	}
 
 	return records, nil
@@ -305,6 +331,10 @@ func (o *Observation) collect(
 	server *gotmux.Server,
 	snapshot gotmux.Snapshot,
 ) error {
+	if server.Transport() == gotmux.TransportSubprocess {
+		return o.collectBatched(ctx, server, snapshot)
+	}
+
 	checks := []func() error{
 		func() error { return o.globals(ctx, server) },
 		func() error { return o.sessions(ctx, server, snapshot) },
@@ -602,6 +632,42 @@ func (o *Observation) panes(
 	return nil
 }
 
+func (o *Observation) applyCapturedPanes(
+	paneInfos []gotmux.PaneInfo,
+	paneIndices []int,
+	matchedPositions []int,
+	paneOpts [][]model.Option,
+	paneData [][]byte,
+	paneOmitted []bool,
+) {
+	var total int64
+
+	for k, pos := range matchedPositions {
+		index := paneIndices[pos]
+		o.Manifest.Panes[index].Options = paneOpts[pos]
+
+		data := paneData[k]
+		if paneOmitted[k] || int64(len(data)) > model.MaxGenerationBytes-total {
+			continue
+		}
+
+		total += int64(len(data))
+		hash := sha256.Sum256(data)
+		id := ref("a", string(paneInfos[pos].ID))
+		o.Artifacts[id] = data
+		o.Manifest.Artifacts = append(
+			o.Manifest.Artifacts,
+			model.Artifact{
+				ID:     id,
+				Kind:   "terminal-text",
+				Length: int64(len(data)),
+				SHA256: hex.EncodeToString(hash[:]),
+			},
+		)
+		o.Manifest.Panes[index].Terminal.Artifact = id
+	}
+}
+
 func captureWithinBudget(
 	ctx context.Context,
 	pane gotmux.Pane,
@@ -762,6 +828,9 @@ func revalidateProcesses(
 		return nil
 	}
 
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(captureWorkerLimit)
+
 	for _, pane := range panes {
 		expected, exists := paneProcesses[pane.ID]
 		if !exists {
@@ -772,34 +841,48 @@ func revalidateProcesses(
 			continue
 		}
 
-		postBirth, err := process.ReadIdentity(ctx, expected.pid)
-		if err != nil {
-			return errors.Join(ErrChanged, oops.In("snapshot.capture").
-				With("operation", "revalidate_process").
-				Wrapf(err, "revalidate process birth"))
-		}
+		group.Go(func() error {
+			return revalidatePaneProcess(groupCtx, expected)
+		})
+	}
 
-		if postBirth != expected.birth {
-			return errors.Join(ErrChanged, oops.In("snapshot.capture").
-				Code("process_identity_mismatch").
-				With("operation", "revalidate_process").
-				Wrapf(process.ErrIdentityMismatch, "process birth mismatch"))
-		}
+	if err := group.Wait(); err != nil {
+		return fmt.Errorf("revalidate pane processes: %w", err)
+	}
 
-		if expected.foreground != nil {
-			foreground, err := process.ObserveForeground(ctx, process.ForegroundRequest{
-				PanePID:           expected.pid,
-				ExpectedPaneBirth: expected.birth,
-				EnvironmentKeys:   nil,
-			})
-			if err != nil {
-				return errors.Join(ErrChanged, err)
-			}
+	return nil
+}
 
-			if !sameProcessObservation(foreground, expected.foreground) {
-				return ErrChanged
-			}
-		}
+func revalidatePaneProcess(ctx context.Context, expected paneProcessRecord) error {
+	postBirth, err := process.ReadIdentity(ctx, expected.pid)
+	if err != nil {
+		return errors.Join(ErrChanged, oops.In("snapshot.capture").
+			With("operation", "revalidate_process").
+			Wrapf(err, "revalidate process birth"))
+	}
+
+	if postBirth != expected.birth {
+		return errors.Join(ErrChanged, oops.In("snapshot.capture").
+			Code("process_identity_mismatch").
+			With("operation", "revalidate_process").
+			Wrapf(process.ErrIdentityMismatch, "process birth mismatch"))
+	}
+
+	if expected.foreground == nil {
+		return nil
+	}
+
+	foreground, err := process.ObserveForeground(ctx, process.ForegroundRequest{
+		PanePID:           expected.pid,
+		ExpectedPaneBirth: expected.birth,
+		EnvironmentKeys:   nil,
+	})
+	if err != nil {
+		return errors.Join(ErrChanged, err)
+	}
+
+	if !sameProcessObservation(foreground, expected.foreground) {
+		return ErrChanged
 	}
 
 	return nil

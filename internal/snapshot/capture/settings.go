@@ -30,6 +30,10 @@ func options(ctx context.Context, scope string, source optionLister) ([]model.Op
 			Wrapf(err, "observe scoped options")
 	}
 
+	return convertOptionEntries(scope, entries), nil
+}
+
+func convertOptionEntries(scope string, entries []gotmux.OptionEntry) []model.Option {
 	result := make([]model.Option, 0, len(entries))
 	for _, entry := range entries {
 		if scope == "server" && (strings.HasPrefix(entry.Name, "@sesh_origin_") ||
@@ -50,29 +54,49 @@ func options(ctx context.Context, scope string, source optionLister) ([]model.Op
 		)
 	}
 
-	return result, nil
+	return result
 }
 
 func environment(
 	ctx context.Context,
 	scope gotmux.EnvironmentScope,
 ) ([]model.Variable, []string, error) {
+	visible, err := scope.ListWith(ctx, gotmux.ListEnvironmentOptions{Hidden: false})
+	if err != nil {
+		return nil, nil, oops.In("snapshot.capture").
+			With("operation", "enumerate_environment").
+			Wrapf(err, "enumerate environment")
+	}
+
+	hidden, err := scope.ListWith(ctx, gotmux.ListEnvironmentOptions{Hidden: true})
+	if err != nil {
+		return nil, nil, oops.In("snapshot.capture").
+			With("operation", "enumerate_environment").
+			Wrapf(err, "enumerate environment")
+	}
+
+	return mergeEnvironmentEntries(visible, hidden)
+}
+
+func mergeEnvironmentEntries(
+	visible []gotmux.EnvironmentEntry,
+	hiddenEntries []gotmux.EnvironmentEntry,
+) ([]model.Variable, []string, error) {
 	var (
 		result  []model.Variable
 		skipped []string
 	)
 
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(visible)+len(hiddenEntries))
 
-	for _, hidden := range []bool{false, true} {
-		entries, err := scope.ListWith(ctx, gotmux.ListEnvironmentOptions{Hidden: hidden})
-		if err != nil {
-			return nil, nil, oops.In("snapshot.capture").
-				With("operation", "enumerate_environment").
-				Wrapf(err, "enumerate environment")
-		}
-
-		for _, entry := range entries {
+	for _, batch := range []struct {
+		entries []gotmux.EnvironmentEntry
+		hidden  bool
+	}{
+		{entries: visible, hidden: false},
+		{entries: hiddenEntries, hidden: true},
+	} {
+		for _, entry := range batch.entries {
 			// tmux lists names such as exported bash functions (BASH_FUNC_name%%) that restore cannot set again.
 			if !shellName(entry.Name) {
 				skipped = append(skipped, entry.Name)
@@ -81,14 +105,14 @@ func environment(
 			}
 
 			if seen[entry.Name] {
-				if hidden {
+				if batch.hidden {
 					continue
 				}
 
 				return nil, nil, environmentUnsupported("ambiguous_enumeration")
 			}
 
-			variable, err := environmentEntry(entry, hidden)
+			variable, err := environmentEntry(entry, batch.hidden)
 			if err != nil {
 				return nil, nil, err
 			}

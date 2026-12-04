@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 )
 
 const (
@@ -22,6 +23,14 @@ const (
 	statStateIndex     = 0
 	statStartTimeIndex = 19
 )
+
+var defaultBootID bootIDState
+
+type bootIDState struct {
+	once  sync.Once
+	value string
+	err   error
+}
 
 func ReadIdentity(ctx context.Context, pid int) (Identity, error) {
 	if err := ctx.Err(); err != nil {
@@ -91,6 +100,23 @@ func readIdentity(
 }
 
 func readBootID(ctx context.Context, path string) (string, error) {
+	if path == defaultBootIDPath {
+		if err := ctx.Err(); err != nil {
+			return "", fmt.Errorf("context canceled: %w", err)
+		}
+
+		defaultBootID.once.Do(func() {
+			bootCtx := context.WithoutCancel(ctx)
+			defaultBootID.value, defaultBootID.err = readBootIDFile(bootCtx, path)
+		})
+
+		return defaultBootID.value, defaultBootID.err
+	}
+
+	return readBootIDFile(ctx, path)
+}
+
+func readBootIDFile(ctx context.Context, path string) (string, error) {
 	data, err := readBoundedFile(ctx, path, maxBootIDBytes)
 	if err != nil {
 		return "", err
