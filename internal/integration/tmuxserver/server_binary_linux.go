@@ -22,6 +22,10 @@ func serverBinary(socket string) string {
 	return resolveServerBinary(os.Getenv("TMUX"), socket, os.DirFS("/proc"))
 }
 
+func serverBinaryFromEnv(socket string, tmuxEnvironment string) string {
+	return resolveServerBinary(tmuxEnvironment, socket, os.DirFS("/proc"))
+}
+
 func resolveServerBinary(tmuxEnvironment string, socket string, proc fs.FS) string {
 	pid, ok := tmuxServerPID(tmuxEnvironment, socket)
 	if !ok {

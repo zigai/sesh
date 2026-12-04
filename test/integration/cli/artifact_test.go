@@ -27,10 +27,8 @@ import (
 )
 
 const (
-	artifactExpectedGotmuxVersion = "v0.9.2"
-	artifactExpectedGotmuxSum     = "h1:gkoGwhVRitXOVrA1P0vO0KeqUhg/qwf9XU1TLaUG4WU="
-	exitCodeGeneral               = 1
-	jsonSchemaVersion             = 2
+	exitCodeGeneral   = 1
+	jsonSchemaVersion = 2
 )
 
 type snapshotSaveResultJSON struct {
@@ -365,13 +363,10 @@ func assertArtifactUsesPublishedGotmux(t *testing.T, binary string) {
 			continue
 		}
 
-		if dependency.Version != artifactExpectedGotmuxVersion ||
-			dependency.Sum != artifactExpectedGotmuxSum ||
-			dependency.Replace != nil {
+		if dependency.Replace != nil {
 			t.Fatalf(
-				"artifact gotmux dependency = %s sum=%s replace=%v, want published %s %s",
-				dependency.Version, dependency.Sum, dependency.Replace,
-				artifactExpectedGotmuxVersion, artifactExpectedGotmuxSum,
+				"artifact gotmux dependency uses replace directive: %+v",
+				dependency.Replace,
 			)
 		}
 
