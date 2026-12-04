@@ -207,6 +207,7 @@ type Model struct {
 	agentGit                     map[string]agentGitCacheEntry
 	agentGitEpisode              logging.Episode
 	gitScan                      gitScanner
+	gitCache                     *GitMetadataCache
 	remoteCatalogUpdates         chan remoteCatalogMsg
 	remoteCatalogWatchStarted    bool
 	agentSummaryUpdates          chan agentSummariesMsg
@@ -441,6 +442,7 @@ func buildModel(
 		agentGit:                  map[string]agentGitCacheEntry{},
 		agentGitEpisode:           logging.Episode{},
 		gitScan:                   scanGitMetadata,
+		gitCache:                  nil,
 		remoteCatalogUpdates:      make(chan remoteCatalogMsg, 1),
 		remoteCatalogWatchStarted: false,
 		agentSummaryUpdates:       make(chan agentSummariesMsg, 1),

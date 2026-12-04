@@ -901,13 +901,20 @@ func (s *services) observePaneLocations(ctx context.Context) ([]tui.PaneLocation
 			for _, pane := range res.Panes {
 				panes = append(panes, agents.PaneLocationFromInfo(pane))
 			}
+
+			s.daemonCache.seedPanes(panes)
 		} else if readErr != nil {
 			return nil, oops.In("cli").With("operation", "observe_picker_panes").Wrap(readErr)
 		}
 	}
 
 	if panes == nil {
-		panes, err = agents.ObservePanes(ctx, s.server)
+		if s.daemonCache != nil {
+			panes, err = s.daemonCache.observePanes(ctx, s.server)
+		} else {
+			panes, err = agents.ObservePanes(ctx, s.server)
+		}
+
 		if err != nil {
 			return nil, oops.In("cli").With("operation", "observe_picker_panes").Wrap(err)
 		}

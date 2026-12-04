@@ -20,6 +20,15 @@ type agentGitResultMsg struct {
 	err     error
 }
 
+func (m *Model) SetGitCache(cache *GitMetadataCache) {
+	m.gitCache = cache
+	if cache != nil {
+		m.gitScan = cache.scan
+	} else {
+		m.gitScan = scanGitMetadata
+	}
+}
+
 func (m *Model) agentGitEnabled() bool {
 	if m.mode != modePopup || !agentSummariesEnabled(m.config, m.deps) {
 		return false
@@ -134,6 +143,10 @@ func (m *Model) handleAgentGit(msg agentGitResultMsg) tea.Cmd {
 }
 
 func (m *Model) invalidateAgentGit() {
+	if m.gitCache != nil {
+		m.gitCache.Invalidate(m.agentGitDirectories())
+	}
+
 	if !m.providerRunner.InFlight(providers.Git) {
 		return
 	}

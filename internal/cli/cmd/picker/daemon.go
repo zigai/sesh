@@ -638,6 +638,8 @@ func (d *pickerDaemon) runPopupSession(
 		}
 	}
 
+	model.SetGitCache(d.cache.gitCache)
+
 	resizes := make(chan tea.WindowSizeMsg, daemonResizeQueueSize)
 	go readIPCControlFrames(conn, resizes, cancelPopup)
 

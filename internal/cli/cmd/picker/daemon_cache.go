@@ -10,18 +10,23 @@ import (
 	"time"
 
 	"github.com/zigai/aht/v2/pkg/aht"
+	gotmux "github.com/zigai/gotmux/tmux"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/zigai/sesh/internal/agents"
 	"github.com/zigai/sesh/internal/app"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/inbox"
 	"github.com/zigai/sesh/internal/session"
+	"github.com/zigai/sesh/internal/tui"
 	"github.com/zigai/sesh/internal/work"
 )
 
 const (
 	daemonAgentWatchRetry  = 2 * time.Second
 	daemonWorkSyncCooldown = 5 * time.Minute
+	daemonGitCacheTTL      = 9 * time.Second
+	daemonPaneCacheTTL     = 1500 * time.Millisecond
 )
 
 type agentWatchEvent struct {
@@ -77,6 +82,13 @@ type daemonCache struct {
 
 	sessionNames transcriptNameCache
 	titles       titleCache
+	gitCache     *tui.GitMetadataCache
+
+	//exhaustruct:optional
+	panesMu    sync.RWMutex
+	panes      []agents.PaneLocation
+	panesAt    time.Time
+	panesGroup singleflight.Group
 }
 
 func newDaemonCache(
@@ -112,6 +124,10 @@ func newDaemonCache(
 		nextAgentSub: 0,
 		sessionNames: transcriptNameCache{restored: false, cache: nil},
 		titles:       titleCache{restored: false, cache: nil, inflight: singleflightGroup()},
+		gitCache:     tui.NewGitMetadataCache(daemonGitCacheTTL),
+		panes:        nil,
+		panesAt:      time.Time{},
+		panesGroup:   singleflightGroup(),
 	}
 
 	if path := cache.effectiveConfigPath(); path != "" {
@@ -175,11 +191,9 @@ func (c *daemonCache) setAgents(observed []agents.AgentSession) {
 }
 
 func (c *daemonCache) setAgentsWithRev(revision uint64, observed []agents.AgentSession) {
-	cloned := slices.Clone(observed)
-
 	c.agentsMu.Lock()
 
-	c.liveAgents = cloned
+	unchanged := c.agentsLoaded && slices.EqualFunc(c.liveAgents, observed, sameObservedAgent)
 	if revision > 0 {
 		c.liveRev = revision
 	} else {
@@ -187,10 +201,109 @@ func (c *daemonCache) setAgentsWithRev(revision uint64, observed []agents.AgentS
 		revision = c.liveRev
 	}
 
+	if unchanged {
+		c.agentsMu.Unlock()
+
+		return
+	}
+
+	cloned := slices.Clone(observed)
+	c.liveAgents = cloned
 	c.agentsLoaded = true
 	c.agentsMu.Unlock()
 
 	c.broadcastAgents(agentWatchEvent{revision: revision, observed: cloned})
+}
+
+func sameObservedAgent(a agents.AgentSession, b agents.AgentSession) bool {
+	return sameObservedAgentIdentity(a, b) &&
+		sameObservedAgentLocation(a, b) &&
+		sameObservedAgentState(a, b)
+}
+
+func sameObservedAgentIdentity(a agents.AgentSession, b agents.AgentSession) bool {
+	return a.ID == b.ID &&
+		a.Harness == b.Harness &&
+		a.HarnessSessionID == b.HarnessSessionID &&
+		a.SessionPath == b.SessionPath &&
+		a.Command == b.Command &&
+		a.Interactive == b.Interactive &&
+		slices.Equal(a.ResumeCommand, b.ResumeCommand)
+}
+
+func sameObservedAgentLocation(a agents.AgentSession, b agents.AgentSession) bool {
+	return a.ServerSocket == b.ServerSocket &&
+		a.SessionID == b.SessionID &&
+		a.SessionName == b.SessionName &&
+		a.WindowID == b.WindowID &&
+		a.WindowIndex == b.WindowIndex &&
+		a.PaneID == b.PaneID &&
+		a.PaneIndex == b.PaneIndex &&
+		a.PanePID == b.PanePID &&
+		a.CWD == b.CWD &&
+		a.ProjectRoot == b.ProjectRoot
+}
+
+func sameObservedAgentState(a agents.AgentSession, b agents.AgentSession) bool {
+	return a.Presence == b.Presence &&
+		a.Activity == b.Activity &&
+		a.InitialIdle == b.InitialIdle &&
+		a.Attention == b.Attention &&
+		a.ActivityChanged.Equal(b.ActivityChanged) &&
+		a.Model == b.Model &&
+		a.WaitingReason == b.WaitingReason &&
+		a.FailureReason == b.FailureReason &&
+		a.Detail == b.Detail &&
+		a.LastTool == b.LastTool &&
+		a.PromptAt.Equal(b.PromptAt)
+}
+
+func (c *daemonCache) seedPanes(panes []agents.PaneLocation) {
+	if c == nil {
+		return
+	}
+
+	c.panesMu.Lock()
+	c.panes = slices.Clone(panes)
+	c.panesAt = time.Now()
+	c.panesMu.Unlock()
+}
+
+func (c *daemonCache) observePanes(
+	ctx context.Context,
+	server *gotmux.Server,
+) ([]agents.PaneLocation, error) {
+	c.panesMu.RLock()
+
+	if !c.panesAt.IsZero() && time.Since(c.panesAt) < daemonPaneCacheTTL {
+		cached := slices.Clone(c.panes)
+		c.panesMu.RUnlock()
+
+		return cached, nil
+	}
+
+	c.panesMu.RUnlock()
+
+	value, err, _ := c.panesGroup.Do("panes", func() (any, error) {
+		observeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+
+		panes, observeErr := agents.ObservePanes(observeCtx, server)
+		if observeErr != nil {
+			return nil, observeErr
+		}
+
+		c.seedPanes(panes)
+
+		return panes, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	panes, _ := value.([]agents.PaneLocation)
+
+	return slices.Clone(panes), nil
 }
 
 func (c *daemonCache) broadcastAgents(event agentWatchEvent) {

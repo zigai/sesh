@@ -53,6 +53,12 @@ type gitStatus struct {
 	conflicts int
 }
 
+type gitStatusDetail struct {
+	status       gitStatus
+	headOID      string
+	trackedDirty bool
+}
+
 type gitLocation struct {
 	worktree  string
 	gitDir    string
@@ -69,6 +75,18 @@ type gitWorktreeState struct {
 
 type gitScanner func(ctx context.Context, directories []string) (map[string]agentGitCacheEntry, []string, error)
 
+type cachedGitMetadata struct {
+	entry     agentGitCacheEntry
+	scannedAt time.Time
+}
+
+type GitMetadataCache struct {
+	ttl time.Duration
+	//exhaustruct:optional
+	mu      sync.Mutex
+	entries map[string]cachedGitMetadata
+}
+
 type gitRunner struct {
 	slots chan struct{}
 }
@@ -76,6 +94,78 @@ type gitRunner struct {
 type boundedBuffer struct {
 	data  []byte
 	limit int
+}
+
+func NewGitMetadataCache(ttl time.Duration) *GitMetadataCache {
+	return &GitMetadataCache{
+		ttl:     ttl,
+		entries: make(map[string]cachedGitMetadata),
+	}
+}
+
+func (c *GitMetadataCache) Invalidate(directories []string) {
+	if c == nil {
+		return
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if len(directories) == 0 {
+		clear(c.entries)
+
+		return
+	}
+
+	for _, dir := range directories {
+		delete(c.entries, dir)
+	}
+}
+
+func (c *GitMetadataCache) scan(
+	ctx context.Context,
+	directories []string,
+) (map[string]agentGitCacheEntry, []string, error) {
+	directories = absoluteDirectories(directories)
+	if len(directories) == 0 {
+		return map[string]agentGitCacheEntry{}, nil, nil
+	}
+
+	now := time.Now()
+	result := make(map[string]agentGitCacheEntry, len(directories))
+	stale := make([]string, 0, len(directories))
+
+	c.mu.Lock()
+	for _, dir := range directories {
+		if cached, ok := c.entries[dir]; ok && now.Sub(cached.scannedAt) < c.ttl {
+			result[dir] = cached.entry
+		} else {
+			stale = append(stale, dir)
+		}
+	}
+	c.mu.Unlock()
+
+	if len(stale) == 0 {
+		return result, nil, nil
+	}
+
+	scanned, incomplete, err := scanGitMetadata(ctx, stale)
+	scannedAt := time.Now()
+
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = make(map[string]cachedGitMetadata, len(scanned))
+	}
+
+	for dir, entry := range scanned {
+		result[dir] = entry
+		if !slices.Contains(incomplete, dir) {
+			c.entries[dir] = cachedGitMetadata{entry: entry, scannedAt: scannedAt}
+		}
+	}
+	c.mu.Unlock()
+
+	return result, incomplete, err
 }
 
 func (b *boundedBuffer) Write(data []byte) (int, error) {
@@ -108,11 +198,13 @@ func scanGitMetadata(
 	group.Wait()
 
 	worktrees := make([]string, 0, len(locations))
+	gitDirs := make(map[string]string, len(locations))
 	commonDirs := make(map[string]string, len(locations))
 
 	for _, location := range locations {
 		if location.worktree != "" {
 			worktrees = append(worktrees, location.worktree)
+			gitDirs[location.worktree] = location.gitDir
 			commonDirs[location.worktree] = location.commonDir
 		}
 	}
@@ -123,10 +215,18 @@ func scanGitMetadata(
 	stateFailures := make([]error, len(worktrees))
 
 	for index, worktree := range worktrees {
+		gitDir := gitDirs[worktree]
 		commonDir := commonDirs[worktree]
 
 		group.Go(
-			func() { states[index], stateFailures[index] = runner.readWorktree(ctx, worktree, commonDir) },
+			func() {
+				states[index], stateFailures[index] = runner.readWorktree(
+					ctx,
+					worktree,
+					gitDir,
+					commonDir,
+				)
+			},
 		)
 	}
 
@@ -204,6 +304,18 @@ func (location gitLocation) entry(state gitWorktreeState) agentGitCacheEntry {
 }
 
 func (r gitRunner) locate(ctx context.Context, directory string) (gitLocation, error) {
+	if ctx.Err() != nil {
+		return gitLocation{}, oops.With("command", "rev-parse").Wrap(ctx.Err())
+	}
+
+	if loc, ok := git.Locate(directory); ok && loc.Worktree != "" {
+		return gitLocation{
+			worktree:  loc.Worktree,
+			gitDir:    loc.GitDir,
+			commonDir: loc.CommonDir,
+		}, nil
+	}
+
 	output, ok, err := r.output(
 		ctx,
 		directory,
@@ -227,16 +339,30 @@ func (r gitRunner) locate(ctx context.Context, directory string) (gitLocation, e
 func (r gitRunner) readWorktree(
 	ctx context.Context,
 	worktree string,
+	gitDir string,
 	commonDir string,
 ) (gitWorktreeState, error) {
 	var (
 		state    gitWorktreeState
+		detail   gitStatusDetail
 		failures [5]error
 		group    sync.WaitGroup
 	)
 
-	group.Go(func() { state.status, failures[0] = r.status(ctx, worktree) })
-	group.Go(func() { state.hasRemote, failures[2] = r.hasRemote(ctx, worktree) })
+	group.Go(func() {
+		detail, failures[0] = r.statusDetail(ctx, worktree)
+		state.status = detail.status
+	})
+
+	if ctx.Err() == nil {
+		if present, ok := git.HasRemote(commonDir); ok {
+			state.hasRemote = present
+		} else {
+			group.Go(func() { state.hasRemote, failures[2] = r.hasRemote(ctx, worktree) })
+		}
+	} else {
+		failures[2] = oops.With("command", "remote").Wrap(ctx.Err())
+	}
 
 	if hasStashFile(commonDir) {
 		group.Go(func() { state.stash, failures[3] = r.stashCount(ctx, worktree) })
@@ -247,19 +373,35 @@ func (r gitRunner) readWorktree(
 	var follow sync.WaitGroup
 
 	switch {
-	case state.status.dirty:
+	case detail.trackedDirty && state.status.hasHead:
 		follow.Go(func() { state.changes, failures[1] = r.changes(ctx, worktree) })
 	case state.status.hasHead:
 		state.changes = "+0 -0"
 	}
 
-	if state.hasRemote {
+	if state.hasRemote && needsUnmergedQuery(gitDir, commonDir, detail.headOID) {
 		follow.Go(func() { state.unmerged, failures[4] = r.unmerged(ctx, worktree) })
 	}
 
 	follow.Wait()
 
 	return state, firstError(failures[:]...)
+}
+
+func needsUnmergedQuery(gitDir string, commonDir string, headOID string) bool {
+	if headOID == "" {
+		return true
+	}
+
+	if originOID, ok := git.ResolveRefOID(gitDir, commonDir, "refs/remotes/origin/HEAD"); ok {
+		return originOID != headOID
+	}
+
+	if defBranch, ok := git.DefaultOriginBranch(gitDir, commonDir); ok && defBranch == "" {
+		return false
+	}
+
+	return true
 }
 
 func hasStashFile(commonDir string) bool {
@@ -276,7 +418,7 @@ func hasStashFile(commonDir string) bool {
 	return err == nil
 }
 
-func (r gitRunner) status(ctx context.Context, worktree string) (gitStatus, error) {
+func (r gitRunner) statusDetail(ctx context.Context, worktree string) (gitStatusDetail, error) {
 	output, ok, err := r.output(
 		ctx,
 		worktree,
@@ -286,44 +428,64 @@ func (r gitRunner) status(ctx context.Context, worktree string) (gitStatus, erro
 		"--untracked-files=normal",
 	)
 	if !ok {
-		var status gitStatus
+		var detail gitStatusDetail
 
-		return status, err
+		return detail, err
 	}
 
-	return parseGitStatus(output), nil
+	return parseGitStatusDetail(output), nil
 }
 
 func parseGitStatus(output string) gitStatus {
-	var status gitStatus
+	return parseGitStatusDetail(output).status
+}
+
+func parseGitStatusDetail(output string) gitStatusDetail {
+	var detail gitStatusDetail
 
 	for line := range strings.SplitSeq(output, "\n") {
-		header, isHeader := strings.CutPrefix(line, "# ")
-		if !isHeader {
-			status.dirty = status.dirty || line != ""
-			if strings.HasPrefix(line, "u ") {
-				status.conflicts++
-			}
+		if header, isHeader := strings.CutPrefix(line, "# "); isHeader {
+			applyGitStatusHeader(&detail, header)
 
 			continue
 		}
 
-		key, value, _ := strings.Cut(header, " ")
-		switch key {
-		case "branch.oid":
-			if value != "" && value != "(initial)" {
-				status.hasHead = true
-			}
-		case "branch.head":
-			if value != "(detached)" {
-				status.branch = value
-			}
-		case "branch.ab":
-			status.tracking = parseGitAheadBehind(value)
-		}
+		applyGitStatusEntry(&detail, line)
 	}
 
-	return status
+	return detail
+}
+
+func applyGitStatusHeader(detail *gitStatusDetail, header string) {
+	key, value, _ := strings.Cut(header, " ")
+	switch key {
+	case "branch.oid":
+		if value != "" && value != "(initial)" {
+			detail.status.hasHead = true
+			detail.headOID = value
+		}
+	case "branch.head":
+		if value != "(detached)" {
+			detail.status.branch = value
+		}
+	case "branch.ab":
+		detail.status.tracking = parseGitAheadBehind(value)
+	}
+}
+
+func applyGitStatusEntry(detail *gitStatusDetail, line string) {
+	if line == "" {
+		return
+	}
+
+	detail.status.dirty = true
+	if !strings.HasPrefix(line, "? ") && !strings.HasPrefix(line, "! ") {
+		detail.trackedDirty = true
+	}
+
+	if strings.HasPrefix(line, "u ") {
+		detail.status.conflicts++
+	}
 }
 
 func parseGitAheadBehind(value string) gitTracking {
