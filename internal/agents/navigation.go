@@ -39,6 +39,12 @@ type Navigator struct {
 	source     SessionSource
 }
 
+// NavigationLock holds the shared agent navigation lock across a focus mutation and history write.
+type NavigationLock struct {
+	navigator *Navigator
+	released  bool
+}
+
 func NewNavigator(opts NavigatorOptions) (*Navigator, error) {
 	controller := opts.Controller
 
@@ -176,12 +182,12 @@ func (n *Navigator) Focus(ctx context.Context, focus FocusTarget) (PaneLocation,
 		return target, nil
 	}
 
-	sessionWindows, err := n.sessionWindows(ctx, current)
-	if err != nil {
-		return PaneLocation{}, err
-	}
-
 	if focus.SessionID == "" && focus.SessionName == "" {
+		sessionWindows, err := n.sessionWindows(ctx, current)
+		if err != nil {
+			return PaneLocation{}, err
+		}
+
 		target = retargetToCurrentSession(current, target, sessionWindows)
 	}
 
@@ -197,6 +203,220 @@ func (n *Navigator) Focus(ctx context.Context, focus FocusTarget) (PaneLocation,
 	logNavigation(ctx, "focus", current, target, "")
 
 	return target, nil
+}
+
+// AcquireNavigationLock acquires the navigation lock so callers can focus a pane and record
+// navigation history without interleaving with concurrent toggle or back commands.
+func (n *Navigator) AcquireNavigationLock(ctx context.Context) (*NavigationLock, error) {
+	lockCtx, cancel := context.WithTimeout(ctx, defaultLockTimeout)
+	defer cancel()
+
+	if err := n.controller.Lock(lockCtx, navigationLockChannel); err != nil {
+		return nil, oops.In("agents").
+			Code("fencing_failed").
+			With("operation", "navigation_lock").
+			Wrap(err)
+	}
+
+	return &NavigationLock{navigator: n, released: false}, nil
+}
+
+// RecordFocusedAgent records agent navigation history and toggle state while holding the lock.
+func (l *NavigationLock) RecordFocusedAgent(
+	ctx context.Context,
+	current CurrentContext,
+	target PaneLocation,
+) error {
+	if target.PaneID == "" || current.PaneID == "" || target.PaneID == current.PaneID {
+		logNavigation(ctx, "focus", current, target, "")
+
+		return nil
+	}
+
+	if err := l.navigator.recordFocusedAgentLocked(ctx, current, target); err != nil {
+		return err
+	}
+
+	logNavigation(ctx, "focus", current, target, "")
+
+	return nil
+}
+
+// Release unlocks the shared agent navigation lock.
+func (l *NavigationLock) Release(ctx context.Context) error {
+	if l == nil || l.released {
+		return nil
+	}
+
+	l.released = true
+
+	return l.navigator.unlockNavigation(ctx)
+}
+
+func (n *Navigator) recordFocusedAgentLocked(
+	ctx context.Context,
+	current CurrentContext,
+	target PaneLocation,
+) error {
+	clientKey := current.HistoryKey()
+
+	if ctrl, ok := n.controller.(*tmuxController); ok {
+		return n.recordFocusedAgentBatched(ctx, ctrl, clientKey, current, target)
+	}
+
+	_, pair, err := n.loadTogglePair(ctx, clientKey)
+	if err != nil {
+		return err
+	}
+
+	nextPair := n.nextTogglePair(ctx, current, target, pair)
+	if err := n.writeTogglePair(ctx, clientKey, nextPair); err != nil {
+		return err
+	}
+
+	_, history, err := n.loadHistory(ctx, clientKey)
+	if err != nil {
+		return err
+	}
+
+	history = appendNavigationHistory(history, current)
+	_, err = n.saveHistory(ctx, clientKey, history)
+
+	return err
+}
+
+func (n *Navigator) recordFocusedAgentBatched(
+	ctx context.Context,
+	ctrl *tmuxController,
+	clientKey string,
+	current CurrentContext,
+	target PaneLocation,
+) error {
+	toggleKey := toggleHistoryKey(clientKey)
+	toggleOpt := historyOptionName(toggleKey)
+	historyOpt := historyOptionName(clientKey)
+
+	res, err := ctrl.server.Read(ctx, gotmux.ReadRequest{
+		GlobalSessionOptions: []string{toggleOpt, historyOpt},
+	})
+	if err != nil {
+		return oops.In("agents").Code("tmux_failed").With("operation", "read_history").Wrap(err)
+	}
+
+	rawToggle, _ := res.GlobalSessionOptions[toggleOpt].Get()
+	rawHistory, _ := res.GlobalSessionOptions[historyOpt].Get()
+
+	parsedPair, hasPair, err := parseTogglePair(rawToggle)
+	if err != nil {
+		return err
+	}
+
+	var pair *togglePair
+	if hasPair {
+		pair = &parsedPair
+	}
+
+	history, err := parseNavigationHistory(rawHistory)
+	if err != nil {
+		return err
+	}
+
+	nextPair := n.nextTogglePair(ctx, current, target, pair)
+	history = appendNavigationHistory(history, current)
+
+	encodedToggle, err := encodeTogglePair(nextPair)
+	if err != nil {
+		return err
+	}
+
+	encodedHistory, err := json.Marshal(history)
+	if err != nil {
+		return oops.In("agents").
+			Code("encode_history").
+			With("operation", "write_history").
+			Wrap(err)
+	}
+
+	batch := ctrl.server.Batch().GuardServer(res.Server.Identity)
+	if encodedToggle == "" {
+		batch.UnsetGlobalSessionUserOption(toggleOpt)
+	} else {
+		batch.SetGlobalSessionUserOption(toggleOpt, encodedToggle)
+	}
+
+	batch.SetGlobalSessionUserOption(historyOpt, string(encodedHistory))
+
+	if err := batch.Run(ctx); err != nil {
+		return oops.In("agents").Code("tmux_failed").With("operation", "write_history").Wrap(err)
+	}
+
+	return nil
+}
+
+func (n *Navigator) nextTogglePair(
+	ctx context.Context,
+	current CurrentContext,
+	target PaneLocation,
+	pair *togglePair,
+) togglePair {
+	working := contextHistoryEntry(current)
+	if pair != nil && toggleEntryMatches(pair.Agent, current) {
+		if panes, err := n.controller.Panes(ctx); err == nil {
+			if _, ok := togglePane(panes, pair.Working, current); ok {
+				working = pair.Working
+			}
+		}
+	}
+
+	next := togglePair{Working: working, Agent: paneHistoryEntry(target, current.ServerPID)}
+	if pair != nil && next.Agent.PaneID == pair.Working.PaneID &&
+		next.Agent.PanePID == pair.Working.PanePID {
+		return *pair
+	}
+
+	return next
+}
+
+func appendNavigationHistory(history []HistoryEntry, current CurrentContext) []HistoryEntry {
+	currentEntry := contextHistoryEntry(current)
+	if validHistoryEntry(currentEntry) {
+		if len(history) == 0 || history[len(history)-1].PaneID != current.PaneID {
+			history = append(history, currentEntry)
+		} else {
+			history[len(history)-1] = currentEntry
+		}
+	}
+
+	if len(history) > maxNavigationHistory {
+		history = history[len(history)-maxNavigationHistory:]
+	}
+
+	return history
+}
+
+func parseNavigationHistory(raw string) ([]HistoryEntry, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+
+	var history []HistoryEntry
+	if err := json.Unmarshal([]byte(raw), &history); err != nil {
+		return nil, oops.In("agents").
+			Code("corrupt_history").
+			With("operation", "read_history").
+			Wrap(errors.Join(ErrNavigationHistoryCorrupt, err))
+	}
+
+	for _, entry := range history {
+		if !validHistoryEntry(entry) {
+			return nil, oops.In("agents").
+				Code("corrupt_history").
+				With("operation", "read_history").
+				Wrap(ErrNavigationHistoryCorrupt)
+		}
+	}
+
+	return history, nil
 }
 
 func (n *Navigator) backLocked(
@@ -582,11 +802,6 @@ func (n *Navigator) activateWithHistory(
 		return n.activateHistoryLocked(ctx, current, target)
 	}
 
-	panes, err := n.controller.Panes(ctx)
-	if err != nil {
-		return oops.In("agents").Code("tmux_failed").With("operation", "list_panes").Wrap(err)
-	}
-
 	previous, pair, err := n.loadTogglePair(ctx, current.HistoryKey())
 	if err != nil {
 		return err
@@ -594,6 +809,11 @@ func (n *Navigator) activateWithHistory(
 
 	working := contextHistoryEntry(current)
 	if pair != nil && toggleEntryMatches(pair.Agent, current) {
+		panes, err := n.controller.Panes(ctx)
+		if err != nil {
+			return oops.In("agents").Code("tmux_failed").With("operation", "list_panes").Wrap(err)
+		}
+
 		if _, ok := togglePane(panes, pair.Working, current); ok {
 			working = pair.Working
 		}

@@ -30,10 +30,6 @@ type PaneLocation struct {
 	WindowActive bool
 }
 
-func (l PaneLocation) SameWindow(other PaneLocation) bool {
-	return l.WindowID == other.WindowID && SameServerSocket(l.ServerSocket, other.ServerSocket)
-}
-
 func NormalizeServerSocket(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {

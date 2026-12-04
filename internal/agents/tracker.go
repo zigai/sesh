@@ -125,13 +125,6 @@ func (t *Tracker) PaneFailed(paneID string) bool {
 	return t.paneFailed[paneID]
 }
 
-func (t *Tracker) PaneActivity(paneID string) string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	return t.paneActivity[paneID]
-}
-
 func (t *Tracker) clearActiveUnread(activePanes map[string]ActivePane) {
 	for paneID, unread := range t.paneUnread {
 		if !unread {

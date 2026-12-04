@@ -106,13 +106,28 @@ func (n *Navigator) loadTogglePair(
 			Wrap(err)
 	}
 
-	if strings.TrimSpace(raw) == "" {
+	pair, ok, err := parseTogglePair(raw)
+	if err != nil {
+		return raw, nil, err
+	}
+
+	if !ok {
 		return raw, nil, nil
+	}
+
+	return raw, &pair, nil
+}
+
+func parseTogglePair(raw string) (togglePair, bool, error) {
+	var empty togglePair
+
+	if strings.TrimSpace(raw) == "" {
+		return empty, false, nil
 	}
 
 	var pair togglePair
 	if err := json.Unmarshal([]byte(raw), &pair); err != nil {
-		return raw, nil, oops.In("agents").
+		return empty, false, oops.In("agents").
 			Code("corrupt_history").
 			With("operation", "read_toggle").
 			Wrap(errors.Join(ErrNavigationHistoryCorrupt, err))
@@ -122,13 +137,42 @@ func (n *Navigator) loadTogglePair(
 		pair.Working.PaneID == pair.Agent.PaneID ||
 		pair.Working.ServerPID != pair.Agent.ServerPID ||
 		!SameServerSocket(pair.Working.ServerSocket, pair.Agent.ServerSocket) {
-		return raw, nil, oops.In("agents").
+		return empty, false, oops.In("agents").
 			Code("corrupt_history").
 			With("operation", "read_toggle").
 			Wrap(ErrNavigationHistoryCorrupt)
 	}
 
-	return raw, &pair, nil
+	return pair, true, nil
+}
+
+func encodeTogglePair(pair togglePair) (string, error) {
+	if !validHistoryEntry(pair.Working) || !validHistoryEntry(pair.Agent) {
+		return "", nil
+	}
+
+	encoded, err := json.Marshal(pair)
+	if err != nil {
+		return "", oops.In("agents").
+			Code("encode_history").
+			With("operation", "write_toggle").
+			Wrap(err)
+	}
+
+	return string(encoded), nil
+}
+
+func (n *Navigator) writeTogglePair(ctx context.Context, clientKey string, pair togglePair) error {
+	next, err := encodeTogglePair(pair)
+	if err != nil {
+		return err
+	}
+
+	if err := n.controller.SetHistory(ctx, toggleHistoryKey(clientKey), next); err != nil {
+		return oops.In("agents").Code("tmux_failed").With("operation", "write_toggle").Wrap(err)
+	}
+
+	return nil
 }
 
 func (n *Navigator) stageToggleAndActivate(

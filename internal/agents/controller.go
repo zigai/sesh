@@ -75,23 +75,19 @@ func (c *tmuxController) SessionWindows(
 	ctx context.Context,
 	sessionID string,
 ) ([]SessionWindow, error) {
-	session, err := c.server.Session(ctx, gotmux.SessionID(sessionID))
-	if err != nil {
+	if !gotmux.SessionID(sessionID).Valid() {
 		return nil, oops.In("agents").
 			Code("session_not_found").
 			With("operation", "session_windows").
-			Wrap(err)
+			Wrap(gotmux.ErrInvalidArgument)
 	}
 
-	info, err := session.Info(ctx)
-	if err != nil {
-		return nil, oops.In("agents").
-			Code("tmux_failed").
-			With("operation", "session_info").
-			Wrap(err)
-	}
+	filter := gotmux.Format("#{==:#{session_id}," + sessionID + "}")
 
-	links, err := session.Windows(ctx)
+	res, err := c.server.Read(ctx, gotmux.ReadRequest{
+		Sessions: gotmux.PresentValue(gotmux.QueryOptions{Filter: filter, ExtraFields: nil}),
+		Windows:  gotmux.PresentValue(gotmux.QueryOptions{Filter: filter, ExtraFields: nil}),
+	})
 	if err != nil {
 		return nil, oops.In("agents").
 			Code("tmux_failed").
@@ -99,22 +95,22 @@ func (c *tmuxController) SessionWindows(
 			Wrap(err)
 	}
 
-	windows := make([]SessionWindow, 0, len(links))
+	if len(res.Sessions) == 0 {
+		return nil, oops.In("agents").
+			Code("session_not_found").
+			With("operation", "session_windows").
+			Wrap(gotmux.ErrNotFound)
+	}
 
-	for _, link := range links {
-		linkInfo, linkErr := link.Info(ctx)
-		if linkErr != nil {
-			return nil, oops.In("agents").
-				Code("tmux_failed").
-				With("operation", "window_info").
-				Wrap(linkErr)
-		}
+	sessionName := res.Sessions[0].Name
+	windows := make([]SessionWindow, 0, len(res.Links))
 
+	for _, link := range res.Links {
 		windows = append(windows, SessionWindow{
-			SessionID:   string(linkInfo.SessionID),
-			SessionName: info.Name,
-			WindowID:    string(linkInfo.WindowID),
-			WindowIndex: strconv.Itoa(linkInfo.Index),
+			SessionID:   string(link.SessionID),
+			SessionName: sessionName,
+			WindowID:    string(link.WindowID),
+			WindowIndex: strconv.Itoa(link.Index),
 		})
 	}
 
@@ -133,26 +129,54 @@ func (c *tmuxController) Activate(
 			Wrap(ErrPaneNotLive)
 	}
 
-	if err := c.switchSession(ctx, current, target); err != nil {
-		return err
+	batch := c.server.Batch()
+
+	if current.SessionID != target.SessionID {
+		if err := c.queueSessionSwitch(ctx, batch, current, target); err != nil {
+			return err
+		}
 	}
 
-	if err := c.selectWindow(ctx, current, target); err != nil {
-		return err
+	if current.WindowID != target.WindowID {
+		window, err := c.server.WindowHandle(gotmux.WindowID(target.WindowID))
+		if err != nil {
+			return oops.In("agents").
+				Code("invalid_target").
+				With("operation", "select_window").
+				Wrap(err)
+		}
+
+		batch.SelectWindow(window, gotmux.SelectWindowOptions{PreserveZoom: false, Last: false})
 	}
 
-	return c.selectPane(ctx, target)
+	pane, err := c.server.PaneHandle(gotmux.PaneID(target.PaneID))
+	if err != nil {
+		return oops.In("agents").
+			Code("invalid_target").
+			With("operation", "select_pane").
+			Wrap(err)
+	}
+
+	batch.SelectPane(pane, gotmux.SelectPaneOptions{PreserveZoom: false, Last: false})
+
+	if err := batch.Run(ctx); err != nil {
+		return oops.In("agents").Code("tmux_failed").With("operation", "activate").Wrap(err)
+	}
+
+	return nil
 }
 
 func (c *tmuxController) History(ctx context.Context, clientKey string) (string, error) {
 	option := historyOptionName(clientKey)
 
-	value, err := c.server.GlobalSessionOptions().User(ctx, option)
+	res, err := c.server.Read(ctx, gotmux.ReadRequest{
+		GlobalSessionOptions: []string{option},
+	})
 	if err != nil {
 		return "", oops.In("agents").Code("tmux_failed").With("operation", "read_history").Wrap(err)
 	}
 
-	raw, ok := value.Effective.Get()
+	raw, ok := res.GlobalSessionOptions[option].Get()
 	if !ok {
 		return "", nil
 	}
@@ -162,20 +186,15 @@ func (c *tmuxController) History(ctx context.Context, clientKey string) (string,
 
 func (c *tmuxController) SetHistory(ctx context.Context, clientKey string, raw string) error {
 	option := historyOptionName(clientKey)
-	options := c.server.GlobalSessionOptions()
+	batch := c.server.Batch()
 
 	if raw == "" {
-		if err := options.UnsetUser(ctx, option); err != nil {
-			return oops.In("agents").
-				Code("tmux_failed").
-				With("operation", "write_history").
-				Wrap(err)
-		}
-
-		return nil
+		batch.UnsetGlobalSessionUserOption(option)
+	} else {
+		batch.SetGlobalSessionUserOption(option, raw)
 	}
 
-	if err := options.SetUser(ctx, option, raw); err != nil {
+	if err := batch.Run(ctx); err != nil {
 		return oops.In("agents").Code("tmux_failed").With("operation", "write_history").Wrap(err)
 	}
 
@@ -216,6 +235,46 @@ func (c *tmuxController) Unlock(ctx context.Context, channel string) error {
 	if err := c.server.Unlock(ctx, channel); err != nil {
 		return oops.In("agents").Code("tmux_failed").With("operation", "unlock").Wrap(err)
 	}
+
+	return nil
+}
+
+func (c *tmuxController) queueSessionSwitch(
+	ctx context.Context,
+	batch *gotmux.Batch,
+	current CurrentContext,
+	target PaneLocation,
+) error {
+	clientName := current.ClientName
+	if clientName == "" {
+		clientName = c.soleClientForSession(ctx, current.SessionID)
+	}
+
+	if clientName == "" {
+		return c.switchSession(ctx, current, target)
+	}
+
+	client, err := c.server.ClientHandle(gotmux.ClientName(clientName))
+	if err != nil {
+		return oops.In("agents").
+			Code("client_not_found").
+			With("operation", "switch_client").
+			Wrap(err)
+	}
+
+	sess, err := c.server.SessionHandle(gotmux.SessionID(target.SessionID))
+	if err != nil {
+		return oops.In("agents").
+			Code("invalid_target").
+			With("operation", "switch_client").
+			Wrap(err)
+	}
+
+	batch.SwitchClient(
+		client,
+		sess,
+		gotmux.SwitchOptions{ToggleReadOnly: false, PreserveEnvironment: false},
+	)
 
 	return nil
 }
@@ -334,15 +393,15 @@ func (c *tmuxController) contextFromClient(
 	ctx context.Context,
 	name string,
 ) (CurrentContext, error) {
-	client, err := c.server.Client(ctx, gotmux.ClientName(name))
-	if err != nil {
-		return CurrentContext{}, oops.In("agents").
-			Code("client_not_found").
-			With("operation", "current_context").
-			Wrap(err)
-	}
-
-	info, err := client.Info(ctx)
+	res, err := c.server.Read(ctx, gotmux.ReadRequest{
+		Clients:  gotmux.PresentValue(gotmux.QueryOptions{Filter: "", ExtraFields: nil}),
+		Sessions: gotmux.PresentValue(gotmux.QueryOptions{Filter: "", ExtraFields: nil}),
+		Windows:  gotmux.PresentValue(gotmux.QueryOptions{Filter: "", ExtraFields: nil}),
+		Panes: gotmux.PresentValue(gotmux.QueryOptions{
+			Filter:      gotmux.Format("#{pane_active}"),
+			ExtraFields: []string{"window_active"},
+		}),
+	})
 	if err != nil {
 		return CurrentContext{}, oops.In("agents").
 			Code("tmux_failed").
@@ -350,7 +409,30 @@ func (c *tmuxController) contextFromClient(
 			Wrap(err)
 	}
 
-	sessionID, ok := info.SessionID.Get()
+	c.cacheServerPID(res.Server.Identity.PID)
+
+	var (
+		clientInfo gotmux.ClientInfo
+		found      bool
+	)
+
+	for _, client := range res.Clients {
+		if string(client.Name) == name {
+			clientInfo = client
+			found = true
+
+			break
+		}
+	}
+
+	if !found {
+		return CurrentContext{}, oops.In("agents").
+			Code("client_not_found").
+			With("operation", "current_context").
+			Wrap(gotmux.ErrNotFound)
+	}
+
+	sessionID, ok := clientInfo.SessionID.Get()
 	if !ok {
 		return CurrentContext{}, oops.In("agents").
 			Code("client_detached").
@@ -358,30 +440,129 @@ func (c *tmuxController) contextFromClient(
 			Wrap(ErrCurrentContextUnknown)
 	}
 
-	current, err := c.contextFromSessionID(ctx, sessionID)
-	if err != nil {
-		return CurrentContext{}, err
+	return activeContextForSession(res, clientInfo, sessionID)
+}
+
+func activeContextForSession(
+	res gotmux.ReadResult,
+	clientInfo gotmux.ClientInfo,
+	sessionID gotmux.SessionID,
+) (CurrentContext, error) {
+	var (
+		activeLink gotmux.WindowLinkInfo
+		haveLink   bool
+	)
+
+	for _, link := range res.Links {
+		if link.SessionID == sessionID && link.Active {
+			activeLink = link
+			haveLink = true
+
+			break
+		}
 	}
 
-	current.ClientName = string(info.Name)
-	current.ClientTTY = info.TTY
+	if !haveLink {
+		return CurrentContext{}, oops.In("agents").
+			Code("no_active_window").
+			With("operation", "current_context").
+			Wrap(ErrCurrentContextUnknown)
+	}
 
-	return current, nil
+	sessionName := ""
+
+	for _, sess := range res.Sessions {
+		if sess.ID == sessionID {
+			sessionName = sess.Name
+
+			break
+		}
+	}
+
+	for _, pane := range res.Panes {
+		if pane.WindowID != activeLink.WindowID || !pane.Active {
+			continue
+		}
+
+		loc := PaneLocationFromInfo(pane)
+		loc.SessionID = string(sessionID)
+		loc.WindowIndex = strconv.Itoa(activeLink.Index)
+
+		if sessionName != "" {
+			loc.SessionName = sessionName
+		}
+
+		current := contextFromPane(loc, string(clientInfo.Name), res.Server.Identity.PID)
+		current.ClientTTY = clientInfo.TTY
+
+		return current, nil
+	}
+
+	return CurrentContext{}, oops.In("agents").
+		Code("no_active_window").
+		With("operation", "current_context").
+		Wrap(ErrCurrentContextUnknown)
 }
 
 func (c *tmuxController) contextFromSessionID(
 	ctx context.Context,
 	sessionID gotmux.SessionID,
 ) (CurrentContext, error) {
-	session, err := c.server.Session(ctx, sessionID)
-	if err != nil {
+	if !sessionID.Valid() {
 		return CurrentContext{}, oops.In("agents").
 			Code("session_not_found").
+			With("operation", "current_context").
+			Wrap(gotmux.ErrInvalidArgument)
+	}
+
+	res, err := c.server.Read(ctx, gotmux.ReadRequest{
+		Sessions: gotmux.PresentValue(gotmux.QueryOptions{
+			Filter:      gotmux.Format("#{==:#{session_id}," + string(sessionID) + "}"),
+			ExtraFields: nil,
+		}),
+		Panes: gotmux.PresentValue(gotmux.QueryOptions{
+			Filter: gotmux.Format(
+				"#{&&:#{==:#{session_id}," + string(
+					sessionID,
+				) + "},#{&&:#{window_active},#{pane_active}}}",
+			),
+			ExtraFields: []string{"window_active"},
+		}),
+		Clients: gotmux.PresentValue(gotmux.QueryOptions{Filter: "", ExtraFields: nil}),
+	})
+	if err != nil {
+		return CurrentContext{}, oops.In("agents").
+			Code("tmux_failed").
 			With("operation", "current_context").
 			Wrap(err)
 	}
 
-	return c.contextFromSession(ctx, session)
+	c.cacheServerPID(res.Server.Identity.PID)
+
+	if len(res.Sessions) == 0 {
+		return CurrentContext{}, oops.In("agents").
+			Code("session_not_found").
+			With("operation", "current_context").
+			Wrap(gotmux.ErrNotFound)
+	}
+
+	if len(res.Panes) == 0 {
+		return CurrentContext{}, oops.In("agents").
+			Code("no_active_window").
+			With("operation", "current_context").
+			Wrap(ErrCurrentContextUnknown)
+	}
+
+	loc := PaneLocationFromInfo(res.Panes[0])
+	if loc.SessionName == "" {
+		loc.SessionName = res.Sessions[0].Name
+	}
+
+	return contextFromPane(
+		loc,
+		soleClientInList(res.Clients, string(sessionID)),
+		res.Server.Identity.PID,
+	), nil
 }
 
 func (c *tmuxController) contextFromSessionName(
@@ -396,75 +577,7 @@ func (c *tmuxController) contextFromSessionName(
 			Wrap(err)
 	}
 
-	return c.contextFromSession(ctx, session)
-}
-
-func (c *tmuxController) contextFromSession(
-	ctx context.Context,
-	session gotmux.Session,
-) (CurrentContext, error) {
-	links, err := session.Windows(ctx)
-	if err != nil {
-		return CurrentContext{}, oops.In("agents").
-			Code("tmux_failed").
-			With("operation", "session_windows").
-			Wrap(err)
-	}
-
-	for _, link := range links {
-		info, infoErr := link.Info(ctx)
-		if infoErr != nil {
-			return CurrentContext{}, oops.In("agents").
-				Code("tmux_failed").
-				With("operation", "window_info").
-				Wrap(infoErr)
-		}
-
-		if !info.Active {
-			continue
-		}
-
-		pane, paneErr := link.Window().ActivePane(ctx)
-		if paneErr != nil {
-			return CurrentContext{}, oops.In("agents").
-				Code("tmux_failed").
-				With("operation", "active_pane").
-				Wrap(paneErr)
-		}
-
-		paneInfo, paneErr := pane.Info(ctx)
-		if paneErr != nil {
-			return CurrentContext{}, oops.In("agents").
-				Code("tmux_failed").
-				With("operation", "pane_info").
-				Wrap(paneErr)
-		}
-
-		current := CurrentContext{
-			ServerSocket: c.socketPath(),
-			ClientName:   "",
-			ClientTTY:    "",
-			SessionID:    string(info.SessionID),
-			SessionName:  "",
-			WindowID:     string(info.WindowID),
-			PaneID:       string(paneInfo.ID),
-			PanePID:      paneInfo.PID,
-			ServerPID:    c.resolveServerPID(ctx),
-		}
-
-		if sessionInfo, sessionErr := session.Info(ctx); sessionErr == nil {
-			current.SessionName = sessionInfo.Name
-		}
-
-		current.ClientName = c.soleClientForSession(ctx, current.SessionID)
-
-		return current, nil
-	}
-
-	return CurrentContext{}, oops.In("agents").
-		Code("no_active_window").
-		With("operation", "current_context").
-		Wrap(ErrCurrentContextUnknown)
+	return c.contextFromSessionID(ctx, session.ID())
 }
 
 func (c *tmuxController) ambientContext(ctx context.Context) (CurrentContext, error) {
@@ -582,6 +695,10 @@ func (c *tmuxController) soleClientForSession(ctx context.Context, sessionID str
 		return ""
 	}
 
+	return soleClientInList(clients, sessionID)
+}
+
+func soleClientInList(clients []gotmux.ClientInfo, sessionID string) string {
 	name := ""
 
 	for _, client := range clients {
@@ -661,43 +778,6 @@ func (c *tmuxController) switchSession(
 	return nil
 }
 
-func (c *tmuxController) selectWindow(
-	ctx context.Context,
-	current CurrentContext,
-	target PaneLocation,
-) error {
-	if current.WindowID == target.WindowID {
-		return nil
-	}
-
-	window, err := c.server.Window(ctx, gotmux.WindowID(target.WindowID))
-	if err != nil {
-		return oops.In("agents").Code("invalid_target").With("operation", "select_window").Wrap(err)
-	}
-
-	if err := window.SelectWith(
-		ctx,
-		gotmux.SelectWindowOptions{PreserveZoom: false, Last: false},
-	); err != nil {
-		return oops.In("agents").Code("tmux_failed").With("operation", "select_window").Wrap(err)
-	}
-
-	return nil
-}
-
-func (c *tmuxController) selectPane(ctx context.Context, target PaneLocation) error {
-	pane, err := c.server.Pane(ctx, gotmux.PaneID(target.PaneID))
-	if err != nil {
-		return oops.In("agents").Code("invalid_target").With("operation", "select_pane").Wrap(err)
-	}
-
-	if err := pane.Select(ctx); err != nil {
-		return oops.In("agents").Code("tmux_failed").With("operation", "select_pane").Wrap(err)
-	}
-
-	return nil
-}
-
 func (c *tmuxController) runCommands(ctx context.Context, commands ...gotmux.Command) error {
 	if len(commands) == 0 {
 		return nil
@@ -721,6 +801,16 @@ func (c *tmuxController) socketPath() string {
 	}
 
 	return NormalizeServerSocket(c.server.Endpoint().SocketPath)
+}
+
+func (c *tmuxController) cacheServerPID(pid int) {
+	if pid <= 0 {
+		return
+	}
+
+	c.mu.Lock()
+	c.serverPID = pid
+	c.mu.Unlock()
 }
 
 func (c *tmuxController) resolveServerPID(ctx context.Context) int {
