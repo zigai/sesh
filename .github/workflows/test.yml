@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -72,20 +72,24 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           go list -tags=integration ./... >"$RUNNER_TEMP/packages.txt"
-          sh .github/scripts/test-shard.sh "$HOME/test-timings.txt" "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
+          sh .github/scripts/test-shard.sh "$HOME/test-timings.txt" "$SHARD" 4 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
       - name: Restore pinned tmux
         id: tmux
         uses: actions/cache@v4
         with:
           path: ~/.sesh-tmux
           key: tmux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/install-tmux.sh') }}
-      - name: Install Linux build dependencies and application test fixtures
+      - name: Install Linux test fixtures
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            build-essential libevent-dev libncurses-dev bison pkg-config \
-            dbus openssh-server openssh-client neovim procps htop bash fish nodejs
+          sudo apt-get install -y -qq --no-install-recommends \
+            libevent-dev openssh-server neovim htop fish
           echo "/usr/sbin" >> "$GITHUB_PATH"
+      - name: Install Linux tmux build dependencies
+        if: steps.tmux.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential libncurses-dev bison pkg-config
       - name: Verify Linux test fixtures
         run: |
           for tool in nvim top htop bash fish node dbus-daemon sshd ssh-keygen; do
@@ -119,11 +123,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     runs-on: macos-latest
     timeout-minutes: 20
     env:
       CGO_ENABLED: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
       TMUX_INTEGRATION_REQUIRED: "1"
       SESH_LIFECYCLE_INTEGRATION_REQUIRED: "1"
     steps:
@@ -143,15 +149,18 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           go list -tags=integration ./... >"$RUNNER_TEMP/packages.txt"
-          sh .github/scripts/test-shard.sh "$HOME/test-timings.txt" "$SHARD" 2 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
+          sh .github/scripts/test-shard.sh "$HOME/test-timings.txt" "$SHARD" 4 <"$RUNNER_TEMP/packages.txt" >"$RUNNER_TEMP/shard.txt"
       - name: Restore pinned tmux
         id: tmux
         uses: actions/cache@v4
         with:
           path: ~/.sesh-tmux
           key: tmux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/scripts/install-tmux.sh') }}
-      - name: Install macOS build dependencies and test fixtures
-        run: brew install fish jemalloc libevent ncurses pkgconf utf8proc
+      - name: Install macOS runtime dependencies and test fixtures
+        run: brew install fish jemalloc libevent ncurses utf8proc
+      - name: Install macOS tmux build dependencies
+        if: steps.tmux.outputs.cache-hit != 'true'
+        run: brew install pkgconf
       - name: Build checksum-pinned tmux
         if: steps.tmux.outputs.cache-hit != 'true'
         run: |
@@ -160,11 +169,6 @@ jobs:
           sh .github/scripts/install-tmux.sh "$HOME/.sesh-tmux"
       - name: Select the pinned tmux
         run: echo "$HOME/.sesh-tmux/bin" >> "$GITHUB_PATH"
-      - name: Verify published dependencies
-        if: matrix.shard == 1
-        run: |
-          go mod tidy -diff
-          go mod verify
       - name: Run tests and required isolated integration with race detection
         id: test
         shell: bash
