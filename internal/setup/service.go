@@ -33,12 +33,14 @@ const (
 	TmuxServiceName        = "sesh-tmux.service"
 	RemoteServiceName      = "sesh-remote-monitor.service"
 	AgentStatusServiceName = "sesh-agent-status.service"
+	PickerServiceName      = "sesh-picker.service"
 	CoordinatorServiceName = "sesh-coordinator.service"
 	RestoreServiceName     = "sesh-restore.service"
 	AutosaveAgentName      = "com.zigai.sesh.autosave.plist"
 	TmuxAgentName          = "com.zigai.sesh.tmux.plist"
 	RemoteAgentName        = "com.zigai.sesh.remote-monitor.plist"
 	AgentStatusAgentName   = "com.zigai.sesh.agent-status.plist"
+	PickerAgentName        = "com.zigai.sesh.picker.plist"
 	CoordinatorAgentName   = "com.zigai.sesh.coordinator.plist"
 )
 
@@ -48,10 +50,7 @@ const (
 	restoreStartTimeout = "10min"
 )
 
-const (
-	stopBudgetGrace  = 5 * time.Second
-	secondsPerMinute = 60
-)
+const stopBudgetGrace = 5 * time.Second
 
 const (
 	tmuxForegroundRequirement    = "tmux >= 3.7 foreground server mode is not verified on this host"
@@ -110,6 +109,17 @@ type ServiceDefinition struct {
 	Path     string
 	Content  string
 	Requires []string
+}
+
+type socketDaemonSpec struct {
+	operation      string
+	serviceName    string
+	agentName      string
+	purpose        string
+	launchdLabel   string
+	launchdComment string
+	args           func(ServiceInputs) []string
+	renderSystemd  func(ServiceInputs) string
 }
 
 func ServiceDirectory(platform string) (string, error) {
@@ -266,57 +276,39 @@ func AgentStatusArgs(inputs ServiceInputs) []string {
 }
 
 func AgentStatusDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
-	if inputs.Platform == "" {
-		inputs.Platform = runtime.GOOS
-	}
+	return renderSocketDaemonDefinition(
+		inputs,
+		socketDaemonSpec{
+			operation:      "render_agent_status_definition",
+			serviceName:    AgentStatusServiceName,
+			agentName:      AgentStatusAgentName,
+			purpose:        "agent window status tracker",
+			launchdLabel:   "com.zigai.sesh.agent-status",
+			launchdComment: "sesh agent window status tracker",
+			args:           AgentStatusArgs,
+			renderSystemd:  renderSystemdAgentStatus,
+		},
+	)
+}
 
-	if err := validateServiceInputs(inputs); err != nil {
-		return ServiceDefinition{}, oops.In("setup").
-			Code("setup_service_failed").
-			With("operation", "render_agent_status_definition").
-			Wrap(err)
-	}
+func PickerArgs(inputs ServiceInputs) []string {
+	return []string{"daemon", "picker", "--socket", inputs.SocketPath}
+}
 
-	root, err := ServiceDirectory(inputs.Platform)
-	if err != nil {
-		return ServiceDefinition{}, oops.In("setup").
-			Code("setup_service_failed").
-			With("operation", "render_agent_status_definition").
-			Wrap(err)
-	}
-
-	definition := ServiceDefinition{
-		Name:     AgentStatusServiceName,
-		Kind:     KindSystemdService,
-		Purpose:  "agent window status tracker",
-		Path:     filepath.Join(root, AgentStatusServiceName),
-		Content:  "",
-		Requires: nil,
-	}
-
-	switch inputs.Platform {
-	case PlatformLinux:
-		definition.Content = renderSystemdAgentStatus(inputs)
-	case PlatformDarwin:
-		definition.Kind = KindLaunchdAgent
-		definition.Name = AgentStatusAgentName
-		definition.Path = filepath.Join(root, AgentStatusAgentName)
-		definition.Content = renderLaunchdAgent(
-			"com.zigai.sesh.agent-status",
-			"sesh agent window status tracker",
-			inputs.Program,
-			AgentStatusArgs(inputs),
-			0,
-			true,
-		)
-	default:
-		return ServiceDefinition{}, oops.In("setup").
-			Code("setup_service_failed").
-			With("operation", "render_agent_status_definition").
-			Wrap(ErrUnsupportedPlatform)
-	}
-
-	return definition, nil
+func PickerDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
+	return renderSocketDaemonDefinition(
+		inputs,
+		socketDaemonSpec{
+			operation:      "render_picker_definition",
+			serviceName:    PickerServiceName,
+			agentName:      PickerAgentName,
+			purpose:        "warm picker popup server",
+			launchdLabel:   "com.zigai.sesh.picker",
+			launchdComment: "sesh warm picker popup server",
+			args:           PickerArgs,
+			renderSystemd:  renderSystemdPicker,
+		},
+	)
 }
 
 func CoordinatorArgs(inputs ServiceInputs) []string {
@@ -390,6 +382,63 @@ func CoordinatorDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
 	return definition, nil
 }
 
+func renderSocketDaemonDefinition(
+	inputs ServiceInputs,
+	spec socketDaemonSpec,
+) (ServiceDefinition, error) {
+	if inputs.Platform == "" {
+		inputs.Platform = runtime.GOOS
+	}
+
+	if err := validateServiceInputs(inputs); err != nil {
+		return ServiceDefinition{}, oops.In("setup").
+			Code("setup_service_failed").
+			With("operation", spec.operation).
+			Wrap(err)
+	}
+
+	root, err := ServiceDirectory(inputs.Platform)
+	if err != nil {
+		return ServiceDefinition{}, oops.In("setup").
+			Code("setup_service_failed").
+			With("operation", spec.operation).
+			Wrap(err)
+	}
+
+	definition := ServiceDefinition{
+		Name:     spec.serviceName,
+		Kind:     KindSystemdService,
+		Purpose:  spec.purpose,
+		Path:     filepath.Join(root, spec.serviceName),
+		Content:  "",
+		Requires: nil,
+	}
+
+	switch inputs.Platform {
+	case PlatformLinux:
+		definition.Content = spec.renderSystemd(inputs)
+	case PlatformDarwin:
+		definition.Kind = KindLaunchdAgent
+		definition.Name = spec.agentName
+		definition.Path = filepath.Join(root, spec.agentName)
+		definition.Content = renderLaunchdAgent(
+			spec.launchdLabel,
+			spec.launchdComment,
+			inputs.Program,
+			spec.args(inputs),
+			0,
+			true,
+		)
+	default:
+		return ServiceDefinition{}, oops.In("setup").
+			Code("setup_service_failed").
+			With("operation", spec.operation).
+			Wrap(ErrUnsupportedPlatform)
+	}
+
+	return definition, nil
+}
+
 func renderSystemdCoordinatorService(inputs ServiceInputs) string {
 	var content strings.Builder
 
@@ -444,6 +493,27 @@ func renderSystemdAgentStatus(inputs ServiceInputs) string {
 	content.WriteString("Type=exec\n")
 	content.WriteString(
 		"ExecStart=" + systemdCommand(inputs.Program, AgentStatusArgs(inputs)) + "\n",
+	)
+	content.WriteString("SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) + "\n")
+	content.WriteString("Restart=on-failure\n\n")
+	content.WriteString("[Install]\n")
+	content.WriteString("WantedBy=default.target\n")
+
+	return content.String()
+}
+
+func renderSystemdPicker(inputs ServiceInputs) string {
+	var content strings.Builder
+
+	content.WriteString(managedComment())
+	content.WriteString("[Unit]\n")
+	content.WriteString("Description=sesh warm picker popup server\n")
+	content.WriteString("Documentation=man:sesh(1)\n")
+	content.WriteString(managedTmuxOrdering(inputs, false) + "\n")
+	content.WriteString("[Service]\n")
+	content.WriteString("Type=exec\n")
+	content.WriteString(
+		"ExecStart=" + systemdCommand(inputs.Program, PickerArgs(inputs)) + "\n",
 	)
 	content.WriteString("SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) + "\n")
 	content.WriteString("Restart=on-failure\n\n")

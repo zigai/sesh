@@ -56,6 +56,8 @@ const (
 	sessionIDFlag     = "current-session-id"
 	uiFlag            = "ui"
 	modeFlag          = "mode"
+	modeSnapshots     = "snapshots"
+	snapshotPopupSize = "80%"
 	uiAuto            = "auto"
 	launchMaxAge      = time.Minute
 )
@@ -178,6 +180,7 @@ func NewPickCommand(remote ...RemoteFactory) *cobra.Command {
 	cmd.AddCommand(
 		newPickPopupCommand(remoteFactory),
 		newPickUICommand(remoteFactory),
+		newPickKeysUICommand(),
 	)
 
 	return cmd
@@ -282,20 +285,16 @@ func runPickCommand(
 	presentation presentation,
 	remoteFactory RemoteFactory,
 ) error {
-	runtime, err := preparePickerCommand(ctx, cmd)
+	workspace, err := clibase.ResolveWorkspace(ctx, cmd)
 	if err != nil {
 		return err
-	}
-
-	if mode, _ := cmd.Flags().GetString(modeFlag); mode != "" {
-		runtime.state.PopupDisplayMode = mode
 	}
 
 	if !hasTerminal(cmd) {
 		return clibase.NewExitError(clibase.ExitCodeUsage, errPickerTerminalRequired)
 	}
 
-	return runPickerInteractive(ctx, cmd, presentation, runtime, remoteFactory)
+	return runPickerInteractive(ctx, cmd, presentation, workspace, remoteFactory)
 }
 
 func resolvePickerPresentation(choice string, getenv func(string) string) (presentation, error) {
@@ -324,21 +323,35 @@ func runPickerInteractive(
 	ctx context.Context,
 	cmd *cobra.Command,
 	presentation presentation,
-	runtime commandRuntime,
+	workspace app.Workspace,
 	remoteFactory RemoteFactory,
 ) error {
+	var (
+		state    *session.State
+		stateErr error
+		stateWG  sync.WaitGroup
+	)
+
+	stateWG.Go(func() {
+		state, stateErr = session.LoadState(workspace.History)
+	})
+
 	remote, err := configurePickerRemote(
 		ctx,
-		runtime.workspace.Config,
-		runtime.workspace.Socket,
+		workspace.Config,
+		workspace.Socket,
 		remoteFactory,
 	)
 	if err != nil {
+		stateWG.Wait()
+
 		return err
 	}
 
-	services, err := newServices(ctx, runtime.workspace, commandTerminalStreams(cmd), remote)
+	services, err := newServices(ctx, workspace, commandTerminalStreams(cmd), remote)
 	if err != nil {
+		stateWG.Wait()
+
 		return err
 	}
 
@@ -347,6 +360,20 @@ func runPickerInteractive(
 	services.currentSessionID, _ = cmd.Flags().GetString(sessionIDFlag)
 	services.startInitialReads(ctx)
 
+	stateWG.Wait()
+
+	if stateErr != nil {
+		return errors.Join(
+			oops.In("cli").With("operation", "load_history").Wrap(stateErr),
+			services.Close(),
+		)
+	}
+
+	if mode, _ := cmd.Flags().GetString(modeFlag); mode != "" {
+		state.PopupDisplayMode = mode
+	}
+
+	runtime := commandRuntime{workspace: workspace, state: state}
 	startMode := runtime.state.PopupDisplayMode
 
 	// Workers stop when the program ends; joining them waits until the popup is closed.
@@ -432,6 +459,17 @@ func finishPickerInteractive(
 		)
 	}
 
+	var openHandoffErr error
+	if services.popupChild {
+		openHandoffErr = handoff.open(
+			ctx,
+			cmd,
+			services.server,
+			runtime.workspace.Config,
+			remoteFactory,
+		)
+	}
+
 	finalModel.Close(ctx)
 
 	var deferredErr error
@@ -449,24 +487,10 @@ func finishPickerInteractive(
 	return errors.Join(
 		runErr,
 		handoffErr,
+		openHandoffErr,
 		deferredErr,
 		services.Close(),
-		handoff.open(ctx, cmd, runtime.workspace.Config, remoteFactory),
 	)
-}
-
-func preparePickerCommand(ctx context.Context, cmd *cobra.Command) (commandRuntime, error) {
-	workspace, err := clibase.ResolveWorkspace(ctx, cmd)
-	if err != nil {
-		return commandRuntime{}, err
-	}
-
-	state, err := session.LoadState(workspace.History)
-	if err != nil {
-		return commandRuntime{}, oops.In("cli").With("operation", "load_history").Wrap(err)
-	}
-
-	return commandRuntime{workspace: workspace, state: state}, nil
 }
 
 func configurePickerRemote(
@@ -529,21 +553,13 @@ func resolvePopupClient(
 		targetClient = os.Getenv(clientEnvironment)
 	}
 
-	clients, err := server.Clients(ctx)
+	clients, err := listPopupClients(ctx, caller, server)
 	if err != nil {
-		return gotmux.ClientInfo{}, remoteCLIError("list_picker_clients", err)
+		return gotmux.ClientInfo{}, err
 	}
 
 	if targetClient != "" {
-		for _, c := range clients {
-			if string(c.Name) == targetClient && !c.Control {
-				applyClientDimensionOverrides(caller, &c)
-
-				return c, nil
-			}
-		}
-
-		return gotmux.ClientInfo{}, session.ErrInvokingClientUnavailable
+		return selectNamedPopupClient(clients, targetClient, caller)
 	}
 
 	var eligible []gotmux.ClientInfo
@@ -574,71 +590,147 @@ func resolvePopupClient(
 	return invoked, nil
 }
 
+func listPopupClients(
+	ctx context.Context,
+	caller action.Caller,
+	server *gotmux.Server,
+) ([]gotmux.ClientInfo, error) {
+	var (
+		clients []gotmux.ClientInfo
+		err     error
+	)
+
+	if caller.Session != "" && !strings.HasPrefix(caller.Session, "$") {
+		clients, err = server.ClientsWith(ctx, gotmux.QueryOptions{
+			ExtraFields: []string{"session_name"},
+			Filter:      "",
+		})
+	} else {
+		clients, err = server.Clients(ctx)
+	}
+
+	if err != nil {
+		return nil, remoteCLIError("list_picker_clients", err)
+	}
+
+	return clients, nil
+}
+
+func selectNamedPopupClient(
+	clients []gotmux.ClientInfo,
+	targetClient string,
+	caller action.Caller,
+) (gotmux.ClientInfo, error) {
+	for _, c := range clients {
+		if string(c.Name) == targetClient && !c.Control {
+			applyClientDimensionOverrides(caller, &c)
+
+			return c, nil
+		}
+	}
+
+	return gotmux.ClientInfo{}, session.ErrInvokingClientUnavailable
+}
+
 func openPickerPopup(
 	ctx context.Context,
 	cmd *cobra.Command,
-	runtime commandRuntime,
+	workspace app.Workspace,
 	caller action.Caller,
 	mode string,
 	launchedAt time.Time,
 ) error {
-	server, err := tmuxserver.OpenInteractive(runtime.workspace.Socket)
+	var (
+		state    *session.State
+		stateErr error
+		stateWG  sync.WaitGroup
+	)
+
+	stateWG.Go(func() {
+		state, stateErr = session.LoadState(workspace.History)
+	})
+
+	server, err := tmuxserver.OpenInteractive(workspace.Socket)
 	if err != nil {
+		stateWG.Wait()
+
 		return oops.In("cli").With("operation", "open_tmux").Wrap(err)
 	}
 
 	executable, err := os.Executable()
 	if err != nil {
+		stateWG.Wait()
+
 		return oops.In("cli").With("operation", "resolve_executable").Wrap(err)
 	}
 
 	client, err := resolvePopupClient(ctx, caller, server)
 	if err != nil {
+		stateWG.Wait()
+
 		return oops.In("cli").With("operation", "resolve_popup_client").Wrap(err)
 	}
 
 	originSessionID, present := client.SessionID.Get()
 	if !present || originSessionID == "" {
+		stateWG.Wait()
+
 		return session.ErrInvokingClientUnavailable
 	}
 
 	if err := checkPopupClientSession(
 		ctx,
 		server,
+		client,
 		caller.Session,
 		string(originSessionID),
 	); err != nil {
+		stateWG.Wait()
+
 		return err
 	}
+
+	stateWG.Wait()
+
+	if stateErr != nil {
+		return oops.In("cli").With("operation", "load_history").Wrap(stateErr)
+	}
+
+	if mode != "" {
+		state.PopupDisplayMode = mode
+	}
+
+	runtime := commandRuntime{workspace: workspace, state: state}
 
 	targetPane := caller.Pane
 	if targetPane == "" {
 		targetPane = os.Getenv("TMUX_PANE")
 	}
 
-	if err := savePopupCommand(
-		ctx, cmd, server, runtime.workspace, runtime.state, mode, executable, client,
-	); err != nil {
-		return err
-	}
+	saveDone := make(chan error, 1)
+
+	go func() {
+		saveDone <- savePopupCommand(
+			ctx, cmd, server, runtime.workspace, runtime.state, mode, executable, client,
+		)
+	}()
 
 	width, height := popupDimensions(
 		runtime.workspace.Config,
 		runtime.state,
 		gotmux.Size{Width: client.Width, Height: client.Height},
 	)
+	popupArgs := popupArguments(
+		cmd,
+		runtime.workspace.Socket,
+		string(originSessionID),
+		targetPane,
+		mode,
+		launchedAt,
+	)
+	execArgs := popupProgramArgs(executable, runtime.workspace.Socket, mode, popupArgs)
 	options := popupOptions(
-		gotmux.Exec(
-			executable,
-			popupArguments(
-				cmd,
-				runtime.workspace.Socket,
-				string(originSessionID),
-				targetPane,
-				mode,
-				launchedAt,
-			)...,
-		),
+		gotmux.Exec(execArgs[0], execArgs[1:]...),
 		width,
 		height,
 		runtime.workspace.Config.Theme.Background,
@@ -646,15 +738,21 @@ func openPickerPopup(
 
 	options.TmuxEnv = map[string]string{clientEnvironment: string(client.Name)}
 
-	if err := client.Handle().Popup(ctx, options); err != nil {
-		if popupAlreadyOpen(err) {
-			return nil
+	popupErr := client.Handle().Popup(ctx, options)
+	saveErr := <-saveDone
+
+	if popupErr != nil {
+		if popupAlreadyOpen(popupErr) {
+			return saveErr
 		}
 
-		return oops.In("cli").With("operation", "open_picker_popup").Wrap(err)
+		return errors.Join(
+			oops.In("cli").With("operation", "open_picker_popup").Wrap(popupErr),
+			saveErr,
+		)
 	}
 
-	return nil
+	return saveErr
 }
 
 func popupAlreadyOpen(err error) bool {
@@ -699,6 +797,17 @@ func popupArguments(
 	socketPath string, sessionID string, paneID string, mode string,
 	launchedAt time.Time,
 ) []string {
+	if mode == modeSnapshots {
+		return slices.Concat(
+			[]string{"snapshot", "restore", "--pick", "--socket", socketPath},
+			forwardedConfigFlags(cmd),
+		)
+	}
+
+	if mode == modeKeys {
+		return keysPopupArguments(cmd, socketPath, paneID)
+	}
+
 	arguments := []string{
 		"pick", "ui", "--socket", socketPath, "--" + setup.BindingFlag, "--" + popupChildFlag,
 	}
@@ -731,6 +840,21 @@ func popupDimensions(
 	state *session.State,
 	available gotmux.Size,
 ) (string, string) {
+	if state != nil {
+		switch strings.ToLower(strings.TrimSpace(state.PopupDisplayMode)) {
+		case modeSnapshots:
+			return snapshotPopupSize, snapshotPopupSize
+		case modeKeys:
+			return adaptivePickerPopupDimensions(
+				keysPopupPct,
+				keysPopupPct,
+				available,
+				gotmux.Size{Width: keysMinWidth, Height: keysMinHgt},
+				gotmux.Size{Width: popupAgentsDefaultWidth, Height: popupAgentsDefaultHeight},
+			)
+		}
+	}
+
 	mode := effectivePickerPopupMode(cfg, state)
 	agentsMode := mode != "sesh"
 	width, height := cfg.Popup.SeshWidth, cfg.Popup.SeshHeight
@@ -937,10 +1061,31 @@ func runPickerProgram(
 	model *tui.Model,
 	presentation presentation,
 ) (*tui.Model, error) {
+	if presentation == presentationPopup {
+		if inFile, outFile, ok := terminalFiles(cmd.InOrStdin(), cmd.OutOrStdout()); ok {
+			environ := os.Environ()
+
+			profile, hasProfile := colorProfile(environ)
+			if !hasProfile {
+				profile = colorprofile.Detect(outFile, environ)
+			}
+
+			return runUVPopup(ctx, model, uvRunOptions{
+				Input:   inFile,
+				Output:  outFile,
+				Env:     environ,
+				Width:   0,
+				Height:  0,
+				Profile: profile,
+				Resizes: nil,
+			})
+		}
+	}
+
 	output := programOutput(cmd.OutOrStdout())
 
 	programOptions := []tea.ProgramOption{
-		tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()),
+		tea.WithContext(ctx), tea.WithInput(programInput(cmd.InOrStdin())),
 		tea.WithOutput(output), tea.WithoutSignalHandler(),
 	}
 	if presentation == presentationPopup {
@@ -1068,10 +1213,25 @@ func runPickerDeferred(
 }
 
 func invokingPickerClient(ctx context.Context, server *gotmux.Server) (gotmux.ClientInfo, error) {
-	current, err := server.CurrentFrom(
+	return invokingPickerClientWith(
 		ctx,
+		server,
+		os.Getenv(clientEnvironment),
 		gotmux.TmuxVars{TMUX: os.Getenv("TMUX"), TMUXPane: os.Getenv("TMUX_PANE")},
 	)
+}
+
+func invokingPickerClientWith(
+	ctx context.Context,
+	server *gotmux.Server,
+	clientName string,
+	tmuxVars gotmux.TmuxVars,
+) (gotmux.ClientInfo, error) {
+	if clientName != "" && tmuxVars.TMUX == "" && tmuxVars.TMUXPane == "" {
+		return popupClient(ctx, server, clientName)
+	}
+
+	current, err := server.CurrentFrom(ctx, tmuxVars)
 	if err != nil {
 		return gotmux.ClientInfo{}, remoteCLIError("resolve_invoking_picker_session", err)
 	}
@@ -1086,6 +1246,13 @@ func invokingPickerClient(ctx context.Context, server *gotmux.Server) (gotmux.Cl
 		return gotmux.ClientInfo{}, remoteCLIError("resolve_invoking_picker_clients", err)
 	}
 
+	return selectEligiblePickerClient(clients, clientName)
+}
+
+func selectEligiblePickerClient(
+	clients []gotmux.ClientInfo,
+	clientName string,
+) (gotmux.ClientInfo, error) {
 	var eligible []gotmux.ClientInfo
 
 	for _, client := range clients {
@@ -1094,9 +1261,9 @@ func invokingPickerClient(ctx context.Context, server *gotmux.Server) (gotmux.Cl
 		}
 	}
 
-	if name := os.Getenv(clientEnvironment); name != "" {
+	if clientName != "" {
 		for _, client := range eligible {
-			if string(client.Name) == name {
+			if string(client.Name) == clientName {
 				return client, nil
 			}
 		}

@@ -429,7 +429,12 @@ func runSetupServicesWithManager(cmd *cobra.Command, manager setup.ServiceManage
 		return clibase.NewExitError(clibase.ExitCodeUsage, err)
 	}
 
-	definitions = append(definitions, remoteDefinition, agentStatusDefinition)
+	pickerDefinition, err := setup.PickerDefinition(inputs)
+	if err != nil {
+		return clibase.NewExitError(clibase.ExitCodeUsage, err)
+	}
+
+	definitions = append(definitions, remoteDefinition, agentStatusDefinition, pickerDefinition)
 
 	return applySetupDefinitionsWithManager(cmd, definitions, "refresh", manager)
 }

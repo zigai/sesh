@@ -52,20 +52,17 @@ func (frontend popupFrontend) Dispatch(
 ) (any, error) {
 	launchedAt := time.Now()
 
-	runtime, err := preparePickerCommand(ctx, frontend.cmd)
+	workspace, err := clibase.ResolveWorkspace(ctx, frontend.cmd)
 	if err != nil {
 		return nil, err
 	}
 
 	open, _ := invocation.Input.(action.OpenPicker)
-	if open.Mode != "" {
-		runtime.state.PopupDisplayMode = open.Mode
-	}
 
 	if err := openPickerPopup(
 		ctx,
 		frontend.cmd,
-		runtime,
+		workspace,
 		invocation.Caller,
 		open.Mode,
 		launchedAt,
@@ -79,6 +76,7 @@ func (frontend popupFrontend) Dispatch(
 func checkPopupClientSession(
 	ctx context.Context,
 	server *gotmux.Server,
+	client gotmux.ClientInfo,
 	expected string, shown string,
 ) error {
 	if expected == "" || expected == shown {
@@ -86,6 +84,14 @@ func checkPopupClientSession(
 	}
 
 	if strings.HasPrefix(expected, "$") {
+		return session.ErrInvokingClientUnavailable
+	}
+
+	if name, ok := client.Raw("session_name"); ok {
+		if string(name) == expected {
+			return nil
+		}
+
 		return session.ErrInvokingClientUnavailable
 	}
 

@@ -27,6 +27,7 @@ import (
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/inbox"
 	"github.com/zigai/sesh/internal/logging"
+	remotepkg "github.com/zigai/sesh/internal/remote"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/snapshot/store"
 	"github.com/zigai/sesh/internal/task"
@@ -50,6 +51,9 @@ type RemoteFactory func(context.Context, *config.Config, string) (RemoteServices
 type services struct {
 	workspace        app.Workspace
 	server           *gotmux.Server
+	workingDir       string
+	clientName       string
+	tmuxVars         gotmux.TmuxVars
 	currentPane      string
 	currentSessionID string
 	popupChild       bool
@@ -57,12 +61,18 @@ type services struct {
 	agentStore       agents.SnapshotSource
 	sessionNames     transcriptNameCache
 	titles           titleCache
-	panes            singleflight.Group
-	initialReads     *initialReads
-	workflow         *session.Workflow
-	actions          action.Router
-	local            *app.Local
-	remote           RemoteServices
+	//exhaustruct:optional
+	sharedNames *transcriptNameCache
+	//exhaustruct:optional
+	sharedTitles *titleCache
+	//exhaustruct:optional
+	daemonCache  *daemonCache
+	panes        singleflight.Group
+	initialReads *initialReads
+	workflow     *session.Workflow
+	actions      action.Router
+	local        *app.Local
+	remote       RemoteServices
 	//exhaustruct:optional
 	viewsMu       sync.Mutex
 	deferredViews []tui.AgentView
@@ -77,17 +87,16 @@ func AgentSummaries(observed []agents.AgentSession) []session.AgentSummary {
 }
 
 func (s *services) Close() error {
-	var readsErr error
 	if s.initialReads != nil {
-		readsErr = s.initialReads.finish()
+		s.initialReads.finish()
 	}
 
 	repositoryErr := s.repository.Close()
 	if repositoryErr != nil {
-		repositoryErr = oops.In("cli").With("operation", "close_repository").Wrap(repositoryErr)
+		return oops.In("cli").With("operation", "close_repository").Wrap(repositoryErr)
 	}
 
-	return errors.Join(readsErr, repositoryErr)
+	return nil
 }
 
 func (s *services) FinishInitialLoad() {
@@ -112,6 +121,7 @@ func (s *services) TUIServices() tui.Services {
 		Remote:           s.remote.Catalog,
 		RemoteWatcher:    s.remote.Watcher,
 		RemoteAttach:     s.remote.Attach,
+		RemoteOpen:       s,
 		OriginBridge:     s.remote.OriginBridge,
 		WorkingDirectory: s,
 		State:            s,
@@ -119,15 +129,11 @@ func (s *services) TUIServices() tui.Services {
 }
 
 func (s *services) LoadTasks(ctx context.Context) ([]task.Live, error) {
-	var live []task.Live
+	if live, handled, err := s.loadTasksFromInitialReads(ctx); handled {
+		return live, err
+	}
 
-	err := s.readTmux(ctx, func(server *gotmux.Server) error {
-		var inventoryErr error
-
-		live, inventoryErr = task.Inventory(ctx, server, task.NewStore(s.workspace.Tasks))
-
-		return inventoryErr
-	})
+	live, err := task.Inventory(ctx, s.server, task.NewStore(s.workspace.Tasks))
 	if err != nil {
 		return nil, oops.In("cli").With("operation", "load_tasks").Wrap(err)
 	}
@@ -136,6 +142,15 @@ func (s *services) LoadTasks(ctx context.Context) ([]task.Live, error) {
 }
 
 func (s *services) LoadWork(ctx context.Context) ([]work.Item, error) {
+	if s.daemonCache != nil {
+		items, err := s.daemonCache.loadWork(ctx)
+		if err != nil {
+			return nil, oops.In("cli").With("operation", "load_work").Wrap(err)
+		}
+
+		return items, nil
+	}
+
 	state, err := work.NewStore(s.workspace.Work).Load(ctx)
 	if err != nil {
 		return nil, oops.In("cli").With("operation", "load_work").Wrap(err)
@@ -145,6 +160,10 @@ func (s *services) LoadWork(ctx context.Context) ([]work.Item, error) {
 }
 
 func (s *services) SyncWork(ctx context.Context) (bool, error) {
+	if s.daemonCache != nil && !s.daemonCache.shouldSyncWork(time.Now()) {
+		return false, nil
+	}
+
 	changed, err := work.Sync(ctx, work.NewStore(s.workspace.Work))
 	if err != nil {
 		return changed, oops.In("cli").With("operation", "sync_work").Wrap(err)
@@ -154,6 +173,15 @@ func (s *services) SyncWork(ctx context.Context) (bool, error) {
 }
 
 func (s *services) LoadInbox(ctx context.Context) (inbox.State, error) {
+	if s.daemonCache != nil {
+		state, err := s.daemonCache.loadInbox(ctx)
+		if err != nil {
+			return state, oops.In("cli").With("operation", "load_inbox").Wrap(err)
+		}
+
+		return state, nil
+	}
+
 	state, err := inbox.NewStore(s.workspace.Inbox).Load(ctx)
 	if err != nil {
 		return state, oops.In("cli").With("operation", "load_inbox").Wrap(err)
@@ -175,6 +203,33 @@ func (s *services) UpdateInbox(
 }
 
 func (s *services) LastReport(ctx context.Context, agent session.AgentSession) (string, error) {
+	if agent.Host != "" {
+		connection, ok := s.remoteConnection(agent.Host)
+		if !ok {
+			return "", oops.In("cli").
+				With("operation", "read_remote_last_report").
+				With("connection_id", agent.Host).
+				Wrap(remotepkg.ErrConnectionChanged)
+		}
+
+		text, err := remotepkg.FetchPeerReport(
+			ctx,
+			s.workspace.Config.Remote,
+			connection,
+			remotepkg.ReportRequest{
+				Version:     remotepkg.ProtocolVersion,
+				Harness:     agent.Harness,
+				SessionID:   agent.SessionID,
+				SessionPath: agent.SessionPath,
+			},
+		)
+		if err != nil {
+			return "", oops.In("cli").With("operation", "read_remote_last_report").Wrap(err)
+		}
+
+		return text, nil
+	}
+
 	// A harness writes the transcript with the conversation's first message, so none means no
 	// report yet.
 	if _, err := os.Stat(agent.SessionPath); errors.Is(err, fs.ErrNotExist) {
@@ -195,6 +250,26 @@ func (s *services) LastReport(ctx context.Context, agent session.AgentSession) (
 	}
 
 	return message.Text, nil
+}
+
+func (s *services) OpenRemote(ctx context.Context, connectionID string, target string) error {
+	connection, ok := s.remoteConnection(connectionID)
+	if !ok {
+		return oops.In("cli").
+			With("operation", "open_remote_evidence").
+			With("connection_id", connectionID).
+			Wrap(remotepkg.ErrConnectionChanged)
+	}
+
+	if err := remotepkg.OpenRemoteTarget(ctx, connection.Host, remotepkg.OpenTarget{
+		Target: target,
+		Line:   0,
+		Column: 0,
+	}); err != nil {
+		return oops.In("cli").With("operation", "open_remote_evidence").Wrap(err)
+	}
+
+	return nil
 }
 
 func (s *services) SyncTasks(ctx context.Context, titles map[string]string) (bool, error) {
@@ -276,9 +351,29 @@ func (s *services) TmuxPaneLocations(ctx context.Context) ([]tui.PaneLocation, e
 }
 
 func (s *services) LoadAgentSummaries(ctx context.Context) (tui.AgentSnapshot, error) {
-	started := time.Now()
-	observed, err := agents.LoadLiveAgents(ctx, s.agentStore)
-	listed := time.Since(started)
+	var (
+		observed []agents.AgentSession
+		listed   time.Duration
+		err      error
+		used     bool
+	)
+
+	if s.daemonCache != nil {
+		if cached, ok := s.daemonCache.cachedAgents(); ok {
+			observed = cached
+			used = true
+		}
+	}
+
+	if !used && s.initialReads != nil {
+		observed, listed, used, err = s.initialReads.takeAgents(ctx)
+	}
+
+	if !used && err == nil {
+		started := time.Now()
+		observed, err = agents.LoadLiveAgents(ctx, s.agentStore)
+		listed = time.Since(started)
+	}
 
 	if err != nil {
 		var failed tui.AgentSnapshot
@@ -298,6 +393,26 @@ func (s *services) WatchAgentSummaries(
 	ctx context.Context,
 	publish func(revision uint64, snapshot tui.AgentSnapshot, err error) error,
 ) error {
+	if s.daemonCache != nil {
+		updates, unsubscribe := s.daemonCache.subscribeAgents()
+		defer unsubscribe()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case event := <-updates:
+				if err := publish(
+					event.revision,
+					s.agentSnapshot(ctx, event.observed),
+					nil,
+				); err != nil {
+					return oops.In("cli").With("operation", "watch_picker_agents").Wrap(err)
+				}
+			}
+		}
+	}
+
 	var filter aht.Filter
 
 	err := s.agentStore.Watch(ctx, filter, func(snapshot aht.StateSnapshot) error {
@@ -314,7 +429,11 @@ func (s *services) WatchAgentSummaries(
 	return nil
 }
 
-func (*services) GetWorkingDirectory() (string, error) {
+func (s *services) GetWorkingDirectory() (string, error) {
+	if s.workingDir != "" {
+		return s.workingDir, nil
+	}
+
 	directory, err := os.Getwd()
 	if err != nil {
 		return "", oops.In("cli").With("operation", "picker_working_directory").Wrap(err)
@@ -393,15 +512,21 @@ func newServices(
 	})
 
 	return &services{
-		workspace:        workspace,
-		server:           server,
+		workspace:  workspace,
+		server:     server,
+		workingDir: "",
+		clientName: os.Getenv(clientEnvironment),
+		tmuxVars: gotmux.TmuxVars{
+			TMUX:     os.Getenv("TMUX"),
+			TMUXPane: os.Getenv("TMUX_PANE"),
+		},
 		currentPane:      "",
 		currentSessionID: "",
 		popupChild:       false,
 		repository:       repository,
 		agentStore:       agentStore,
 		sessionNames:     transcriptNameCache{restored: false, cache: nil},
-		titles:           titleCache{cache: nil, inflight: singleflight.Group{}},
+		titles:           titleCache{restored: false, cache: nil, inflight: singleflight.Group{}},
 		panes:            singleflight.Group{},
 		initialReads:     nil,
 		workflow:         local.Workflow(),
@@ -642,41 +767,76 @@ func clonePickerTarget(target session.Session) session.Session {
 }
 
 func (s *services) startInitialReads(ctx context.Context) {
-	if s.currentSessionID == "" {
-		return
+	agentStore := s.agentStore
+	if s.daemonCache != nil {
+		if _, ok := s.daemonCache.cachedAgents(); ok {
+			agentStore = nil
+		}
 	}
 
-	s.initialReads = openInitialReads(ctx, s.server, s.currentSessionID)
+	s.initialReads = openInitialReads(ctx, s.server, agentStore)
 }
 
-func (s *services) readTmux(ctx context.Context, query func(*gotmux.Server) error) error {
+func (s *services) loadTasksFromInitialReads(ctx context.Context) ([]task.Live, bool, error) {
 	if s.initialReads == nil {
-		return query(s.server)
+		return nil, false, nil
 	}
 
-	return s.initialReads.read(ctx, s.server, query)
+	res, ok, readErr := s.initialReads.tmuxSnapshot(ctx)
+	if !ok {
+		if readErr != nil {
+			return nil, true, oops.In("cli").With("operation", "load_tasks").Wrap(readErr)
+		}
+
+		return nil, false, nil
+	}
+
+	if readErr != nil && !errors.Is(readErr, gotmux.ErrNoServer) {
+		return nil, true, oops.In("cli").With("operation", "load_tasks").Wrap(readErr)
+	}
+
+	var panes []gotmux.PaneInfo
+	if readErr == nil {
+		panes = res.Panes
+	}
+
+	live, err := task.InventoryFromPanes(ctx, panes, task.NewStore(s.workspace.Tasks))
+	if err != nil {
+		return nil, true, oops.In("cli").With("operation", "load_tasks").Wrap(err)
+	}
+
+	return live, true, nil
 }
 
 func (s *services) listCatalog(
 	ctx context.Context,
 	saved session.SavedSnapshots,
 ) (session.CatalogResult, error) {
-	var result session.CatalogResult
+	opts := session.CatalogOptions{
+		Server:           s.server,
+		Repository:       saved,
+		RepositorySource: s.workspace.Repository,
+		GenerationID:     "",
+		CurrentPane:      s.currentPane,
+		CurrentSessionID: s.currentSessionID,
+		LiveRead:         nil,
+	}
 
-	err := s.readTmux(ctx, func(server *gotmux.Server) error {
-		var listErr error
+	if s.initialReads != nil {
+		res, ok, readErr := s.initialReads.tmuxSnapshot(ctx)
+		if ok {
+			opts.LiveRead = &session.LiveRead{Result: res, Err: readErr}
+		} else if readErr != nil {
+			return session.CatalogResult{
+				Sessions: nil,
+				Status:   session.StatusFailed,
+				LiveErr:  readErr,
+				SavedErr: nil,
+			}, oops.In("cli").With("operation", "load_picker_catalog").Wrap(readErr)
+		}
+	}
 
-		result, listErr = session.ListCatalog(ctx, session.CatalogOptions{
-			Server:           server,
-			Repository:       saved,
-			RepositorySource: s.workspace.Repository,
-			GenerationID:     "",
-			CurrentPane:      s.currentPane,
-			CurrentSessionID: s.currentSessionID,
-		})
-
-		return listErr
-	})
+	result, err := session.ListCatalog(ctx, opts)
 	if err != nil {
 		// Partial results keep live sessions visible when the saved repository cannot be read.
 		return result, oops.In("cli").With("operation", "load_picker_catalog").Wrap(err)
@@ -725,17 +885,32 @@ func (s *services) activatePane(
 }
 
 func (s *services) observePaneLocations(ctx context.Context) ([]tui.PaneLocation, error) {
-	var panes []agents.PaneLocation
+	var (
+		panes []agents.PaneLocation
+		err   error
+	)
 
-	err := s.readTmux(ctx, func(server *gotmux.Server) error {
-		var observeErr error
+	if s.initialReads != nil {
+		res, ok, readErr := s.initialReads.tmuxSnapshot(ctx)
+		if ok {
+			if readErr != nil {
+				return nil, oops.In("cli").With("operation", "observe_picker_panes").Wrap(readErr)
+			}
 
-		panes, observeErr = agents.ObservePanes(ctx, server)
+			panes = make([]agents.PaneLocation, 0, len(res.Panes))
+			for _, pane := range res.Panes {
+				panes = append(panes, agents.PaneLocationFromInfo(pane))
+			}
+		} else if readErr != nil {
+			return nil, oops.In("cli").With("operation", "observe_picker_panes").Wrap(readErr)
+		}
+	}
 
-		return observeErr
-	})
-	if err != nil {
-		return nil, oops.In("cli").With("operation", "observe_picker_panes").Wrap(err)
+	if panes == nil {
+		panes, err = agents.ObservePanes(ctx, s.server)
+		if err != nil {
+			return nil, oops.In("cli").With("operation", "observe_picker_panes").Wrap(err)
+		}
 	}
 
 	result := make([]tui.PaneLocation, 0, len(panes))
@@ -782,14 +957,24 @@ func (s *services) agentSnapshot(
 
 	summaries := agentSummaries(observed)
 
+	namesCache := &s.sessionNames
+	if s.sharedNames != nil {
+		namesCache = s.sharedNames
+	}
+
+	titlesCache := &s.titles
+	if s.sharedTitles != nil {
+		titlesCache = s.sharedTitles
+	}
+
 	namesStarted := time.Now()
 
-	s.sessionNames.annotateInventory(ctx, summaries)
+	namesCache.annotateInventory(ctx, summaries)
 
 	timing.Names = time.Since(namesStarted)
 	titlesStarted := time.Now()
 
-	s.titles.annotate(ctx, observed, summaries)
+	titlesCache.annotate(ctx, observed, summaries)
 
 	timing.Titles = time.Since(titlesStarted)
 
@@ -832,6 +1017,235 @@ func (s *services) performSwitch(
 	}
 
 	return s.performSwitchValidated(ctx, target, paneID, clientName, originSessionID, nil)
+}
+
+func (s *services) performPopupSwitch(
+	ctx context.Context,
+	target session.Session,
+	paneID string,
+	clientName string,
+	originSessionID string,
+	views []tui.AgentView,
+	heights []session.PopupHeight,
+) (gotmux.ClientInfo, bool, error, error) {
+	if clientName == "" || originSessionID == "" {
+		closeErr := closePopupByName(ctx, s.server, clientName)
+		enterErr := s.performSwitchValidated(
+			ctx,
+			target,
+			paneID,
+			clientName,
+			originSessionID,
+			views,
+		)
+		s.recordPopupHeights(ctx, heights)
+
+		return gotmux.ClientInfo{}, false, closeErr, enterErr
+	}
+
+	var (
+		navLock    *agents.NavigationLock
+		navLockErr error
+	)
+	if paneID != "" {
+		navLock, navLockErr = s.acquireAgentNavigationLock(ctx, clientName)
+	}
+
+	res, err := s.workflow.SwitchPopupClient(ctx, session.PopupSwitchRequest{
+		Target:          target,
+		ClientName:      clientName,
+		OriginSessionID: originSessionID,
+		PaneID:          paneID,
+	})
+
+	var closeErr error
+	if !res.PopupClosed {
+		closeErr = closePopupByName(ctx, s.server, clientName)
+	}
+
+	haveClient := res.Client.Name != ""
+
+	if err != nil {
+		releaseErr := navLock.Release(ctx)
+		switchErr := oops.In("cli").With("operation", "switch_picker_session").Wrap(err)
+
+		switchedName := ""
+		if res.Outcome.Started {
+			switchedName = res.Outcome.SessionName
+		}
+
+		return res.Client, haveClient, closeErr, errors.Join(
+			switchErr,
+			navLockErr,
+			releaseErr,
+			s.recordPickerState(ctx, switchedName, views, heights),
+		)
+	}
+
+	viewPaneID := paneID
+	if viewPaneID == "" {
+		viewPaneID = target.ActivePaneID
+	}
+
+	if viewPaneID != "" {
+		views = append(views, tui.AgentView{Session: target.SemanticIdentity(), PaneID: viewPaneID})
+	}
+
+	var focusErr error
+	if paneID != "" {
+		focusErr = s.recordFocusedAgentPaneLocked(ctx, navLock, navLockErr, target, paneID, res)
+	} else {
+		focusErr = errors.Join(navLockErr, navLock.Release(ctx))
+	}
+
+	// History fsyncs once, after the popup is closed and the target session/pane is focused.
+	return res.Client, haveClient, closeErr, errors.Join(
+		focusErr,
+		s.recordPickerState(ctx, res.Outcome.SessionName, views, heights),
+	)
+}
+
+func (s *services) acquireAgentNavigationLock(
+	ctx context.Context,
+	clientName string,
+) (*agents.NavigationLock, error) {
+	navigator, err := s.newPickerNavigator(clientName)
+	if err != nil {
+		return nil, err
+	}
+
+	lock, err := navigator.AcquireNavigationLock(ctx)
+	if err != nil {
+		return nil, oops.In("cli").With("operation", "focus_picker_pane").Wrap(err)
+	}
+
+	return lock, nil
+}
+
+func (s *services) newPickerNavigator(clientName string) (*agents.Navigator, error) {
+	navigator, err := agents.NewNavigator(agents.NavigatorOptions{
+		Server:    s.server,
+		StatePath: "",
+		Target: agents.CurrentTarget{
+			PaneID:    "",
+			Client:    clientName,
+			SessionID: "",
+			Session:   "",
+		},
+		Controller: nil,
+		Source:     s.agentStore,
+	})
+	if err != nil {
+		return nil, oops.In("cli").With("operation", "construct_picker_navigator").Wrap(err)
+	}
+
+	return navigator, nil
+}
+
+func (s *services) recordFocusedAgentPaneLocked(
+	ctx context.Context,
+	navLock *agents.NavigationLock,
+	navLockErr error,
+	target session.Session,
+	paneID string,
+	res session.PopupSwitchResult,
+) (retErr error) {
+	defer func() {
+		if navLock != nil {
+			retErr = errors.Join(retErr, navLock.Release(ctx))
+		}
+	}()
+
+	if res.TargetPane == nil {
+		return errors.Join(
+			navLockErr,
+			oops.In("cli").With("operation", "focus_picker_pane").Wrap(agents.ErrPaneNotLive),
+		)
+	}
+
+	if navLock == nil {
+		if navLockErr != nil {
+			return navLockErr
+		}
+
+		return nil
+	}
+
+	targetLoc := agents.PaneLocationFromInfo(*res.TargetPane)
+
+	if res.PreviousPane == nil {
+		if releaseErr := navLock.Release(ctx); releaseErr != nil {
+			return releaseErr
+		}
+
+		navigator, err := s.newPickerNavigator(res.Outcome.Client)
+		if err != nil {
+			return err
+		}
+
+		_, focusErr := navigator.Focus(
+			ctx,
+			agents.FocusTarget{PaneID: paneID, SessionID: target.ID, SessionName: target.Name},
+		)
+		if focusErr != nil {
+			return oops.In("cli").With("operation", "focus_picker_pane").Wrap(focusErr)
+		}
+
+		return nil
+	}
+
+	prevLoc := agents.PaneLocationFromInfo(*res.PreviousPane)
+	currentCtx := agents.CurrentContext{
+		ServerSocket: prevLoc.ServerSocket,
+		ClientName:   res.Outcome.Client,
+		ClientTTY:    res.Client.TTY,
+		SessionID:    prevLoc.SessionID,
+		SessionName:  prevLoc.SessionName,
+		WindowID:     prevLoc.WindowID,
+		PaneID:       prevLoc.PaneID,
+		PanePID:      prevLoc.PanePID,
+		ServerPID:    res.ServerPID,
+	}
+
+	if err := navLock.RecordFocusedAgent(ctx, currentCtx, targetLoc); err != nil {
+		return oops.In("cli").With("operation", "focus_picker_pane").Wrap(err)
+	}
+
+	return nil
+}
+
+func (s *services) recordPickerState(
+	ctx context.Context,
+	switched string,
+	views []tui.AgentView,
+	heights []session.PopupHeight,
+) error {
+	identity, recordSwitch := s.workflow.SwitchHistoryIdentity(switched)
+	if s.workspace.History == "" || (!recordSwitch && len(views) == 0 && len(heights) == 0) {
+		return nil
+	}
+
+	_, err := session.UpdateState(ctx, s.workspace.History, func(st *session.State) {
+		if recordSwitch {
+			st.RecordSwitch(identity)
+		}
+
+		for _, view := range views {
+			st.RecordAgentView(view.Session, view.PaneID)
+		}
+
+		for _, fit := range heights {
+			st.SetPopupHeight(fit.Mode, fit.Height)
+		}
+	})
+	if err != nil {
+		return oops.In("cli").
+			Code("history_failed").
+			With("operation", "record_picker_history").
+			Wrap(err)
+	}
+
+	return nil
 }
 
 func (s *services) performSwitchValidated(
@@ -907,6 +1321,18 @@ func (s *services) recordPickerHistory(
 	return nil
 }
 
+func (s *services) remoteConnection(id string) (config.RemoteConnectionConfig, bool) {
+	for _, connection := range s.workspace.Config.Remote.Connections {
+		if connection.ID == id {
+			return connection, true
+		}
+	}
+
+	var empty config.RemoteConnectionConfig
+
+	return empty, false
+}
+
 func (s *services) performDeferredAttach(ctx context.Context, target session.Session) error {
 	target = clonePickerTarget(target)
 	if err := revalidatePickerLiveTarget(ctx, s.server, target); err != nil {
@@ -952,7 +1378,7 @@ func (s *services) recordPopupHeights(ctx context.Context, heights []session.Pop
 }
 
 func (s *services) detachInvokingClient(ctx context.Context) error {
-	client, err := invokingPickerClient(ctx, s.server)
+	client, err := invokingPickerClientWith(ctx, s.server, s.clientName, s.tmuxVars)
 	if err != nil {
 		return oops.In("cli").With("operation", "resolve_picker_client").Wrap(err)
 	}

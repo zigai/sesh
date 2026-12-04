@@ -141,9 +141,11 @@ func TestRenderBlockBindsEachKeyInItsTable(t *testing.T) {
 	}
 
 	for index, binding := range rendered {
-		if !strings.HasPrefix(lines[index+1], "bind-key -T "+binding.Table+" "+binding.Key+" ") {
+		wantPrefix := "bind-key -T " + binding.Table + " -N "
+		if !strings.HasPrefix(lines[index+1], wantPrefix) ||
+			!strings.Contains(lines[index+1], " "+binding.Key+" ") {
 			t.Fatalf(
-				"line %q, want %s bound in table %s",
+				"line %q, want %s bound in table %s with note",
 				lines[index+1],
 				binding.Key,
 				binding.Table,
@@ -166,5 +168,27 @@ func TestBindingTextQuotesShellMetacharacters(t *testing.T) {
 
 	if text := binding.Text(); !strings.Contains(text, `"echo \"\$HOME\""`) {
 		t.Fatalf("text = %q, want an escaped quoted argument", text)
+	}
+}
+
+func TestTaskPopupBindingUsesCachedCommandOption(t *testing.T) {
+	t.Parallel()
+
+	rendered, err := setup.Bindings([]action.Binding{
+		tmuxBinding("C-p", "root", action.TaskPopup.ID, action.Values{}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text := rendered[0].Text()
+	for _, want := range []string{
+		"#{" + setup.TaskPopupCommandOption + "}",
+		"#{E:" + setup.TaskPopupCommandOption + "}",
+		"sesh task popup",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("task popup binding %q missing %q", text, want)
+		}
 	}
 }

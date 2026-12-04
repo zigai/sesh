@@ -4,10 +4,16 @@ package picker
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"maps"
 	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zigai/aht/v2/pkg/aht"
 	"github.com/zigai/aht/v2/pkg/registry"
@@ -18,16 +24,34 @@ import (
 	"github.com/zigai/sesh/internal/session"
 )
 
+const (
+	sessionTitlesFile = "sesh-session-titles.json"
+	codexTitleTTL     = 15 * time.Second
+)
+
 type titleCache struct {
+	restored bool
 	//exhaustruct:optional
-	mu       sync.Mutex
-	cache    map[string]titleState
-	inflight singleflight.Group
+	mu    sync.Mutex
+	cache map[string]titleState
+	//exhaustruct:optional
+	codexCache map[string]codexTitleEntry
+	inflight   singleflight.Group
+}
+
+type codexTitleEntry struct {
+	title     string
+	fetchedAt time.Time
 }
 
 type titleState struct {
-	fileInfo os.FileInfo
-	title    string
+	stamp sessionNameStamp
+	title string
+}
+
+type storedSessionTitle struct {
+	Title string           `json:"title"`
+	Stamp sessionNameStamp `json:"stamp"`
 }
 
 func (c *titleCache) annotate(
@@ -52,14 +76,30 @@ func (c *titleCache) annotate(
 		return
 	}
 
+	c.restore()
+
 	titles := make([]string, len(lookups))
+	changed := make([]bool, len(lookups))
+	codexIndexes, codexLookups := c.splitCodexLookups(lookups, titles, time.Now())
 
 	var readers errgroup.Group
 	readers.SetLimit(runtime.GOMAXPROCS(0))
 
-	for i := range lookups {
+	if len(codexLookups) > 0 {
 		readers.Go(func() error {
-			titles[i] = c.title(ctx, lookups[i])
+			c.fetchCodexTitles(ctx, codexLookups, codexIndexes, titles)
+
+			return nil
+		})
+	}
+
+	for i := range lookups {
+		if lookups[i].Harness == aht.HarnessCodex {
+			continue
+		}
+
+		readers.Go(func() error {
+			titles[i], changed[i] = c.title(ctx, lookups[i])
 
 			return nil
 		})
@@ -67,8 +107,82 @@ func (c *titleCache) annotate(
 
 	_ = readers.Wait()
 
-	c.retain(lookups)
+	if c.retain(lookups) || slices.Contains(changed, true) {
+		c.persist()
+	}
 
+	applyResolvedTitles(summaries, registryIDs, titles)
+}
+
+func (c *titleCache) splitCodexLookups(
+	lookups []aht.Session,
+	titles []string,
+	now time.Time,
+) ([]int, []aht.Session) {
+	var (
+		indexes []int
+		stale   []aht.Session
+	)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for i, lookup := range lookups {
+		if lookup.Harness != aht.HarnessCodex {
+			continue
+		}
+
+		if entry, ok := c.codexCache[lookup.SessionID]; ok &&
+			now.Sub(entry.fetchedAt) < codexTitleTTL {
+			titles[i] = entry.title
+		} else {
+			indexes = append(indexes, i)
+			stale = append(stale, lookup)
+		}
+	}
+
+	return indexes, stale
+}
+
+func (c *titleCache) fetchCodexTitles(
+	ctx context.Context,
+	lookups []aht.Session,
+	indexes []int,
+	titles []string,
+) {
+	found, err := aht.SessionTitles(ctx, lookups)
+	for idx := range found {
+		if idx < len(indexes) {
+			titles[indexes[idx]] = found[idx]
+		}
+	}
+
+	if err != nil || len(found) != len(lookups) {
+		return
+	}
+
+	fetchedAt := time.Now()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.codexCache == nil {
+		c.codexCache = make(map[string]codexTitleEntry, len(lookups))
+	}
+
+	for idx, lookup := range lookups {
+		c.codexCache[lookup.SessionID] = codexTitleEntry{
+			title:     found[idx],
+			fetchedAt: fetchedAt,
+		}
+	}
+}
+
+func applyResolvedTitles(
+	summaries []session.AgentSummary,
+	registryIDs []string,
+	titles []string,
+) {
 	byRegistryID := make(map[string]string, len(titles))
 
 	for i, title := range titles {
@@ -88,23 +202,77 @@ func (c *titleCache) annotate(
 	}
 }
 
-func (c *titleCache) title(ctx context.Context, lookup aht.Session) string {
+func (c *titleCache) restore() {
+	c.mu.Lock()
+	if c.restored {
+		c.mu.Unlock()
+
+		return
+	}
+
+	c.restored = true
+	c.mu.Unlock()
+
+	loaded := loadSessionTitles(sessionTitlesPath())
+	if len(loaded) == 0 {
+		return
+	}
+
+	c.mu.Lock()
+	if c.cache == nil {
+		c.cache = loaded
+	} else {
+		for key, entry := range loaded {
+			if _, exists := c.cache[key]; !exists {
+				c.cache[key] = entry
+			}
+		}
+	}
+	c.mu.Unlock()
+}
+
+func (c *titleCache) persist() {
+	path := sessionTitlesPath()
+	if path == "" {
+		return
+	}
+
+	c.mu.Lock()
+	snapshot := make(map[string]titleState, len(c.cache))
+	maps.Copy(snapshot, c.cache)
+	c.mu.Unlock()
+
+	_ = saveSessionTitles(path, snapshot)
+}
+
+func (c *titleCache) title(ctx context.Context, lookup aht.Session) (string, bool) {
+	// Codex titles come from the Codex index and SQLite state DB rather than the transcript file,
+	// so transcript file stamps cannot detect renames.
+	if lookup.Harness == aht.HarnessCodex {
+		found, _ := aht.SessionTitles(ctx, []aht.Session{lookup})
+
+		return found[0], false
+	}
+
 	info, err := os.Lstat(lookup.SessionPath)
 	if err != nil || !info.Mode().IsRegular() {
 		found, _ := aht.SessionTitles(ctx, []aht.Session{lookup})
 
-		return found[0]
+		return found[0], false
 	}
 
+	stamp := newSessionNameStamp(info)
 	key := titleCacheKey(lookup)
 
 	c.mu.Lock()
 	cached, ok := c.cache[key]
 	c.mu.Unlock()
 
-	if ok && titleSourceUnchanged(cached.fileInfo, info) {
-		return cached.title
+	if ok && cached.stamp == stamp {
+		return cached.title, false
 	}
+
+	updated := false
 
 	value, _, _ := c.inflight.Do(key, func() (any, error) {
 		found, err := aht.SessionTitles(ctx, []aht.Session{lookup})
@@ -114,8 +282,10 @@ func (c *titleCache) title(ctx context.Context, lookup aht.Session) string {
 				c.cache = make(map[string]titleState)
 			}
 
-			c.cache[key] = titleState{fileInfo: info, title: found[0]}
+			c.cache[key] = titleState{stamp: stamp, title: found[0]}
 			c.mu.Unlock()
+
+			updated = true
 		}
 
 		return found[0], nil
@@ -123,10 +293,10 @@ func (c *titleCache) title(ctx context.Context, lookup aht.Session) string {
 
 	title, _ := value.(string)
 
-	return title
+	return title, updated
 }
 
-func (c *titleCache) retain(lookups []aht.Session) {
+func (c *titleCache) retain(lookups []aht.Session) bool {
 	current := make(map[string]bool, len(lookups))
 	for _, lookup := range lookups {
 		current[titleCacheKey(lookup)] = true
@@ -135,20 +305,95 @@ func (c *titleCache) retain(lookups []aht.Session) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	removed := false
+
 	for key := range c.cache {
 		if !current[key] {
 			delete(c.cache, key)
+
+			removed = true
 		}
 	}
+
+	return removed
 }
 
 func titleCacheKey(lookup aht.Session) string {
 	return string(lookup.Harness) + "\x00" + lookup.SessionID + "\x00" + lookup.SessionPath
 }
 
-func titleSourceUnchanged(cached os.FileInfo, current os.FileInfo) bool {
-	return os.SameFile(cached, current) && cached.Size() == current.Size() &&
-		cached.ModTime().Equal(current.ModTime())
+func sessionTitlesPath() string {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		return ""
+	}
+
+	return filepath.Join(dir, sessionTitlesFile)
+}
+
+func loadSessionTitles(path string) map[string]titleState {
+	if path == "" {
+		return nil
+	}
+
+	encoded, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+
+	var stored map[string]storedSessionTitle
+	if json.Unmarshal(encoded, &stored) != nil {
+		return nil
+	}
+
+	cache := make(map[string]titleState, len(stored))
+	for key, entry := range stored {
+		cache[key] = titleState{
+			stamp: entry.Stamp,
+			title: entry.Title,
+		}
+	}
+
+	return cache
+}
+
+func saveSessionTitles(path string, cache map[string]titleState) error {
+	if path == "" {
+		return nil
+	}
+
+	stored := make(map[string]storedSessionTitle, len(cache))
+	for key, entry := range cache {
+		stored[key] = storedSessionTitle{
+			Title: entry.title,
+			Stamp: entry.stamp,
+		}
+	}
+
+	encoded, err := json.Marshal(stored)
+	if err != nil {
+		return err
+	}
+
+	file, err := os.CreateTemp(filepath.Dir(path), sessionTitlesFile+".*")
+	if err != nil {
+		return err
+	}
+
+	_, writeErr := file.Write(encoded)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = os.Remove(file.Name())
+
+		return err
+	}
+
+	if err := os.Rename(file.Name(), path); err != nil {
+		_ = os.Remove(file.Name())
+
+		return err
+	}
+
+	return nil
 }
 
 func titleLookupSession(agent agents.AgentSession) (aht.Session, bool) {

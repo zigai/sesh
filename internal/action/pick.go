@@ -13,7 +13,7 @@ var PickPopup = define(Descriptor{
 			"mode",
 			ParamChoice,
 			"Display mode to open the picker in",
-		).withChoices("sesh", "agents", "inbox"),
+		).withChoices("sesh", "agents", "inbox", "snapshots", "keys"),
 	},
 	NeedsClient: true,
 	Interactive: true,

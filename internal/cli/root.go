@@ -95,9 +95,42 @@ func Execute() {
 	}
 }
 
-func newRootCommand() *cobra.Command {
+func newRootCommandForArgs(args []string) *cobra.Command {
+	if isFastPickerArgs(args) {
+		rootCommand := newBaseRootCommand()
+		rootCommand.AddCommand(cmdpicker.NewPickCommand(cmdremote.DefaultPickerRemoteFactory))
+
+		return rootCommand
+	}
+
+	return newRootCommand()
+}
+
+func isFastPickerArgs(args []string) bool {
+	if len(args) < 2 || args[0] != "pick" {
+		return false
+	}
+
+	switch args[1] {
+	case "ui", "popup", "keys-ui":
+	default:
+		return false
+	}
+
+	for _, arg := range args[2:] {
+		if arg == "-h" || arg == "--help" {
+			return false
+		}
+	}
+
+	return true
+}
+
+func newBaseRootCommand() *cobra.Command {
 	disableCommandSorting.Do(func() {
 		cobra.EnableCommandSorting = false
+
+		cmdpicker.SetBuildID(version + "-" + commit)
 	})
 
 	rootCommand := &cobra.Command{
@@ -148,8 +181,15 @@ func newRootCommand() *cobra.Command {
 	rootCommand.PersistentFlags().
 		Bool(setup.BindingFlag, false, "Report through tmux messages, as a key binding run by run-shell")
 	_ = rootCommand.PersistentFlags().MarkHidden(setup.BindingFlag)
+
+	return rootCommand
+}
+
+func newRootCommand() *cobra.Command {
+	rootCommand := newBaseRootCommand()
 	rootCommand.AddCommand(
 		cmdpicker.NewPickCommand(cmdremote.DefaultPickerRemoteFactory),
+		cmdsession.NewAttachCommand(),
 		cmdsession.NewCommand(),
 		cmdsnapshot.NewCommand(),
 		cmdagent.NewCommand(),
@@ -166,6 +206,7 @@ func newRootCommand() *cobra.Command {
 			cmdautosave.NewDaemonCoordinatorCommand(),
 			cmdremote.NewDaemonMonitorCommand(),
 			cmdagent.NewDaemonWindowStatusCommand(),
+			cmdpicker.NewDaemonCommand(cmdremote.DefaultPickerRemoteFactory),
 		),
 		cmddoctor.NewCommand(cmddoctor.Build{Version: version, Commit: commit, Date: date}),
 	)

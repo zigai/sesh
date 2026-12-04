@@ -33,9 +33,9 @@ func TestSetupServicesPrintsWithoutWriting(t *testing.T) {
 		t.Fatal("preview must not report an applied result")
 	}
 
-	if len(result.Services) != 4 {
+	if len(result.Services) != 5 {
 		t.Fatalf(
-			"services = %d, want the autosave service, timer, remote monitor and agent status tracker",
+			"services = %d, want the autosave service, timer, remote monitor, agent status tracker and picker daemon",
 			len(result.Services),
 		)
 	}
@@ -69,8 +69,8 @@ func TestSetupServicesApplyWritesOwnedDefinitions(t *testing.T) {
 	}
 
 	result := clitest.DecodePayload[servicesResultJSON](t, exec.Envelope.Result)
-	if !result.Applied || result.Written != 4 {
-		t.Fatalf("result = %+v, want four written definitions", result)
+	if !result.Applied || result.Written != 5 {
+		t.Fatalf("result = %+v, want five written definitions", result)
 	}
 
 	for _, name := range []string{
@@ -78,6 +78,7 @@ func TestSetupServicesApplyWritesOwnedDefinitions(t *testing.T) {
 		setup.AutosaveTimerName,
 		setup.RemoteServiceName,
 		setup.AgentStatusServiceName,
+		setup.PickerServiceName,
 	} {
 		content, err := os.ReadFile(filepath.Join(directory, name))
 		if err != nil {
@@ -287,9 +288,9 @@ func TestSetupServicesApplyWritesManagedTmuxService(t *testing.T) {
 	}
 
 	result := clitest.DecodePayload[servicesResultJSON](t, exec.Envelope.Result)
-	if !result.Applied || result.Written != 6 {
+	if !result.Applied || result.Written != 7 {
 		t.Fatalf(
-			"result = %+v, want 6 written definitions including the tmux and restore services",
+			"result = %+v, want 7 written definitions including the picker, tmux and restore services",
 			result,
 		)
 	}
@@ -522,8 +523,8 @@ func TestSetupServicesWithCoordinatorApplyWritesAllDefinitions(t *testing.T) {
 	}
 
 	result := clitest.DecodePayload[servicesResultJSON](t, exec.Envelope.Result)
-	if !result.Applied || result.Written != 5 {
-		t.Fatalf("result = %+v, want 5 written definitions", result)
+	if !result.Applied || result.Written != 6 {
+		t.Fatalf("result = %+v, want 6 written definitions", result)
 	}
 
 	for _, name := range []string{
@@ -531,6 +532,7 @@ func TestSetupServicesWithCoordinatorApplyWritesAllDefinitions(t *testing.T) {
 		setup.AutosaveTimerName,
 		setup.RemoteServiceName,
 		setup.AgentStatusServiceName,
+		setup.PickerServiceName,
 		setup.CoordinatorServiceName,
 	} {
 		content, err := os.ReadFile(filepath.Join(directory, name))

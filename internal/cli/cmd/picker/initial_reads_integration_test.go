@@ -17,7 +17,7 @@ import (
 	"github.com/zigai/sesh/internal/tui"
 )
 
-func TestPickerInitialLoadMatchesSubprocessReadsAndReleasesControlClient(t *testing.T) {
+func TestPickerInitialLoadMatchesDirectReadsWithoutControlClient(t *testing.T) {
 	server := tmuxtest.NewServer(t)
 	ctx := t.Context()
 
@@ -46,8 +46,13 @@ func TestPickerInitialLoadMatchesSubprocessReadsAndReleasesControlClient(t *test
 		t.Fatalf("initial panes: %v", err)
 	}
 
-	if got := controlClientCount(t, server); got != 1 {
-		t.Fatalf("control clients during initial load = %d, want 1", got)
+	initialTasks, err := initial.LoadTasks(ctx)
+	if err != nil {
+		t.Fatalf("initial tasks: %v", err)
+	}
+
+	if got := controlClientCount(t, server); got != 0 {
+		t.Fatalf("control clients during initial load = %d, want 0", got)
 	}
 
 	initial.FinishInitialLoad()
@@ -64,10 +69,19 @@ func TestPickerInitialLoadMatchesSubprocessReadsAndReleasesControlClient(t *test
 		t.Fatalf("subprocess panes: %v", err)
 	}
 
+	directTasks, err := direct.LoadTasks(ctx)
+	if err != nil {
+		t.Fatalf("subprocess tasks: %v", err)
+	}
+
 	assertPickerCatalogsEqual(t, initialCatalog, directCatalog)
 
 	if !reflect.DeepEqual(initialPanes, directPanes) {
-		t.Fatalf("panes over control = %+v, over subprocess = %+v", initialPanes, directPanes)
+		t.Fatalf("batched panes = %+v, direct panes = %+v", initialPanes, directPanes)
+	}
+
+	if !reflect.DeepEqual(initialTasks, directTasks) {
+		t.Fatalf("batched tasks = %+v, direct tasks = %+v", initialTasks, directTasks)
 	}
 
 	laterCatalog, err := initial.LoadCatalog(ctx)
@@ -80,40 +94,9 @@ func TestPickerInitialLoadMatchesSubprocessReadsAndReleasesControlClient(t *test
 	if err := initial.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-
-	if got := controlClientCount(t, server); got != 0 {
-		t.Fatalf("control clients after close = %d, want 0", got)
-	}
 }
 
-func TestPickerInitialLoadFailsWhenInvokingSessionIsGone(t *testing.T) {
-	server := tmuxtest.NewServer(t)
-	ctx := t.Context()
-
-	origin := originSession(t, server)
-
-	gone, err := server.NewSession(ctx, gotmux.NewSessionOptions{Name: "gone"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := gone.Kill(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	services := newInitialReadsServices(t, server, string(gone.ID()), firstPane(t, origin.Handle()))
-	services.startInitialReads(ctx)
-
-	if _, err := services.LoadCatalog(ctx); err == nil {
-		t.Fatal("initial catalog load succeeded without its control connection")
-	}
-
-	if err := services.Close(); err != nil {
-		t.Fatalf("close after failed open: %v", err)
-	}
-}
-
-func TestPickerCloseReleasesControlClientBeforeInitialLoadFinishes(t *testing.T) {
+func TestPickerCloseCompletesBeforeInitialLoadFinishes(t *testing.T) {
 	server := tmuxtest.NewServer(t)
 	ctx := t.Context()
 
@@ -129,10 +112,6 @@ func TestPickerCloseReleasesControlClientBeforeInitialLoadFinishes(t *testing.T)
 	if err := services.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-
-	if got := controlClientCount(t, server); got != 0 {
-		t.Fatalf("control clients after close = %d, want 0", got)
-	}
 }
 
 func TestPickerInitialReadsStopWaitingWhenCanceled(t *testing.T) {
@@ -147,15 +126,11 @@ func TestPickerInitialReadsStopWaitingWhenCanceled(t *testing.T) {
 	services.startInitialReads(canceled)
 
 	if _, err := services.LoadCatalog(t.Context()); err == nil {
-		t.Fatal("catalog load succeeded although the control connection was canceled")
+		t.Fatal("catalog load succeeded although the initial read was canceled")
 	}
 
 	if err := services.Close(); err != nil {
-		t.Fatalf("close after canceled open: %v", err)
-	}
-
-	if got := controlClientCount(t, server); got != 0 {
-		t.Fatalf("control clients after canceled open = %d, want 0", got)
+		t.Fatalf("close after canceled read: %v", err)
 	}
 }
 

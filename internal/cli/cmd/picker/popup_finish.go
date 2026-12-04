@@ -21,6 +21,7 @@ import (
 	"github.com/zigai/sesh/internal/app"
 	"github.com/zigai/sesh/internal/cli/actioncli"
 	"github.com/zigai/sesh/internal/config"
+	"github.com/zigai/sesh/internal/pickeripc"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/setup"
 	"github.com/zigai/sesh/internal/tui"
@@ -76,27 +77,72 @@ func finishPopupPicker(
 	// Closing the popup signals this process, which outlives it to finish the work.
 	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM)
 
-	client, err := popupClient(ctx, services.server, request.client)
-	if err != nil {
-		return handoff, errors.Join(deferredErr, err)
-	}
-
-	// Close the popup before anything that can wait: worker joins and disk writes would hold it on
-	// screen, and tmux refuses or undoes pane focus and keys while a popup is up.
-	closeErr := remoteCLIError("close_picker_popup", client.Handle().ClosePopup(ctx))
-	if !completed {
-		return handoff, closeErr
-	}
-
 	target, selected := finalModel.DeferredSwitchTarget()
-	if selected && !validPopupTarget(target) {
+	if completed && selected && !validPopupTarget(target) {
+		closeErr := closePopupByName(ctx, services.server, request.client)
+
 		return handoff, errors.Join(
+			deferredErr,
 			closeErr,
 			oops.In("cli").With("operation", "switch_picker_session").Wrap(errPickerHandoffInvalid),
 		)
 	}
 
-	if !selected && !remoteAttach {
+	heights := changedPopupHeights(state, finalModel.FittingPopupHeights())
+	needsRefresh := len(heights) > 0 || state.PopupDisplayMode != startMode
+
+	var (
+		client     gotmux.ClientInfo
+		haveClient bool
+		closeErr   error
+		enterErr   error
+	)
+
+	switch {
+	case !completed:
+		closeErr = closePopupByName(ctx, services.server, request.client)
+
+		return handoff, errors.Join(deferredErr, closeErr)
+
+	case selected && !remoteAttach:
+		views := services.takeDeferredAgentViews()
+		client, haveClient, closeErr, enterErr = services.performPopupSwitch(
+			ctx,
+			target,
+			finalModel.DeferredSwitchPane(),
+			request.client,
+			services.currentSessionID,
+			views,
+			heights,
+		)
+
+	default:
+		closeErr, deferredErr, enterErr = finishPopupNonSwitch(
+			ctx, cmd, finalModel, services, request, &handoff, remoteAttach, deferredErr, heights,
+		)
+	}
+
+	refreshErr := refreshPopupIfNeeded(
+		ctx, cmd, services.server, workspace, request, client, haveClient, needsRefresh,
+	)
+
+	return handoff, errors.Join(deferredErr, closeErr, enterErr, refreshErr)
+}
+
+func finishPopupNonSwitch(
+	ctx context.Context,
+	cmd *cobra.Command,
+	finalModel *tui.Model,
+	services *services,
+	request popupRequest,
+	handoff *popupHandoff,
+	remoteAttach bool,
+	deferredErr error,
+	heights []session.PopupHeight,
+) (error, error, error) {
+	closeErr := closePopupByName(ctx, services.server, request.client)
+
+	if !remoteAttach {
 		deferredErr = runPickerDeferred(
 			ctx,
 			cmd.InOrStdin(),
@@ -107,34 +153,62 @@ func finishPopupPicker(
 		)
 	}
 
-	views := services.takeDeferredAgentViews()
-
-	var enterErr error
-	if selected {
-		enterErr = services.performSwitchValidated(
-			ctx,
-			target,
-			finalModel.DeferredSwitchPane(),
-			request.client,
-			services.currentSessionID,
-			views,
-		)
-	} else {
-		enterErr = services.recordPickerHistory(ctx, "", views)
-	}
-
-	heights := changedPopupHeights(state, finalModel.FittingPopupHeights())
-	services.recordPopupHeights(ctx, heights)
-
-	var refreshErr error
-	if len(heights) > 0 || state.PopupDisplayMode != startMode {
-		refreshErr = refreshPopupCommand(ctx, cmd, services.server, workspace, request.mode, client)
-	}
-
 	handoff.replay = finalModel.ReplayKey()
 	handoff.project = finalModel.TaskProject()
 
-	return handoff, errors.Join(deferredErr, closeErr, enterErr, refreshErr)
+	// Replay a floating-terminal key immediately after the popup closes so it does not wait on
+	// history fsyncs or background worker shutdown.
+	if handoff.replay != "" {
+		deferredErr = errors.Join(
+			deferredErr,
+			replayPickerKey(ctx, services.server, handoff.replay, request.client),
+		)
+		handoff.replay = ""
+	}
+
+	views := services.takeDeferredAgentViews()
+	enterErr := services.recordPickerState(ctx, "", views, heights)
+
+	return closeErr, deferredErr, enterErr
+}
+
+func refreshPopupIfNeeded(
+	ctx context.Context,
+	cmd *cobra.Command,
+	server *gotmux.Server,
+	workspace app.Workspace,
+	request popupRequest,
+	client gotmux.ClientInfo,
+	haveClient bool,
+	needsRefresh bool,
+) error {
+	if !needsRefresh {
+		return nil
+	}
+
+	if !haveClient {
+		var err error
+
+		client, err = popupClient(ctx, server, request.client)
+		if err != nil {
+			return err
+		}
+	}
+
+	return refreshPopupCommand(ctx, cmd, server, workspace, request.mode, client)
+}
+
+func closePopupByName(ctx context.Context, server *gotmux.Server, name string) error {
+	if name == "" {
+		return session.ErrInvokingClientUnavailable
+	}
+
+	client, err := server.ClientHandle(gotmux.ClientName(name))
+	if err != nil {
+		return session.ErrInvokingClientUnavailable
+	}
+
+	return remoteCLIError("close_picker_popup", client.ClosePopup(ctx))
 }
 
 func validPopupTarget(target session.Session) bool {
@@ -145,11 +219,12 @@ func validPopupTarget(target session.Session) bool {
 func (handoff popupHandoff) open(
 	ctx context.Context,
 	cmd *cobra.Command,
+	server *gotmux.Server,
 	cfg *config.Config,
 	remoteFactory RemoteFactory,
 ) error {
 	return errors.Join(
-		replayPickerKey(ctx, handoff.replay, handoff.request.socket, handoff.request.client),
+		replayPickerKey(ctx, server, handoff.replay, handoff.request.client),
 		openHandoffTaskMenu(ctx, cmd, cfg, handoff.project, handoff.request, remoteFactory),
 	)
 }
@@ -272,13 +347,11 @@ func savePopupCommand(
 	// The formats in the command expand when the key is pressed, so it fits any pane and session.
 	command := popupCommand(cmd, workspace, mode, executable, width, height)
 	size := strconv.Itoa(client.Width) + "x" + strconv.Itoa(client.Height)
-	options := server.Options()
 
-	if err := options.SetUser(ctx, setup.PopupCommandOption(mode), command); err != nil {
-		return remoteCLIError("save_popup_command", err)
-	}
-
-	if err := options.SetUser(ctx, setup.PopupSizeOption(mode), size); err != nil {
+	if err := server.Batch().
+		SetServerUserOption(setup.PopupCommandOption(mode), command).
+		SetServerUserOption(setup.PopupSizeOption(mode), size).
+		Run(ctx); err != nil {
 		return remoteCLIError("save_popup_command", err)
 	}
 
@@ -312,11 +385,9 @@ func popupCommand(
 		display = append(display, "-s", style)
 	}
 
-	display = append(display, "-e", clientEnvironment+"=#{client_name}", "--", executable)
-	display = append(
-		display,
-		popupArguments(cmd, "#{socket_path}", "#{session_id}", "#{pane_id}", mode, time.Time{})...,
-	)
+	display = append(display, "-e", clientEnvironment+"=#{client_name}", "--")
+	args := popupArguments(cmd, "#{socket_path}", "#{session_id}", "#{pane_id}", mode, time.Time{})
+	display = append(display, popupProgramArgs(executable, workspace.Socket, mode, args)...)
 
 	quoted := make([]string, 0, len(display))
 	for _, word := range display {
@@ -324,6 +395,26 @@ func popupCommand(
 	}
 
 	return strings.Join(quoted, " ")
+}
+
+func popupProgramArgs(
+	executable string,
+	tmuxSocket string,
+	mode string,
+	args []string,
+) []string {
+	if mode != modeSnapshots && mode != modeKeys {
+		if shim, ok := pickeripc.ShimExecutable(executable); ok {
+			if ipcSocket := pickeripc.SocketPath("", tmuxSocket); ipcSocket != "" {
+				return slices.Concat(
+					[]string{shim, "--ipc-socket", ipcSocket, "--fallback", executable, "--"},
+					args,
+				)
+			}
+		}
+	}
+
+	return append([]string{executable}, args...)
 }
 
 func tmuxWord(word string) string {

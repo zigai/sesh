@@ -331,7 +331,11 @@ func inspectRefreshDefinition(
 		) {
 			prepared.restartRequired = append(prepared.restartRequired, definition.Name)
 		}
-	case AutosaveTimerName, RemoteServiceName, AgentStatusServiceName, CoordinatorServiceName:
+	case AutosaveTimerName,
+		RemoteServiceName,
+		AgentStatusServiceName,
+		PickerServiceName,
+		CoordinatorServiceName:
 		state, err := manager.activeState(ctx, definition.Name)
 		if err != nil {
 			return err

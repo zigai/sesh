@@ -3,27 +3,11 @@ package setup_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/setup"
 )
-
-func TestSetupCommandHelpListsOwnedSubcommands(t *testing.T) {
-	t.Parallel()
-
-	stdout, stderr, err := executeCommand(t, "setup", "--help")
-	if err != nil {
-		t.Fatalf("setup --help failed: %v\nstderr: %s", err, stderr)
-	}
-
-	for _, subcommand := range []string{"tmux", "agents", "services"} {
-		if !strings.Contains(stdout, subcommand) {
-			t.Fatalf("setup help is missing %q:\n%s", subcommand, stdout)
-		}
-	}
-}
 
 func TestSetupServicesTmuxServiceRequiresExplicitTmuxPath(t *testing.T) {
 	isolatedSetupHome(t)

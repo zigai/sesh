@@ -22,6 +22,10 @@ const (
 	BindingFlag = "tmux-binding"
 	rootTable   = "root"
 
+	// TaskPopupCommandOption names the server option holding the direct tmux command that opens
+	// the task/floating popup terminal.
+	TaskPopupCommandOption = "@sesh_task_popup_command"
+
 	popupOptionPrefix = "@sesh_popup_"
 	popupDefaultMode  = "default"
 )
@@ -82,7 +86,12 @@ func (b Binding) Text() string {
 		parts = append(parts, quote(argument))
 	}
 
-	return "bind-key -T " + b.Table + " " + b.Key + " " + strings.Join(parts, " ")
+	prefix := "bind-key -T " + b.Table
+	if b.Purpose != "" {
+		prefix += " -N " + quote(b.Purpose)
+	}
+
+	return prefix + " " + quote(b.Key) + " " + strings.Join(parts, " ")
 }
 
 func Bindings(bindings []action.Binding) ([]Binding, error) {
@@ -175,8 +184,12 @@ func popupOptionMode(mode string) string {
 
 func bindingProgram(binding action.Binding, command string) []string {
 	program := []string{"run-shell", "-b", command}
-	if binding.Action == action.PickPopup.ID {
+
+	switch binding.Action {
+	case action.PickPopup.ID:
 		program = popupProgram(binding.Values.String("mode"), command)
+	case action.TaskPopup.ID:
+		program = taskPopupProgram(command)
 	}
 
 	if binding.Table != rootTable {
@@ -194,6 +207,17 @@ func popupProgram(mode string, command string) []string {
 		"-F",
 		"#{==:#{" + PopupSizeOption(mode) + "},#{client_width}x#{client_height}}",
 		"run-shell -C " + quote("#{E:"+PopupCommandOption(mode)+"}"),
+		"run-shell -b " + quote(command),
+	}
+}
+
+func taskPopupProgram(command string) []string {
+	// The saved command opens the floating terminal directly without starting a cold CLI process.
+	return []string{
+		"if-shell",
+		"-F",
+		"#{" + TaskPopupCommandOption + "}",
+		"run-shell -C " + quote("#{E:"+TaskPopupCommandOption+"}"),
 		"run-shell -b " + quote(command),
 	}
 }

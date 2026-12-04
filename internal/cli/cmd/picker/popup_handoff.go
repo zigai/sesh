@@ -6,11 +6,10 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 
 	"github.com/samber/oops"
+	gotmux "github.com/zigai/gotmux/tmux"
 
-	"github.com/zigai/sesh/internal/git"
 	"github.com/zigai/sesh/internal/tui"
 )
 
@@ -36,25 +35,27 @@ func createPopupHandoff() (string, func(), error) {
 	return path, func() { _ = os.Remove(path) }, nil
 }
 
-func replayPickerKey(ctx context.Context, key string, socketPath string, clientName string) error {
+func replayPickerKey(
+	ctx context.Context,
+	server *gotmux.Server,
+	key string,
+	clientName string,
+) error {
 	if key == "" {
 		return nil
 	}
 
-	if key != tui.ReplayKeyFloatingTerminal || clientName == "" {
+	if key != tui.ReplayKeyFloatingTerminal || clientName == "" || server == nil {
 		return oops.In("cli").With("operation", "replay_picker_key").Wrap(errPickerHandoffInvalid)
 	}
 
-	command := exec.CommandContext(
-		ctx, "tmux", "-S", socketPath, "send-keys", "-K", "-c", clientName, key,
-	)
-	command.WaitDelay = git.WaitDelay
+	client, err := server.ClientHandle(gotmux.ClientName(clientName))
+	if err != nil {
+		return oops.In("cli").With("operation", "replay_picker_key").Wrap(err)
+	}
 
-	if output, err := command.CombinedOutput(); err != nil {
-		return oops.In("cli").
-			With("operation", "replay_picker_key").
-			With("output", string(output)).
-			Wrap(err)
+	if err := server.Batch().SendClientKey(client, gotmux.Key(key)).Run(ctx); err != nil {
+		return oops.In("cli").With("operation", "replay_picker_key").Wrap(err)
 	}
 
 	return nil

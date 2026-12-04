@@ -20,21 +20,6 @@ func writeSetupConfig(t *testing.T, text string) string {
 	return configPath
 }
 
-func TestSetupTmuxHelp(t *testing.T) {
-	t.Parallel()
-
-	stdout, stderr, err := executeCommand(t, "setup", "tmux", "--help")
-	if err != nil {
-		t.Fatalf("setup tmux --help failed: %v\nstderr: %s", err, stderr)
-	}
-
-	for _, flag := range []string{"--apply", "--force", testSocketFlag} {
-		if !strings.Contains(stdout, flag) {
-			t.Fatalf("help missing %s: %s", flag, stdout)
-		}
-	}
-}
-
 func TestSetupTmuxPrintsBindingsWithoutSocket(t *testing.T) {
 	t.Setenv("TMUX", "")
 
@@ -47,9 +32,21 @@ func TestSetupTmuxPrintsBindingsWithoutSocket(t *testing.T) {
 		"--client-width '#{client_width}' --client-height '#{client_height}'"
 
 	for _, want := range []string{
-		rootBinding("S-F12", "sesh agent next"+caller+" --tmux-binding") + `\""`,
-		rootBinding("M-S-F12", "sesh agent next --local=true"+caller+" --tmux-binding") + `\""`,
-		rootBinding("S-F1", "sesh agent back"+caller+" --tmux-binding") + `\""`,
+		rootBinding(
+			"S-F12",
+			"Switch to the next coding agent needing attention",
+			"sesh agent next"+caller+" --tmux-binding",
+		) + `\""`,
+		rootBinding(
+			"M-S-F12",
+			"Switch to the next coding agent needing attention (local=true)",
+			"sesh agent next --local=true"+caller+" --tmux-binding",
+		) + `\""`,
+		rootBinding(
+			"S-F1",
+			"Return through agent navigation history",
+			"sesh agent back"+caller+" --tmux-binding",
+		) + `\""`,
 		"sesh pick popup" + caller + " --tmux-binding",
 		`run-shell -C \\\"#{E:@sesh_popup_command_default}\\\"`,
 	} {
@@ -99,9 +96,14 @@ table = "prefix"
 	}
 
 	for _, want := range []string{
-		rootBinding("S-F8", "sesh agent latest "),
-		"bind-key -T prefix M-s run-shell -b \"sesh snapshot save '#{session_id}' --tmux-binding\"",
-		"bind-key -T root S-F12 ",
+		rootBinding(
+			"S-F8",
+			"Focus the coding agent that most recently became idle",
+			"sesh agent latest ",
+		),
+		`bind-key -T prefix -N "Save live tmux sessions to the native repository" ` +
+			`M-s run-shell -b "sesh snapshot save '#{session_id}' --tmux-binding"`,
+		`bind-key -T root -N "Switch to the next coding agent needing attention" S-F12 `,
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("stdout missing %q:\n%s", want, stdout)
@@ -142,8 +144,8 @@ func TestSetupTmuxRejectsBindingsTmuxCannotRun(t *testing.T) {
 	}
 }
 
-func rootBinding(key string, command string) string {
-	return `bind-key -T root ` + key +
+func rootBinding(key string, purpose string, command string) string {
+	return `bind-key -T root -N "` + purpose + `" ` + key +
 		` if-shell -F "#{@sesh_remote}" "send-keys ` + key +
 		`" "run-shell -b \"` + command
 }

@@ -117,7 +117,7 @@ func TestSetupServicesApplyReloadsAndPreservesActiveServices(t *testing.T) {
 	}
 
 	result := clitest.DecodePayload[servicesResultJSON](t, execution.Envelope.Result)
-	if !result.Applied || result.Written != 4 || result.Manager == nil || !result.Manager.Reloaded {
+	if !result.Applied || result.Written != 5 || result.Manager == nil || !result.Manager.Reloaded {
 		t.Fatalf("refresh result = %+v", result)
 	}
 
@@ -267,7 +267,7 @@ func TestSetupServicesManagerFailureRetainsPartialJSONAndOneErrorRecord(t *testi
 
 			if phase == "inspect" {
 				assertRefreshInspectionDidNotWrite(t, directory, result)
-			} else if result.Written != 4 {
+			} else if result.Written != 5 {
 				t.Fatalf("lost completed definition writes: %+v", result)
 			}
 
@@ -386,7 +386,7 @@ func assertDefinitionOnlyRefresh(
 		return
 	}
 
-	if !result.Applied || result.Written != 4 {
+	if !result.Applied || result.Written != 5 {
 		t.Fatalf("definition-only apply = %+v", result)
 	}
 }

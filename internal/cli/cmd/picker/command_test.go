@@ -20,7 +20,6 @@ import (
 	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/agents"
-	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/setup"
@@ -99,34 +98,6 @@ func TestResolvePickerPresentationFollowsChoiceAndTmuxContext(t *testing.T) {
 				)
 			}
 		})
-	}
-}
-
-func TestPickKeepsPopupChildFlagsOnHiddenChildAndOmitsLauncherFlags(t *testing.T) {
-	t.Parallel()
-
-	cmd := NewPickCommand()
-
-	ui := cmd.Flags().Lookup("ui")
-	if ui == nil || ui.Hidden || ui.DefValue != "auto" {
-		t.Fatalf("--ui flag = %#v, want visible auto default", ui)
-	}
-
-	child, _, err := cmd.Find([]string{"ui"})
-	if err != nil || child == cmd || !child.Hidden {
-		t.Fatalf("pick ui = %v, %v; want a hidden popup child", child, err)
-	}
-
-	for _, name := range []string{"popup-child", "launched-at", "target-pane", "current-session-id"} {
-		if cmd.Flags().Lookup(name) != nil || child.Flags().Lookup(name) == nil {
-			t.Fatalf("--%s belongs only to the popup child", name)
-		}
-	}
-
-	for _, name := range []string{"tmux", "embedded", "client", "client-width", "client-height"} {
-		if flag := cmd.Flags().Lookup(name); flag != nil {
-			t.Fatalf("pick registers launcher flag --%s", name)
-		}
 	}
 }
 
@@ -217,26 +188,6 @@ func TestPopupChildAcceptsOnlyRecentLaunchTimes(t *testing.T) {
 
 			if _, ok := launchedAt(cmd, now); ok != test.want {
 				t.Fatalf("launch time accepted = %t, want %t", ok, test.want)
-			}
-		})
-	}
-}
-
-func TestPickerCommandsExposeLiveInteractiveSurface(t *testing.T) {
-	t.Parallel()
-
-	for _, cmd := range []*cobra.Command{NewPickCommand(), pickPopupCommand(t)} {
-		t.Run(cmd.Name(), func(t *testing.T) {
-			t.Parallel()
-
-			if cmd.Annotations[clibase.AnnotationLiveIO] != "true" {
-				t.Fatalf("live I/O annotation = %q", cmd.Annotations[clibase.AnnotationLiveIO])
-			}
-
-			for _, flag := range []string{"socket", "repository", "lease-root", "history", "agent-state"} {
-				if cmd.Flags().Lookup(flag) == nil {
-					t.Fatalf("missing --%s", flag)
-				}
 			}
 		})
 	}

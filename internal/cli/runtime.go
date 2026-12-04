@@ -117,7 +117,7 @@ func ExecuteApplication(
 	stdout io.Writer, stderr io.Writer,
 ) error {
 	//nolint:contextcheck // Command construction is context-free; ExecuteContextC supplies the caller context.
-	root := newRootCommand()
+	root := newRootCommandForArgs(args)
 	root.SetContext(ctx)
 	root.SetArgs(args)
 	root.SetIn(input)

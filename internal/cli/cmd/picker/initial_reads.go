@@ -5,117 +5,158 @@ package picker
 import (
 	"context"
 	"sync"
+	"time"
 
-	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
+
+	"github.com/zigai/sesh/internal/agents"
+	"github.com/zigai/sesh/internal/session"
+	"github.com/zigai/sesh/internal/task"
 )
 
 type initialReads struct {
-	opened chan struct{}
-	closed chan struct{}
+	cancel     context.CancelFunc
+	tmuxDone   chan struct{}
+	agentsDone chan struct{}
 	//exhaustruct:optional
-	mu       sync.RWMutex
-	conn     *gotmux.Connection
-	openErr  error
-	finished bool
-	closeErr error
+	mu             sync.RWMutex
+	tmuxResult     gotmux.ReadResult
+	tmuxErr        error
+	agentsObserved []agents.AgentSession
+	agentsErr      error
+	agentsDuration time.Duration
+	agentsConsumed bool
+	finished       bool
 }
 
-func openInitialReads(ctx context.Context, server *gotmux.Server, sessionID string) *initialReads {
+func openInitialReads(
+	ctx context.Context,
+	server *gotmux.Server,
+	agentStore agents.SnapshotSource,
+) *initialReads {
+	var emptyRead gotmux.ReadResult
+
+	readCtx, cancel := context.WithCancel(ctx)
 	reads := &initialReads{
-		opened:   make(chan struct{}),
-		closed:   make(chan struct{}),
-		conn:     nil,
-		openErr:  nil,
-		finished: false,
-		closeErr: nil,
+		cancel:         cancel,
+		tmuxDone:       make(chan struct{}),
+		agentsDone:     nil,
+		tmuxResult:     emptyRead,
+		tmuxErr:        nil,
+		agentsObserved: nil,
+		agentsErr:      nil,
+		agentsDuration: 0,
+		agentsConsumed: false,
+		finished:       false,
 	}
 
 	go func() {
-		defer close(reads.opened)
+		defer close(reads.tmuxDone)
 
-		reads.conn, reads.openErr = openPickerControl(ctx, server, sessionID)
+		reads.tmuxResult, reads.tmuxErr = server.Read(readCtx, gotmux.ReadRequest{
+			Clients: gotmux.UnavailableValue[gotmux.QueryOptions](),
+			Sessions: gotmux.PresentValue(gotmux.QueryOptions{
+				ExtraFields: session.CatalogLiveExtraFields(),
+				Filter:      "",
+			}),
+			Windows: gotmux.PresentValue(gotmux.QueryOptions{
+				ExtraFields: nil,
+				Filter:      "",
+			}),
+			Panes: gotmux.PresentValue(gotmux.QueryOptions{
+				ExtraFields: []string{"window_active", task.OptionTask, task.OptionRole},
+				Filter:      "",
+			}),
+			ServerUserOptions:    nil,
+			GlobalSessionOptions: nil,
+		})
 	}()
+
+	if agentStore != nil {
+		reads.agentsDone = make(chan struct{})
+
+		go func() {
+			defer close(reads.agentsDone)
+
+			started := time.Now()
+			reads.agentsObserved, reads.agentsErr = agents.LoadLiveAgents(readCtx, agentStore)
+			reads.agentsDuration = time.Since(started)
+		}()
+	}
 
 	return reads
 }
 
-func openPickerControl(
-	ctx context.Context,
-	server *gotmux.Server,
-	sessionID string,
-) (*gotmux.Connection, error) {
-	conn, err := server.OpenControl(ctx, gotmux.SessionID(sessionID), gotmux.ControlOptions{
-		PaneOutput:       false,
-		NoEcho:           false,
-		Flags:            nil,
-		UTF8:             gotmux.UTF8Default,
-		Colors256:        false,
-		TerminalFeatures: nil,
-		QueueDepth:       0,
-		QueuedBytes:      0,
-		FrameBytes:       0,
-		EventBytes:       0,
-		MaxStreams:       0,
-	})
-	if err != nil {
-		return nil, oops.In("cli").With("operation", "open_picker_control").Wrap(err)
+func (r *initialReads) tmuxSnapshot(ctx context.Context) (gotmux.ReadResult, bool, error) {
+	r.mu.RLock()
+	finished := r.finished
+	r.mu.RUnlock()
+
+	if finished {
+		return gotmux.ReadResult{}, false, nil
 	}
 
-	return conn, nil
-}
-
-func (r *initialReads) read(
-	ctx context.Context,
-	server *gotmux.Server,
-	query func(*gotmux.Server) error,
-) error {
 	select {
-	case <-r.opened:
+	case <-r.tmuxDone:
 	case <-ctx.Done():
-		return ctx.Err()
+		return gotmux.ReadResult{}, false, ctx.Err()
 	}
 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	if r.finished {
-		return query(server)
+		return gotmux.ReadResult{}, false, nil
 	}
 
-	if r.openErr != nil {
-		return r.openErr
+	return r.tmuxResult, true, r.tmuxErr
+}
+
+func (r *initialReads) takeAgents(
+	ctx context.Context,
+) ([]agents.AgentSession, time.Duration, bool, error) {
+	if r.agentsDone == nil {
+		return nil, 0, false, nil
 	}
 
-	return query(r.conn.Server())
+	r.mu.RLock()
+	skip := r.finished || r.agentsConsumed
+	r.mu.RUnlock()
+
+	if skip {
+		return nil, 0, false, nil
+	}
+
+	select {
+	case <-r.agentsDone:
+	case <-ctx.Done():
+		return nil, 0, false, ctx.Err()
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.finished || r.agentsConsumed {
+		return nil, 0, false, nil
+	}
+
+	r.agentsConsumed = true
+
+	return r.agentsObserved, r.agentsDuration, true, r.agentsErr
 }
 
 func (r *initialReads) release() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.finished {
-		return
-	}
-
 	r.finished = true
-
-	go func() {
-		defer close(r.closed)
-
-		<-r.opened
-
-		if r.conn != nil {
-			if err := r.conn.Close(); err != nil {
-				r.closeErr = oops.In("cli").With("operation", "close_picker_control").Wrap(err)
-			}
-		}
-	}()
+	r.mu.Unlock()
 }
 
-func (r *initialReads) finish() error {
+func (r *initialReads) finish() {
 	r.release()
-	<-r.closed
+	r.cancel()
+	<-r.tmuxDone
 
-	return r.closeErr
+	if r.agentsDone != nil {
+		<-r.agentsDone
+	}
 }
