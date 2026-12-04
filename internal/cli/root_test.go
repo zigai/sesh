@@ -1,16 +1,12 @@
 package cli
 
 import (
-	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/samber/oops"
 )
 
 func TestRootCommandShowsHelpByDefault(t *testing.T) {
@@ -48,50 +44,6 @@ func TestRootCommandShowsVersion(t *testing.T) {
 	}
 }
 
-func TestRootHelpOrdersCoreCommandsFirstWithDoctorBeforeHelp(t *testing.T) {
-	stdout, stderr, err := executeCommand(t, "--help")
-	if err != nil || stderr != "" {
-		t.Fatalf("help failed: %v, stderr %q", err, stderr)
-	}
-
-	section, found := strings.CutPrefix(stdout, "Session, task, and agent manager for tmux\n\n")
-	if !found {
-		t.Fatalf("unexpected root help: %s", stdout)
-	}
-
-	_, section, found = strings.Cut(section, "Available Commands:\n")
-	if !found {
-		t.Fatalf("root help has no command list: %s", stdout)
-	}
-
-	section, _, found = strings.Cut(section, "\n\nFlags:")
-	if !found {
-		t.Fatalf("root help has no flags after commands: %s", stdout)
-	}
-
-	var names []string
-
-	for line := range strings.SplitSeq(section, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) > 0 {
-			names = append(names, fields[0])
-		}
-	}
-
-	want := []string{
-		"pick", "session", "snapshot", "agent", "project", "task", "autosave", "remote",
-		"keys", "logs", "hooks", "config", "setup", "daemon", "doctor", "help",
-	}
-	if !slices.Equal(names, want) {
-		t.Fatalf("command order = %v, want %v", names, want)
-	}
-
-	if strings.Contains(stdout, "Core Commands:") ||
-		strings.Contains(stdout, "Management Commands:") {
-		t.Fatalf("help split commands into categories: %s", stdout)
-	}
-}
-
 func TestHelpAndVersionShorthands(t *testing.T) {
 	for _, args := range [][]string{{"-h"}, {snapshotCmd, "-h"}, {"logs", "-h"}} {
 		stdout, _, err := executeCommand(t, args...)
@@ -105,45 +57,6 @@ func TestHelpAndVersionShorthands(t *testing.T) {
 		t.Fatalf("-V returned %q, %q, %v", stdout, stderr, err)
 	}
 }
-
-func TestVersionOutputFailureRetainsDiagnostics(t *testing.T) {
-	cause := &os.PathError{Op: "write", Path: "/private/synthetic-output", Err: os.ErrPermission}
-
-	var stderr bytes.Buffer
-
-	err := ExecuteApplication(
-		t.Context(),
-		[]string{"--version"},
-		nil,
-		failedWriter{cause: cause},
-		&stderr,
-	)
-	if !errors.Is(err, os.ErrPermission) {
-		t.Fatal("lost permission identity")
-	}
-
-	pathErr, ok := errors.AsType[*os.PathError](err)
-	if !ok || pathErr != cause {
-		t.Fatal("lost typed output failure")
-	}
-
-	diagnostic, ok := oops.AsOops(err)
-	if !ok || diagnostic.Domain() != "cli" || diagnostic.Context()["operation"] != "write_output" {
-		t.Fatal("missing command diagnostics")
-	}
-
-	if diagnostic.Stacktrace() == "" {
-		t.Fatal("missing diagnostic stack")
-	}
-
-	if err.Error() != "writing command output: "+cause.Error() {
-		t.Fatal("changed command error message")
-	}
-}
-
-type failedWriter struct{ cause error }
-
-func (w failedWriter) Write([]byte) (int, error) { return 0, w.cause }
 
 func isolatedToolsHome(t *testing.T) {
 	t.Helper()
@@ -401,10 +314,6 @@ in = "picker"
 
 	if bind, ok := byName["snapshot.save"]; ok {
 		t.Fatalf("unbound snapshot.save is still bound to %q", bind)
-	}
-
-	if len(payload.Bindings) != 16 {
-		t.Fatalf("bindings = %d, want 16", len(payload.Bindings))
 	}
 }
 

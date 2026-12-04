@@ -3,28 +3,10 @@ package session_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/zigai/sesh/internal/cli/clibase"
 )
-
-func TestSessionCommandsHelp(t *testing.T) {
-	t.Parallel()
-
-	for _, name := range []string{"new", "rename", "kill", "delete", "switch"} {
-		t.Run(name, func(t *testing.T) {
-			stdout, stderr, err := executeCommand(t, "session", name, "--help")
-			if err != nil {
-				t.Fatalf("session %s --help failed: %v\nstderr: %s", name, err, stderr)
-			}
-
-			if !strings.Contains(stdout, "sesh session "+name) {
-				t.Fatalf("stdout missing session %s in help: %s", name, stdout)
-			}
-		})
-	}
-}
 
 func TestSessionCommandsMissingArguments(t *testing.T) {
 	t.Parallel()

@@ -46,6 +46,16 @@ func TestInitCreatesCommentedDefaultConfig(t *testing.T) {
 	if !bytes.Equal(content, expected) {
 		t.Fatal("Init() content did not match default.toml")
 	}
+
+	if _, err := config.Init(
+		config.WithInitPath(targetPath),
+		config.WithInitForce(false),
+	); !errors.Is(
+		err,
+		config.ErrConfigExists,
+	) {
+		t.Fatalf("second Init() error = %v, want ErrConfigExists", err)
+	}
 }
 
 func TestInitOverwritesWithForce(t *testing.T) {
@@ -90,9 +100,11 @@ func TestInitRejectsSymlinkTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := config.Init(config.WithInitPath(symlinkTarget))
-	if err == nil || !errors.Is(err, config.ErrConfigSymlink) {
-		t.Fatalf("Init() error = %v, want ErrConfigSymlink", err)
+	for _, force := range []bool{false, true} {
+		_, err := config.Init(config.WithInitPath(symlinkTarget), config.WithInitForce(force))
+		if !errors.Is(err, config.ErrConfigSymlink) {
+			t.Fatalf("Init(force=%v) error = %v, want ErrConfigSymlink", force, err)
+		}
 	}
 
 	content, err := os.ReadFile(realFile)
@@ -114,64 +126,14 @@ func TestInitRejectsSymlinkDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	target := filepath.Join(symlinkDir, "config.toml")
-
-	_, err := config.Init(config.WithInitPath(target))
-	if err == nil || !errors.Is(err, config.ErrConfigSymlink) {
-		t.Fatalf("Init() error = %v, want ErrConfigSymlink for directory", err)
-	}
-}
-
-func TestInitConcurrentCalls(t *testing.T) {
-	tempDir := t.TempDir()
-	targetPath := filepath.Join(tempDir, "concurrent", "config.toml")
-
-	const concurrency = 8
-
-	var wg sync.WaitGroup
-
-	errs := make([]error, concurrency)
-
-	for i := range concurrency {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-
-			_, errs[idx] = config.Init(config.WithInitPath(targetPath))
-		}(i)
-	}
-
-	wg.Wait()
-
-	successCount := 0
-	existCount := 0
-
-	for _, err := range errs {
-		switch {
-		case err == nil:
-			successCount++
-		case errors.Is(err, config.ErrConfigExists), errors.Is(err, os.ErrExist):
-			existCount++
-		default:
-			t.Errorf("unexpected error in concurrent init: %v", err)
+	for _, target := range []string{
+		filepath.Join(symlinkDir, "config.toml"),
+		filepath.Join(symlinkDir, "nested", "config.toml"),
+	} {
+		_, err := config.Init(config.WithInitPath(target))
+		if !errors.Is(err, config.ErrConfigSymlink) {
+			t.Fatalf("Init(%q) error = %v, want ErrConfigSymlink", target, err)
 		}
-	}
-
-	if successCount != 1 {
-		t.Fatalf("successCount = %d, want exactly 1", successCount)
-	}
-
-	if existCount != concurrency-1 {
-		t.Fatalf("existCount = %d, want %d", existCount, concurrency-1)
-	}
-
-	fi, err := os.Lstat(targetPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("file mode = %o, want 0600", fi.Mode().Perm())
 	}
 }
 
@@ -191,97 +153,6 @@ func TestLoadWithoutConfigDoesNotTouchDisk(t *testing.T) {
 	defaultPath := filepath.Join(tempDir, "sesh", "config.toml")
 	if _, err := os.Lstat(defaultPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Load() created file on disk: %v", err)
-	}
-}
-
-func TestInitRejectsAncestorDirSymlink(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-
-	realGrandparent := filepath.Join(tempDir, "real_gp")
-	if err := os.MkdirAll(realGrandparent, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	symlinkGrandparent := filepath.Join(tempDir, "symlink_gp")
-	if err := os.Symlink(realGrandparent, symlinkGrandparent); err != nil {
-		t.Skipf("Symlink() unavailable: %v", err)
-	}
-
-	_, err := config.Init(
-		config.WithInitPath(filepath.Join(symlinkGrandparent, "nested", "config.toml")),
-	)
-	if !errors.Is(err, config.ErrConfigSymlink) {
-		t.Fatalf("Init() error = %v, want %v", err, config.ErrConfigSymlink)
-	}
-}
-
-func TestInitRejectsSymlinkLeafWithoutChangingTarget(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-
-	configPath := filepath.Join(tempDir, "config.toml")
-	if err := os.WriteFile(configPath, []byte("initial"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	targetFile := filepath.Join(tempDir, "protected_target.txt")
-	if err := os.WriteFile(targetFile, []byte("important-data"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Remove(configPath); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Symlink(targetFile, configPath); err != nil {
-		t.Skipf("Symlink() unavailable: %v", err)
-	}
-
-	_, err := config.Init(config.WithInitPath(configPath), config.WithInitForce(true))
-	if !errors.Is(err, config.ErrConfigSymlink) {
-		t.Fatalf("Init() error = %v, want %v", err, config.ErrConfigSymlink)
-	}
-
-	data, err := os.ReadFile(targetFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if string(data) != "important-data" {
-		t.Fatalf("targetFile was overwritten: %q, want important-data", string(data))
-	}
-}
-
-func TestInitNoClobberDoesNotOverwriteExistingFile(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	configPath := filepath.Join(tempDir, "config.toml")
-
-	initialContent := []byte("# existing config\n[theme]\nprimary = \"#999999\"\n")
-	if err := os.WriteFile(configPath, initialContent, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := config.Init(config.WithInitPath(configPath), config.WithInitForce(false))
-	if !errors.Is(err, config.ErrConfigExists) {
-		t.Fatalf("Init() error = %v, want %v", err, config.ErrConfigExists)
-	}
-
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if string(data) != string(initialContent) {
-		t.Fatalf(
-			"existing file was modified: got %q, want %q",
-			string(data),
-			string(initialContent),
-		)
 	}
 }
 

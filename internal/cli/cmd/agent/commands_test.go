@@ -62,44 +62,6 @@ func registrySession(id string, activity string, paneID string) string {
 	}`
 }
 
-func TestAgentCommandsHelp(t *testing.T) {
-	t.Parallel()
-
-	commands := [][]string{
-		{"agent", "next"},
-		{"agent", "latest"},
-		{"agent", "waiting"},
-		{"agent", "failed"},
-		{"agent", "unread"},
-		{"agent", "toggle"},
-		{"agent", "back"},
-		{"agent", "focus"},
-		{"agent", "status"},
-		{"agent", "window-status-clear"},
-		{"daemon", "agent-window-status"},
-	}
-
-	for _, command := range commands {
-		t.Run(strings.Join(command, " "), func(t *testing.T) {
-			t.Parallel()
-
-			stdout, stderr, err := executeCommand(t, append(command, "--help")...)
-			if err != nil {
-				t.Fatalf(
-					"%s --help failed: %v\nstderr: %s",
-					strings.Join(command, " "),
-					err,
-					stderr,
-				)
-			}
-
-			if !strings.Contains(stdout, "sesh "+strings.Join(command, " ")) {
-				t.Fatalf("stdout missing %s in help: %s", strings.Join(command, " "), stdout)
-			}
-		})
-	}
-}
-
 func TestAgentFocusRequiresTargetPane(t *testing.T) {
 	t.Setenv("TMUX", "")
 

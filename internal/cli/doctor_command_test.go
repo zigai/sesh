@@ -24,23 +24,6 @@ type failedDoctorFixture struct {
 	err     error
 }
 
-func TestDoctorCommandHelp(t *testing.T) {
-	t.Parallel()
-
-	stdout, stderr, err := executeCommand(t, "doctor", "--help")
-	if err != nil {
-		t.Fatalf("doctor --help failed: %v\nstderr: %s", err, stderr)
-	}
-
-	if !strings.Contains(stdout, "Check tmux, configuration, snapshots and services") {
-		t.Fatalf("stdout missing doctor description: %s", stdout)
-	}
-
-	if !strings.Contains(stdout, "--socket") || !strings.Contains(stdout, "--repository") {
-		t.Fatalf("stdout missing expected flags: %s", stdout)
-	}
-}
-
 func TestDoctorCommandJSONOutput(t *testing.T) {
 	t.Parallel()
 

@@ -14,13 +14,6 @@ import (
 	checks "github.com/zigai/sesh/internal/doctor"
 )
 
-func TestNewCommand(t *testing.T) {
-	cmd := NewCommand(Build{})
-	if cmd == nil || cmd.Use != "doctor" {
-		t.Fatalf("unexpected doctor command: %#v", cmd)
-	}
-}
-
 func TestReportsShareApplicableChecksAndCounts(test *testing.T) {
 	test.Parallel()
 

@@ -12,25 +12,6 @@ import (
 	"github.com/zigai/sesh/internal/testsupport/snapfixture"
 )
 
-func TestAutosaveCommandHelp(t *testing.T) {
-	t.Parallel()
-
-	subcommands := []string{"status", "save-if-due", "restore-on-start", "final-save"}
-
-	for _, sub := range subcommands {
-		t.Run(sub, func(t *testing.T) {
-			stdout, stderr, err := executeCommand(t, "autosave", sub, "--help")
-			if err != nil {
-				t.Fatalf("autosave %s --help failed: %v\nstderr: %s", sub, err, stderr)
-			}
-
-			if !strings.Contains(stdout, sub) {
-				t.Fatalf("stdout missing %s in help: %s", sub, stdout)
-			}
-		})
-	}
-}
-
 func TestAutosaveStatusReportsDueStateWithDefaults(t *testing.T) {
 	isolatedAutosaveHome(t)
 

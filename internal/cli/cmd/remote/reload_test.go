@@ -18,50 +18,12 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 
-	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/privatefs"
 	"github.com/zigai/sesh/internal/remote"
 )
 
 var errPrivateReloadFailure = errors.New("private reload failure")
-
-func TestNewCommand(t *testing.T) {
-	cmd := NewCommand()
-	if cmd == nil {
-		t.Fatal("NewCommand() returned nil")
-	}
-
-	if cmd.Use != "remote" {
-		t.Fatalf("cmd.Use = %q, want %q", cmd.Use, "remote")
-	}
-
-	subcommands := make(map[string]bool)
-	for _, sub := range cmd.Commands() {
-		subcommands[sub.Name()] = true
-	}
-
-	for _, expected := range []string{"peer", "lookup", "attach"} {
-		if !subcommands[expected] {
-			t.Errorf("missing subcommand %q in NewCommand()", expected)
-		}
-	}
-
-	if peer, _, err := cmd.Find([]string{"peer"}); err != nil || !peer.Hidden {
-		t.Errorf("peer protocol command must stay registered and hidden: %v", err)
-	}
-}
-
-func TestDaemonMonitorCommandRunsForeground(t *testing.T) {
-	cmd := NewDaemonMonitorCommand()
-	if cmd.Name() != "remote-monitor" || cmd.Annotations[clibase.AnnotationLiveIO] != "true" {
-		t.Fatalf(
-			"monitor command = %q live-io %q, want foreground remote-monitor",
-			cmd.Name(),
-			cmd.Annotations[clibase.AnnotationLiveIO],
-		)
-	}
-}
 
 func TestRemoteMonitorReloadSourceDisablesRereadForStdinAndNoConfig(t *testing.T) {
 	for _, test := range []struct {

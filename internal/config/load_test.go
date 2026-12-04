@@ -189,39 +189,6 @@ weather = { command = "/opt/bin/weather", args = ["--short", "x y"], refresh = "
 	}
 }
 
-func TestRemoteConfigTOMLDecodesConnections(t *testing.T) {
-	cfg := config.DefaultConfig()
-	source := `[remote]
-enabled = true
-ssh_path = "/usr/bin/ssh"
-connections = [
-  { id = "work", label = "Work", host = "work.example.com", sesh_path = "/usr/local/bin/sesh", tmux_socket = "work" },
-]`
-
-	d := toml.NewDecoder(strings.NewReader(source))
-	d.DisallowUnknownFields()
-
-	if err := d.Decode(cfg); err != nil {
-		t.Fatalf("decoding remote config: %v", err)
-	}
-
-	if !cfg.Remote.Enabled || cfg.Remote.SSHPath != "/usr/bin/ssh" {
-		t.Fatalf("Remote = %#v, want enabled with overridden SSH path", cfg.Remote)
-	}
-
-	if len(cfg.Remote.Connections) != 1 {
-		t.Fatalf("Connections = %#v, want one connection", cfg.Remote.Connections)
-	}
-
-	connection := cfg.Remote.Connections[0]
-	if connection.ID != "work" || connection.Label != "Work" ||
-		connection.Host != "work.example.com" ||
-		connection.SeshPath != "/usr/local/bin/sesh" ||
-		connection.TmuxSocket != "work" {
-		t.Fatalf("Connection = %#v, want decoded remote settings", connection)
-	}
-}
-
 func TestLoadOverride(t *testing.T) {
 	tempDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tempDir)

@@ -40,19 +40,11 @@ func TestSessionNotFoundErrorBoundary(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := clibase.JSONErrorCode(test.err); got != test.want {
-				t.Fatalf("root error code = %q, want %q", got, test.want)
-			}
-
-			if got := clibase.JSONErrorCode(test.err); got != test.want {
-				t.Fatalf("command error code = %q, want %q", got, test.want)
+				t.Fatalf("error code = %q, want %q", got, test.want)
 			}
 
 			if message := clibase.SafeCommandErrorMessage(test.err); message != missing.Error() {
-				t.Fatalf("root diagnostic = %q, want %q", message, missing.Error())
-			}
-
-			if message := clibase.SafeCommandErrorMessage(test.err); message != missing.Error() {
-				t.Fatalf("command diagnostic = %q, want %q", message, missing.Error())
+				t.Fatalf("diagnostic = %q, want %q", message, missing.Error())
 			}
 		})
 	}
