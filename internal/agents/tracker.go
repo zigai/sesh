@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	"github.com/zigai/aht/v2/pkg/aht"
+	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/logging"
 )
@@ -375,9 +376,11 @@ func (t *Tracker) reconcileWindows(ctx context.Context, activePanes map[string]A
 		}
 
 		if err := t.tmux.ClearWindowStyle(ctx, windowID); err != nil {
-			failures = append(failures, err)
+			if !errors.Is(err, gotmux.ErrNotFound) {
+				failures = append(failures, err)
 
-			continue
+				continue
+			}
 		}
 
 		delete(t.windowStyles, windowID)
@@ -425,6 +428,13 @@ func (t *Tracker) applyTargetStyle(
 	}
 
 	if err := t.tmux.SetWindowStyle(ctx, windowID, targetStyle); err != nil {
+		if errors.Is(err, gotmux.ErrNotFound) {
+			delete(t.windowStyles, windowID)
+			delete(t.windowWasActive, windowID)
+
+			return nil
+		}
+
 		return oops.In("agents").
 			Code("style_update_failed").
 			With("operation", "set_window_style").
@@ -442,6 +452,13 @@ func (t *Tracker) clearTargetStyle(ctx context.Context, windowID string) error {
 	}
 
 	if err := t.tmux.ClearWindowStyle(ctx, windowID); err != nil {
+		if errors.Is(err, gotmux.ErrNotFound) {
+			delete(t.windowStyles, windowID)
+			delete(t.windowWasActive, windowID)
+
+			return nil
+		}
+
 		return oops.In("agents").
 			Code("style_update_failed").
 			With("operation", "clear_window_style").

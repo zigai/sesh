@@ -11,6 +11,7 @@ import (
 
 	"github.com/zigai/aht/v2/pkg/aht"
 	"github.com/zigai/aht/v2/pkg/registry"
+	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/agents"
 )
@@ -673,4 +674,55 @@ func TestTrackerCustomPalette(t *testing.T) {
 	if style := tracker.WindowStyle("@1"); style != "fg=white,bg=blue" {
 		t.Fatalf("window style = %q, want the custom palette entry", style)
 	}
+}
+
+func TestTrackerIgnoresVanishedWindowsDuringStyleUpdates(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	t.Run("window vanishes before styling", func(t *testing.T) {
+		t.Parallel()
+
+		styles := newFakeStyles()
+		styles.setActive("%1", "@1", false, false)
+		styles.setErr = gotmux.ErrNotFound
+
+		tracker := agents.NewTracker(styles, agents.DefaultTrackerOptions())
+		if err := tracker.HandleSnapshot(
+			ctx,
+			[]aht.Session{trackerSession("%1", "@1", aht.ActivityWaiting, aht.PresenceLive)},
+		); err != nil {
+			t.Fatalf("HandleSnapshot error = %v, want nil for vanished window", err)
+		}
+
+		if style := tracker.WindowStyle("@1"); style != "" {
+			t.Fatalf("vanished window recorded style %q", style)
+		}
+	})
+
+	t.Run("window vanishes before clearing", func(t *testing.T) {
+		t.Parallel()
+
+		styles := newFakeStyles()
+		styles.setActive("%1", "@1", false, false)
+
+		tracker := agents.NewTracker(styles, agents.DefaultTrackerOptions())
+		if err := tracker.HandleSnapshot(
+			ctx,
+			[]aht.Session{trackerSession("%1", "@1", aht.ActivityWaiting, aht.PresenceLive)},
+		); err != nil {
+			t.Fatalf("initial HandleSnapshot error = %v", err)
+		}
+
+		styles.clearErr = gotmux.ErrNotFound
+
+		if err := tracker.HandleSnapshot(ctx, nil); err != nil {
+			t.Fatalf("clearing vanished window failed: %v", err)
+		}
+
+		if style := tracker.WindowStyle("@1"); style != "" {
+			t.Fatalf("cleared vanished window still tracked style %q", style)
+		}
+	})
 }

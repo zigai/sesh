@@ -91,6 +91,13 @@ func (c *snapshotPaneCache) ClearOwned(ctx context.Context) error {
 	return c.styles.ClearOwned(ctx)
 }
 
+func (c *snapshotPaneCache) failed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.loaded && c.err != nil
+}
+
 func (c *snapshotPaneCache) reset() {
 	c.mu.Lock()
 	c.loaded = false
@@ -248,7 +255,12 @@ func (t recordingTracker) HandleSnapshot(ctx context.Context, sessions []aht.Ses
 		defer t.panes.reset()
 	}
 
-	return errors.Join(t.Tracker.HandleSnapshot(ctx, sessions), t.recorder.Record(ctx, sessions))
+	trackerErr := t.Tracker.HandleSnapshot(ctx, sessions)
+	if t.panes != nil && t.panes.failed() {
+		return trackerErr
+	}
+
+	return errors.Join(trackerErr, t.recorder.Record(ctx, sessions))
 }
 
 func workCommand(

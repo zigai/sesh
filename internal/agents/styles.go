@@ -204,6 +204,10 @@ func (c *TmuxStyleController) ClearOwned(ctx context.Context) (retErr error) {
 			return ownedErr
 		}
 
+		if errors.Is(ownedErr, gotmux.ErrNotFound) {
+			continue
+		}
+
 		if ownedErr != nil {
 			failures = append(failures, ownedErr)
 
@@ -221,6 +225,10 @@ func (c *TmuxStyleController) ClearOwned(ctx context.Context) (retErr error) {
 		if err := c.releaseWindow(ctx, window); err != nil {
 			if errors.Is(err, gotmux.ErrNoServer) {
 				return err
+			}
+
+			if errors.Is(err, gotmux.ErrNotFound) {
+				continue
 			}
 
 			failures = append(failures, err)
@@ -604,7 +612,11 @@ func (c *TmuxStyleController) releaseOwnershipMarkers(
 }
 
 func (c *TmuxStyleController) isOwned(ctx context.Context, window gotmux.Window) (bool, error) {
-	value, err := window.Options().User(ctx, styleOwnerOption)
+	options := window.Options()
+
+	value, err := readOptionWithRetry(ctx, func() (gotmux.OptionValue[string], error) {
+		return options.User(ctx, styleOwnerOption)
+	})
 	if err != nil {
 		return false, oops.In("agents").
 			Code("tmux_failed").
@@ -623,7 +635,9 @@ func (c *TmuxStyleController) readRecord(
 ) (ownedWindowStyle, bool, error) {
 	options := window.Options()
 
-	owner, err := options.User(ctx, styleOwnerOption)
+	owner, err := readOptionWithRetry(ctx, func() (gotmux.OptionValue[string], error) {
+		return options.User(ctx, styleOwnerOption)
+	})
 	if err != nil {
 		return ownedWindowStyle{}, false, oops.In("agents").
 			Code("tmux_failed").
@@ -642,7 +656,9 @@ func (c *TmuxStyleController) readRecord(
 		bell:    optionPrior{Present: false, Value: ""},
 	}
 
-	prior, err := options.User(ctx, stylePriorOption)
+	prior, err := readOptionWithRetry(ctx, func() (gotmux.OptionValue[string], error) {
+		return options.User(ctx, stylePriorOption)
+	})
 	if err != nil {
 		return ownedWindowStyle{}, false, oops.In("agents").
 			Code("tmux_failed").
@@ -687,7 +703,11 @@ func (c *TmuxStyleController) readOption(
 	window gotmux.Window,
 	name string,
 ) (optionPrior, error) {
-	value, err := window.Options().Get(ctx, name)
+	options := window.Options()
+
+	value, err := readOptionWithRetry(ctx, func() (gotmux.OptionValue[string], error) {
+		return options.Get(ctx, name)
+	})
 	if err != nil {
 		return optionPrior{}, oops.In("agents").
 			Code("tmux_failed").
@@ -701,6 +721,18 @@ func (c *TmuxStyleController) readOption(
 	}
 
 	return optionPrior{Present: true, Value: local}, nil
+}
+
+func readOptionWithRetry(
+	ctx context.Context,
+	read func() (gotmux.OptionValue[string], error),
+) (gotmux.OptionValue[string], error) {
+	value, err := read()
+	if errors.Is(err, gotmux.ErrInconsistent) && ctx.Err() == nil {
+		return read()
+	}
+
+	return value, err
 }
 
 func (c *TmuxStyleController) restoreOption(
