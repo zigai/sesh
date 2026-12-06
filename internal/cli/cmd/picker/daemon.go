@@ -1109,7 +1109,7 @@ func (d *pickerDaemon) newPopupServices(
 		WorktreeDir:        workspace.WorktreeDir,
 	})
 
-	return &services{
+	svc := &services{
 		workspace:        workspace,
 		server:           server,
 		workingDir:       workingDir,
@@ -1133,6 +1133,9 @@ func (d *pickerDaemon) newPopupServices(
 		remote:           remote,
 		deferredViews:    nil,
 	}
+	svc.bindOriginActions()
+
+	return svc
 }
 
 func (d *pickerDaemon) acquireClient(name string) bool {

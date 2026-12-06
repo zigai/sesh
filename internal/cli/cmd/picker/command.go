@@ -150,6 +150,40 @@ type sessionInfo struct {
 	Name *string `json:"name"`
 }
 
+type invokingClientContextKey struct{}
+
+type invokingClientContext struct {
+	clientName string
+	tmuxVars   gotmux.TmuxVars
+}
+
+func WithInvokingClient(
+	ctx context.Context,
+	clientName string,
+	tmuxVars gotmux.TmuxVars,
+) context.Context {
+	return context.WithValue(ctx, invokingClientContextKey{}, invokingClientContext{
+		clientName: clientName,
+		tmuxVars:   tmuxVars,
+	})
+}
+
+func InvokingTmuxVars(ctx context.Context) gotmux.TmuxVars {
+	if _, tmuxVars, ok := invokingClientFromContext(ctx); ok {
+		return tmuxVars
+	}
+
+	return gotmux.TmuxVars{TMUX: os.Getenv("TMUX"), TMUXPane: os.Getenv("TMUX_PANE")}
+}
+
+func HasInvokingTmuxClient(ctx context.Context) bool {
+	if clientName, tmuxVars, ok := invokingClientFromContext(ctx); ok {
+		return clientName != "" || tmuxVars.TMUX != ""
+	}
+
+	return os.Getenv("TMUX") != ""
+}
+
 func InvokingPickerClient(ctx context.Context, server *gotmux.Server) (gotmux.ClientInfo, error) {
 	return invokingPickerClient(ctx, server)
 }
@@ -1200,7 +1234,11 @@ func runPickerDeferred(
 				Wrap(errRemoteAttachUnavailable)
 		}
 
-		command, err := services.remote.Attach.AttachRemoteSession(ctx, target, paneID)
+		command, err := services.remote.Attach.AttachRemoteSession(
+			services.withInvokingClient(ctx),
+			target,
+			paneID,
+		)
 		if err != nil {
 			return oops.In("cli").With("operation", "prepare_remote_attach").Wrap(err)
 		}
@@ -1229,7 +1267,24 @@ func runPickerDeferred(
 	return nil
 }
 
+func invokingClientFromContext(ctx context.Context) (string, gotmux.TmuxVars, bool) {
+	if ctx == nil {
+		return "", gotmux.TmuxVars{TMUX: "", TMUXPane: ""}, false
+	}
+
+	val, ok := ctx.Value(invokingClientContextKey{}).(invokingClientContext)
+	if !ok {
+		return "", gotmux.TmuxVars{TMUX: "", TMUXPane: ""}, false
+	}
+
+	return val.clientName, val.tmuxVars, true
+}
+
 func invokingPickerClient(ctx context.Context, server *gotmux.Server) (gotmux.ClientInfo, error) {
+	if clientName, tmuxVars, ok := invokingClientFromContext(ctx); ok {
+		return invokingPickerClientWith(ctx, server, clientName, tmuxVars)
+	}
+
 	return invokingPickerClientWith(
 		ctx,
 		server,

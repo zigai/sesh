@@ -267,17 +267,17 @@ func markAttachmentPane(
 	socket string,
 	connection config.RemoteConnectionConfig,
 ) (func() error, error) {
-	paneID := os.Getenv("TMUX_PANE")
-	if paneID == "" || os.Getenv("TMUX") == "" {
+	tmuxVars := cmdpicker.InvokingTmuxVars(ctx)
+	if tmuxVars.TMUXPane == "" || tmuxVars.TMUX == "" {
 		return func() error { return nil }, nil
 	}
 
-	server, err := tmuxserver.Open(socket)
+	server, err := tmuxserver.OpenWithEnv(socket, tmuxVars.TMUX)
 	if err != nil {
 		return nil, cliError("open_attachment_pane_endpoint", err)
 	}
 
-	pane, err := server.Pane(ctx, gotmux.PaneID(paneID))
+	pane, err := server.Pane(ctx, gotmux.PaneID(tmuxVars.TMUXPane))
 	if err != nil {
 		return nil, cliError("find_attachment_pane", err)
 	}
@@ -454,14 +454,14 @@ func originReturnAction(
 	ctx context.Context,
 	socket string,
 ) (func(remote.OriginSession) error, error) {
-	server, err := tmuxserver.Open(socket)
+	server, err := tmuxserver.OpenWithEnv(socket, cmdpicker.InvokingTmuxVars(ctx).TMUX)
 	if err != nil {
 		return nil, cliError("open_origin_return_endpoint", err)
 	}
 
 	var client gotmux.Client
 
-	if os.Getenv("TMUX") != "" {
+	if cmdpicker.HasInvokingTmuxClient(ctx) {
 		info, err := cmdpicker.InvokingPickerClient(ctx, server)
 		if err != nil {
 			return nil, cliError("resolve_origin_return_client", err)
@@ -640,7 +640,7 @@ func resolveOriginBridgeClient(
 	socket string,
 	clientName string,
 ) (*remote.BridgeClient, error) {
-	server, err := tmuxserver.Open(socket)
+	server, err := tmuxserver.OpenWithEnv(socket, cmdpicker.InvokingTmuxVars(ctx).TMUX)
 	if err != nil {
 		return nil, cliError("open_origin_picker_endpoint", err)
 	}

@@ -17,10 +17,12 @@ import (
 	gotmux "github.com/zigai/gotmux/tmux"
 	"github.com/zigai/gotmux/tmuxtest"
 
+	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/app"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
 	"github.com/zigai/sesh/internal/pickeripc"
+	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/task"
 	"github.com/zigai/sesh/internal/testsupport/ptytest"
 )
@@ -718,4 +720,160 @@ func dialIPC(t *testing.T, path string) *net.UnixConn {
 	}
 
 	return conn
+}
+
+type daemonOriginProbe struct {
+	server *gotmux.Server
+	loaded chan daemonOriginResult
+}
+
+type daemonOriginResult struct {
+	client string
+	err    error
+}
+
+func (p *daemonOriginProbe) LoadOriginSessions(
+	ctx context.Context,
+) (string, []session.Session, error) {
+	client, err := InvokingPickerClient(ctx, p.server)
+	select {
+	case p.loaded <- daemonOriginResult{client: string(client.Name), err: err}:
+	default:
+	}
+
+	return "", nil, err
+}
+
+func (p *daemonOriginProbe) Accepts(at action.Location, id action.ID) bool {
+	return at.Kind == action.LocationOrigin && id == action.SessionSwitch.ID
+}
+
+func (p *daemonOriginProbe) Dispatch(ctx context.Context, _ action.Invocation) (any, error) {
+	return InvokingPickerClient(ctx, p.server)
+}
+
+func TestPickerDaemonPropagatesInvokingClientToOriginBridge(t *testing.T) {
+	server := tmuxtest.NewServer(t)
+	ctx := t.Context()
+
+	t.Setenv(clientEnvironment, "")
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+
+	origin := originSession(t, server)
+	clientName := attachPickerTestClient(t, origin.Handle())
+
+	root := t.TempDir()
+	ipcSock := filepath.Join(root, "picker.sock")
+	workspace := resolvePickerTestWorkspace(t, config.DefaultConfig(), app.Locations{
+		Socket:          server.Endpoint().SocketPath,
+		Repository:      filepath.Join(root, "repository"),
+		LeaseRoot:       filepath.Join(root, "leases"),
+		History:         historyPath(t, root),
+		FinalSaveStatus: "",
+		AgentStore:      filepath.Join(root, "agents.json"),
+	})
+
+	probe := &daemonOriginProbe{
+		server: server,
+		loaded: make(chan daemonOriginResult, 1),
+	}
+	remoteFactory := func(context.Context, *config.Config, string) (RemoteServices, error) {
+		return RemoteServices{
+			Catalog:      nil,
+			Watcher:      nil,
+			Peer:         nil,
+			Attach:       nil,
+			OriginBridge: probe,
+			Origin:       probe,
+		}, nil
+	}
+
+	daemonCtx, cancelDaemon := context.WithCancel(ctx)
+	defer cancelDaemon()
+
+	d, err := newPickerDaemon(
+		daemonCtx,
+		nil,
+		workspace,
+		ipcSock,
+		"",
+		true,
+		"v-origin-test",
+		remoteFactory,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- d.serve(daemonCtx)
+	}()
+
+	t.Cleanup(func() {
+		cancelDaemon()
+
+		if serveErr := <-serveDone; serveErr != nil {
+			t.Errorf("daemon serve: %v", serveErr)
+		}
+
+		_ = d.close()
+	})
+
+	waitForIPCSocket(t, ipcSock)
+
+	master, slave := ptytest.Open(t)
+
+	conn := dialIPC(t, ipcSock)
+	defer func() { _ = conn.Close() }()
+
+	hello := pickeripc.Hello{
+		BuildID: "v-origin-test",
+		Width:   100,
+		Height:  30,
+		Args: []string{
+			"pick", "ui",
+			"--socket", workspace.Socket,
+			"--no-config",
+			"--mode", "sesh",
+			"--popup-child",
+			"--current-session-id", string(origin.ID),
+		},
+		Env: []string{
+			"TERM=xterm-256color",
+			clientEnvironment + "=" + clientName,
+		},
+	}
+	if err := pickeripc.WriteHello(conn, hello, int(slave.Fd()), int(slave.Fd())); err != nil {
+		t.Fatal(err)
+	}
+
+	kind, _, err := pickeripc.ReadFrame(conn)
+	if err != nil || kind != pickeripc.FrameReady {
+		t.Fatalf("handshake reply = %d, %v; want FrameReady", kind, err)
+	}
+
+	var result daemonOriginResult
+	select {
+	case result = <-probe.loaded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for OriginBridge.LoadOriginSessions")
+	}
+
+	if _, err := master.Write([]byte{escByte}); err != nil {
+		t.Fatal(err)
+	}
+
+	if kind, _, err = pickeripc.ReadFrame(conn); err != nil || kind != pickeripc.FrameExit {
+		t.Fatalf("exit reply = %d, %v; want FrameExit", kind, err)
+	}
+
+	if result.err != nil {
+		t.Fatalf("OriginBridge.LoadOriginSessions failed: %v", result.err)
+	}
+
+	if result.client != clientName {
+		t.Fatalf("resolved invoking client = %q, want %q", result.client, clientName)
+	}
 }

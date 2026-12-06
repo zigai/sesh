@@ -82,6 +82,16 @@ type unreadableSnapshots struct {
 	err error
 }
 
+type invokingOriginBridge struct {
+	parent *services
+	inner  tui.OriginBridgeService
+}
+
+type invokingOriginDispatcher struct {
+	parent *services
+	inner  action.Dispatcher
+}
+
 func AgentSummaries(observed []agents.AgentSession) []session.AgentSummary {
 	return agentSummaries(observed)
 }
@@ -105,6 +115,23 @@ func (s *services) FinishInitialLoad() {
 	}
 }
 
+func (bridge invokingOriginBridge) LoadOriginSessions(
+	ctx context.Context,
+) (string, []session.Session, error) {
+	return bridge.inner.LoadOriginSessions(bridge.parent.withInvokingClient(ctx))
+}
+
+func (dispatcher invokingOriginDispatcher) Accepts(at action.Location, id action.ID) bool {
+	return dispatcher.inner.Accepts(at, id)
+}
+
+func (dispatcher invokingOriginDispatcher) Dispatch(
+	ctx context.Context,
+	invocation action.Invocation,
+) (any, error) {
+	return dispatcher.inner.Dispatch(dispatcher.parent.withInvokingClient(ctx), invocation)
+}
+
 func (s *services) TUIServices() tui.Services {
 	return tui.Services{
 		Catalog:          s,
@@ -122,7 +149,7 @@ func (s *services) TUIServices() tui.Services {
 		RemoteWatcher:    s.remote.Watcher,
 		RemoteAttach:     s.remote.Attach,
 		RemoteOpen:       s,
-		OriginBridge:     s.remote.OriginBridge,
+		OriginBridge:     s.originBridge(),
 		WorkingDirectory: s,
 		State:            s,
 	}
@@ -312,7 +339,7 @@ func (u unreadableSnapshots) ReadListing(context.Context, string) (store.Listing
 }
 
 func (s *services) TmuxIsInsideTmux() bool {
-	return s.popupChild || strings.TrimSpace(os.Getenv("TMUX")) != ""
+	return s.popupChild || strings.TrimSpace(s.tmuxVars.TMUX) != ""
 }
 
 func (s *services) EnterSession(
@@ -511,7 +538,7 @@ func newServices(
 		WorktreeDir:        workspace.WorktreeDir,
 	})
 
-	return &services{
+	svc := &services{
 		workspace:  workspace,
 		server:     server,
 		workingDir: "",
@@ -534,7 +561,10 @@ func newServices(
 		local:            local,
 		remote:           remote,
 		deferredViews:    nil,
-	}, nil
+	}
+	svc.bindOriginActions()
+
+	return svc, nil
 }
 
 func enterOutcome(name string, enterAction tui.EnterAction, restored bool) tui.EnterOutcome {
@@ -858,7 +888,7 @@ func (s *services) activatePane(
 	if clientName == "" {
 		current.PaneID = s.currentPane
 		if current.PaneID == "" {
-			current.PaneID = os.Getenv("TMUX_PANE")
+			current.PaneID = s.tmuxVars.TMUXPane
 		}
 	}
 
@@ -1395,4 +1425,22 @@ func (s *services) detachInvokingClient(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (s *services) withInvokingClient(ctx context.Context) context.Context {
+	return WithInvokingClient(ctx, s.clientName, s.tmuxVars)
+}
+
+func (s *services) originBridge() tui.OriginBridgeService {
+	if s.remote.OriginBridge == nil {
+		return nil
+	}
+
+	return invokingOriginBridge{parent: s, inner: s.remote.OriginBridge}
+}
+
+func (s *services) bindOriginActions() {
+	if s.remote.Origin != nil {
+		s.actions.Origin = invokingOriginDispatcher{parent: s, inner: s.remote.Origin}
+	}
 }

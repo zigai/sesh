@@ -14,7 +14,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/zigai/aht/v2/pkg/aht"
 	"github.com/zigai/aht/v2/pkg/registry"
+	gotmux "github.com/zigai/gotmux/tmux"
 
+	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/agents"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/tui"
@@ -346,5 +348,59 @@ func assertPickerServiceName(t *testing.T, summaries []session.AgentSummary, wan
 	if len(summaries) != 1 || len(summaries[0].Agents) != 1 ||
 		summaries[0].Agents[0].HarnessSession != want {
 		t.Fatalf("picker summaries = %#v, want one agent named %q", summaries, want)
+	}
+}
+
+type captureOriginDispatcher struct {
+	gotClient string
+	gotVars   gotmux.TmuxVars
+}
+
+func (c *captureOriginDispatcher) Accepts(at action.Location, id action.ID) bool {
+	return at.Kind == action.LocationOrigin && id == action.SessionSwitch.ID
+}
+
+func (c *captureOriginDispatcher) Dispatch(
+	ctx context.Context,
+	_ action.Invocation,
+) (any, error) {
+	c.gotClient, c.gotVars, _ = invokingClientFromContext(ctx)
+
+	return struct{}{}, nil
+}
+
+func TestServicesInvokingClientPropagationAndNilBridge(t *testing.T) {
+	t.Setenv(clientEnvironment, "")
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+
+	capture := &captureOriginDispatcher{}
+	svc := &services{
+		clientName: "/dev/pts/42",
+		tmuxVars:   gotmux.TmuxVars{TMUX: "/tmp/tmux-1000/default,123,0", TMUXPane: "%7"},
+		remote:     RemoteServices{Origin: capture},
+	}
+	svc.bindOriginActions()
+
+	if svc.TUIServices().OriginBridge != nil {
+		t.Fatal("TUIServices().OriginBridge != nil when remote.OriginBridge is nil")
+	}
+
+	if !svc.TmuxIsInsideTmux() {
+		t.Fatal("TmuxIsInsideTmux() = false when tmuxVars.TMUX is set")
+	}
+
+	if _, err := svc.actions.Origin.Dispatch(t.Context(), action.Invocation{}); err != nil {
+		t.Fatalf("Origin.Dispatch error = %v", err)
+	}
+
+	if capture.gotClient != "/dev/pts/42" ||
+		capture.gotVars.TMUX != "/tmp/tmux-1000/default,123,0" ||
+		capture.gotVars.TMUXPane != "%7" {
+		t.Fatalf(
+			"Origin.Dispatch got client=%q vars=%+v, want /dev/pts/42 and popup tmux vars",
+			capture.gotClient,
+			capture.gotVars,
+		)
 	}
 }
