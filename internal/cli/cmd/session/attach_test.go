@@ -3,8 +3,12 @@
 package session
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"testing"
+
+	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/snapshot/model"
@@ -107,4 +111,29 @@ func TestPickAttachTargetPrecedence(t *testing.T) {
 			t.Fatalf("err = %v, want errNoLiveSessions", err)
 		}
 	})
+}
+
+func TestListLiveAttachSessionsDistinguishesNoServerFromQueryError(t *testing.T) {
+	t.Parallel()
+
+	server, err := gotmux.New(gotmux.Config{SocketPath: filepath.Join(t.TempDir(), "missing.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	live, err := listLiveAttachSessions(t.Context(), server)
+	if err != nil {
+		t.Fatalf("missing tmux server returned error %v, want nil", err)
+	}
+
+	if len(live) != 0 {
+		t.Fatalf("missing tmux server returned %+v, want empty", live)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := listLiveAttachSessions(canceled, server); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled query error = %v, want context.Canceled", err)
+	}
 }

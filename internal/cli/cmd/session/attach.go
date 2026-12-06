@@ -149,7 +149,11 @@ func waitForAttachSessions(
 	server *gotmux.Server,
 	noWait bool,
 ) ([]liveAttachSession, error) {
-	live := listLiveAttachSessions(ctx, server)
+	live, err := listLiveAttachSessions(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+
 	if noWait {
 		return live, nil
 	}
@@ -176,7 +180,10 @@ func waitForAttachSessions(
 		case <-time.After(attachWaitPollInterval):
 		}
 
-		live = listLiveAttachSessions(ctx, server)
+		live, err = listLiveAttachSessions(ctx, server)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return live, nil
@@ -196,11 +203,33 @@ func shouldWaitForRestore(
 		return true
 	}
 
-	if !hasAttachedHistory(live) && autosaveLockBusy(ctx) {
+	if autosaveLockBusy(ctx) &&
+		(!hasAttachedHistory(live) || hasActiveRestore(ctx, workspace.Repository)) {
 		return true
 	}
 
 	return false
+}
+
+func hasActiveRestore(ctx context.Context, repoPath string) bool {
+	if repoPath == "" {
+		return false
+	}
+
+	repo, err := store.OpenExisting(ctx, repoPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = repo.Close() }()
+
+	catalog, err := repo.Inspect(ctx)
+	if err != nil {
+		return false
+	}
+
+	return slices.ContainsFunc(catalog.Operations, func(op store.Operation) bool {
+		return op.State == "active"
+	})
 }
 
 func hasAttachedHistory(live []liveAttachSession) bool {
@@ -254,13 +283,20 @@ func anyRestoreUnitActivating(ctx context.Context) bool {
 	return false
 }
 
-func listLiveAttachSessions(ctx context.Context, server *gotmux.Server) []liveAttachSession {
+func listLiveAttachSessions(
+	ctx context.Context,
+	server *gotmux.Server,
+) ([]liveAttachSession, error) {
 	sessions, err := server.SessionsWith(ctx, gotmux.QueryOptions{
 		Filter:      "",
 		ExtraFields: []string{"session_last_attached"},
 	})
 	if err != nil {
-		return nil
+		if errors.Is(err, gotmux.ErrNoServer) {
+			return nil, nil
+		}
+
+		return nil, oops.In("cli").With("operation", "attach").Wrap(err)
 	}
 
 	live := make([]liveAttachSession, 0, len(sessions))
@@ -285,7 +321,7 @@ func listLiveAttachSessions(ctx context.Context, server *gotmux.Server) []liveAt
 		})
 	}
 
-	return live
+	return live, nil
 }
 
 func loadSnapshotSessions(ctx context.Context, repoPath string) []model.Session {
