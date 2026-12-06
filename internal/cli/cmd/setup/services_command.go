@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -315,7 +316,33 @@ func resolveServiceInputs(cmd *cobra.Command, withTmux bool) (setup.ServiceInput
 		return setup.ServiceInputs{}, err
 	}
 
-	socketPath, err := resolveSetupServiceSocket(cmd, withTmux)
+	managedTmux := withTmux
+	existingSocket := ""
+
+	if managedTmux && runtime.GOOS == setup.PlatformLinux {
+		searchDirs, searchErr := serviceLookupDirs(cmd)
+		if searchErr != nil {
+			return setup.ServiceInputs{}, searchErr
+		}
+
+		existing, found, detectErr := setup.DetectExistingTmuxService(
+			searchDirs,
+			clibase.DefaultTmuxSocket(),
+		)
+		if detectErr != nil {
+			return setup.ServiceInputs{}, clibase.NewExitError(
+				clibase.ExitCodeGeneral,
+				oops.In("cli").With("operation", "detect_existing_tmux_service").Wrap(detectErr),
+			)
+		}
+
+		if found {
+			managedTmux = false
+			existingSocket = existing.SocketPath
+		}
+	}
+
+	socketPath, err := resolveSetupServiceSocket(cmd, managedTmux, existingSocket)
 	if err != nil {
 		return setup.ServiceInputs{}, err
 	}
@@ -336,13 +363,13 @@ func resolveServiceInputs(cmd *cobra.Command, withTmux bool) (setup.ServiceInput
 		Interval:               interval,
 		FinalSaveDeadline:      deadline,
 		Platform:               "",
-		WithTmuxService:        withTmux,
+		WithTmuxService:        managedTmux,
 		WithCoordinator:        false,
 		TmuxForegroundVerified: false,
 		RequiresTmuxForeground: false,
 	}
 
-	if withTmux {
+	if managedTmux {
 		tmuxPath, err := resolveSetupTmuxProgram(cmd)
 		if err != nil {
 			return setup.ServiceInputs{}, err
@@ -397,7 +424,7 @@ func runSetupServicesWithManager(cmd *cobra.Command, manager setup.ServiceManage
 
 	inputs.WithCoordinator = withCoordinator
 
-	if withTmux {
+	if inputs.WithTmuxService {
 		verify, flagErr := cmd.Flags().GetBool("verify-tmux")
 		if flagErr != nil {
 			return oops.In("cli").With("operation", "read_setup_flag").Wrap(flagErr)
@@ -966,11 +993,17 @@ func resolveSetupTmuxProgram(cmd *cobra.Command) (string, error) {
 	return abs, nil
 }
 
-func resolveSetupServiceSocket(cmd *cobra.Command, withTmux bool) (string, error) {
+func resolveSetupServiceSocket(
+	cmd *cobra.Command,
+	withTmux bool,
+	existingSocket string,
+) (string, error) {
 	socketPath, _ := cmd.Flags().GetString("socket")
 
 	switch {
 	case socketPath != "":
+	case existingSocket != "":
+		socketPath = existingSocket
 	case withTmux:
 		// Nothing else creates the managed socket, so it is the default only with the managed
 		// server.
@@ -985,6 +1018,38 @@ func resolveSetupServiceSocket(cmd *cobra.Command, withTmux bool) (string, error
 	}
 
 	return abs, nil
+}
+
+func serviceLookupDirs(cmd *cobra.Command) ([]string, error) {
+	if cmd.Flags().Changed("dir") {
+		directory, err := resolveSetupServiceDirectory(cmd)
+		if err != nil {
+			return nil, err
+		}
+
+		return []string{directory}, nil
+	}
+
+	return serviceSearchPath(), nil
+}
+
+func serviceSearchPath() []string {
+	if runtime.GOOS != setup.PlatformLinux {
+		return nil
+	}
+
+	userDir, err := setup.ServiceDirectory(setup.PlatformLinux)
+	if err != nil {
+		return nil
+	}
+
+	return []string{
+		userDir,
+		"/etc/systemd/user",
+		filepath.Join(config.GetXDGPaths().DataHome, "systemd", "user"),
+		"/usr/local/lib/systemd/user",
+		"/usr/lib/systemd/user",
+	}
 }
 
 func managedTmuxSocket() string {

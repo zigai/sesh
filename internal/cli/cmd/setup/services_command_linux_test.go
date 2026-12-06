@@ -550,3 +550,130 @@ func TestSetupServicesWithCoordinatorApplyWritesAllDefinitions(t *testing.T) {
 		t.Fatalf("coordinator definition does not run daemon coordinator: %v\n%s", err, coordinator)
 	}
 }
+
+func TestSetupServicesWithTmuxServiceUsesExistingTmuxServiceWithoutParallelUnits(
+	t *testing.T,
+) {
+	isolatedSetupHome(t)
+
+	directory := filepath.Join(t.TempDir(), "units")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	detectedSocket := filepath.Join(t.TempDir(), "existing.sock")
+	unitContent := "[Service]\nExecStart=/usr/bin/tmux -S " + detectedSocket + " -D\n"
+
+	if err := os.WriteFile(
+		filepath.Join(directory, setup.ExistingTmuxServiceName),
+		[]byte(unitContent),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	exec := executeJSON(
+		t, "setup", "services", "--apply",
+		"--with-tmux-service", "--with-coordinator",
+		"--dir", directory,
+		testNoConfigFlag, testJSONFlag,
+	)
+	if !exec.Envelope.OK {
+		t.Fatalf("setup services failed: %+v\nstderr: %s", exec.Err, exec.Stderr)
+	}
+
+	result := clitest.DecodePayload[servicesResultJSON](t, exec.Envelope.Result)
+	if !result.Applied || result.Written != 6 {
+		t.Fatalf("result = %+v, want 6 written definitions without tmux/restore", result)
+	}
+
+	for _, svc := range result.Services {
+		if svc.Name == setup.TmuxServiceName || svc.Name == setup.RestoreServiceName {
+			t.Fatalf("unexpected managed unit %s when existing tmux.service is present", svc.Name)
+		}
+
+		if svc.Kind == string(setup.KindSystemdService) &&
+			!targetsSocket(svc.Content, detectedSocket) {
+			t.Fatalf("%s does not target %q:\n%s", svc.Name, detectedSocket, svc.Content)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(directory, setup.TmuxServiceName)); !os.IsNotExist(err) {
+		t.Fatalf("sesh-tmux.service must not be written when tmux.service exists: %v", err)
+	}
+
+	overrideSocket := filepath.Join(t.TempDir(), "cli-override.sock")
+
+	overrideExec := executeJSON(
+		t, "setup", "services",
+		"--with-tmux-service",
+		"--socket", overrideSocket,
+		"--dir", directory,
+		testNoConfigFlag, testJSONFlag,
+	)
+	if !overrideExec.Envelope.OK {
+		t.Fatalf("setup services with --socket override failed: %+v", overrideExec.Err)
+	}
+
+	overrideResult := clitest.DecodePayload[servicesResultJSON](t, overrideExec.Envelope.Result)
+	for _, svc := range overrideResult.Services {
+		if svc.Kind == string(setup.KindSystemdService) &&
+			!targetsSocket(svc.Content, overrideSocket) {
+			t.Fatalf(
+				"%s did not honor CLI --socket override %q:\n%s",
+				svc.Name,
+				overrideSocket,
+				svc.Content,
+			)
+		}
+	}
+}
+
+func TestSetupServicesWithTmuxServiceMaskedExistingFallsBackToManagedUnits(t *testing.T) {
+	isolatedSetupHome(t)
+
+	directory := filepath.Join(t.TempDir(), "units")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	maskPath := filepath.Join(directory, setup.ExistingTmuxServiceName)
+	if err := os.Symlink("/dev/null", maskPath); err != nil {
+		t.Fatal(err)
+	}
+
+	noTmux := executeJSON(
+		t, "setup", "services",
+		"--with-tmux-service",
+		"--dir", directory,
+		testNoConfigFlag, testJSONFlag,
+	)
+	if noTmux.Err == nil || clibase.ExitCode(noTmux.Err) != clibase.ExitCodeUsage {
+		t.Fatalf("masked tmux.service must require --tmux, got err=%v", noTmux.Err)
+	}
+
+	tmuxPath := createFakeTmuxExecutable(t)
+
+	exec := executeJSON(
+		t, "setup", "services",
+		"--with-tmux-service",
+		"--tmux", tmuxPath,
+		"--dir", directory,
+		testNoConfigFlag, testJSONFlag,
+	)
+	if !exec.Envelope.OK {
+		t.Fatalf("setup services fallback failed: %+v\nstderr: %s", exec.Err, exec.Stderr)
+	}
+
+	result := clitest.DecodePayload[servicesResultJSON](t, exec.Envelope.Result)
+
+	names := make([]string, 0, len(result.Services))
+	for _, svc := range result.Services {
+		names = append(names, svc.Name)
+	}
+
+	if !slices.Contains(names, setup.TmuxServiceName) ||
+		!slices.Contains(names, setup.RestoreServiceName) {
+		t.Fatalf("services = %v, want managed tmux and restore units", names)
+	}
+}
