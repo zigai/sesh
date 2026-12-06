@@ -91,8 +91,8 @@ func testAllFlagUnlimited(t *testing.T, path string) {
 		t.Fatalf("execute -n 0 error: %v", err)
 	}
 
-	if got := countLogLines(outputZero); got != 60 {
-		t.Fatalf("line count with -n 0 = %d, want 60", got)
+	if got := countLogLines(outputZero); got != 0 {
+		t.Fatalf("line count with -n 0 = %d, want 0", got)
 	}
 }
 
@@ -195,6 +195,33 @@ func testComponentFiltering(t *testing.T, path string) {
 
 	if !strings.Contains(output, "charlie-error") || !strings.Contains(output, "delta-debug") {
 		t.Fatalf("output missing remote records: %s", output)
+	}
+
+	multiOut, _, err := executeLogsCommand(t, path, testLogsCmd, "-a", "-c", "remote,tui")
+	if err != nil {
+		t.Fatalf("execute multi-component error: %v", err)
+	}
+
+	if strings.Contains(multiOut, "alpha-info") || !strings.Contains(multiOut, "charlie-error") ||
+		!strings.Contains(multiOut, "echo-info") {
+		t.Fatalf("multi-component output mismatch: %s", multiOut)
+	}
+
+	excludeOut, _, err := executeLogsCommand(
+		t,
+		path,
+		testLogsCmd,
+		"-a",
+		"--exclude-component",
+		"resurrect,tui",
+	)
+	if err != nil {
+		t.Fatalf("execute exclude-component error: %v", err)
+	}
+
+	if strings.Contains(excludeOut, "alpha-info") || strings.Contains(excludeOut, "echo-info") ||
+		!strings.Contains(excludeOut, "charlie-error") {
+		t.Fatalf("exclude-component output mismatch: %s", excludeOut)
 	}
 }
 

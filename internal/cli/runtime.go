@@ -231,21 +231,16 @@ func commandUsesLiveIO(cmd *cobra.Command) bool {
 }
 
 func (r *commandRuntime) prepareStreaming(cmd *cobra.Command) error {
-	if err := cmdlogs.ValidateCommand(cmd); err != nil {
+	if err := cmdlogs.PrepareCommand(cmd); err != nil {
 		return err
 	}
 
-	pathFlag := getBoolFlag(cmd, "path")
-	clearFlag := getBoolFlag(cmd, "clear")
+	if r.output != nil {
+		r.output.streaming = true
+	}
 
-	if !pathFlag && !clearFlag {
-		if r.output != nil {
-			r.output.streaming = true
-		}
-
-		if r.diagnostics != nil {
-			r.diagnostics.streaming = true
-		}
+	if r.diagnostics != nil {
+		r.diagnostics.streaming = true
 	}
 
 	return nil

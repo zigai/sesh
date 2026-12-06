@@ -46,22 +46,28 @@ var (
 )
 
 type Options struct {
-	Raw       bool
-	Pretty    bool
-	Watch     bool
-	Color     bool
-	Verbose   bool
-	Relative  bool
-	Width     int
-	Lines     int
-	Level     zerolog.Level
-	HasLevel  bool
-	Component string
-	Since     time.Time
-	HasSince  bool
-	Until     time.Time
-	HasUntil  bool
-	Grep      *regexp.Regexp
+	Raw               bool
+	Pretty            bool
+	Watch             bool
+	Color             bool
+	Verbose           bool
+	Relative          bool
+	UTC               bool
+	NoWrap            bool
+	Width             int
+	Lines             int
+	All               bool
+	Level             zerolog.Level
+	HasLevel          bool
+	Components        []string
+	ExcludeComponents []string
+	Fields            []logging.FieldFilter
+	Since             time.Time
+	HasSince          bool
+	Until             time.Time
+	HasUntil          bool
+	Grep              *regexp.Regexp
+	InvertGrep        bool
 }
 
 type Styles struct {
@@ -81,6 +87,7 @@ type Styles struct {
 	relative  bool
 	shortTime bool
 	width     int
+	location  *time.Location
 	now       time.Time
 }
 
@@ -101,14 +108,17 @@ type logLineWrapper struct {
 
 func (o Options) toLoggingFilter() logging.FilterOptions {
 	return logging.FilterOptions{
-		Level:     o.Level,
-		HasLevel:  o.HasLevel,
-		Component: o.Component,
-		Since:     o.Since,
-		HasSince:  o.HasSince,
-		Until:     o.Until,
-		HasUntil:  o.HasUntil,
-		Grep:      o.Grep,
+		Level:             o.Level,
+		HasLevel:          o.HasLevel,
+		Components:        o.Components,
+		ExcludeComponents: o.ExcludeComponents,
+		Fields:            o.Fields,
+		Since:             o.Since,
+		HasSince:          o.HasSince,
+		Until:             o.Until,
+		HasUntil:          o.HasUntil,
+		Grep:              o.Grep,
+		InvertGrep:        o.InvertGrep,
 	}
 }
 
@@ -120,11 +130,12 @@ func DisplayRetainedLogs(
 ) error {
 	readOpts := logging.ReadOptions{
 		Lines:  opts.Lines,
+		All:    opts.All,
 		Follow: opts.Watch,
 		Filter: opts.toLoggingFilter(),
 	}
 
-	if !opts.Watch && opts.Lines > 0 && !opts.Relative && !opts.Raw {
+	if !opts.Watch && !opts.All && opts.Lines > 0 && !opts.Relative && !opts.Raw {
 		return displayBoundedRetainedLogs(ctx, output, diagnostics, path, readOpts, opts)
 	}
 
@@ -229,10 +240,11 @@ func NewLogStyles(color bool, extra ...any) Styles {
 	var (
 		isVerbose  bool
 		isRelative bool
+		isWatch    bool
+		useUTC     bool
+		noWrap     bool
 		width      int
 	)
-
-	now := time.Now().UTC()
 
 	for _, arg := range extra {
 		switch v := arg.(type) {
@@ -241,14 +253,36 @@ func NewLogStyles(color bool, extra ...any) Styles {
 		case Options:
 			isVerbose = v.Verbose
 			isRelative = v.Relative
+			isWatch = v.Watch
+			useUTC = v.UTC
+			noWrap = v.NoWrap
 			width = v.Width
 		case *Options:
 			if v != nil {
 				isVerbose = v.Verbose
 				isRelative = v.Relative
+				isWatch = v.Watch
+				useUTC = v.UTC
+				noWrap = v.NoWrap
 				width = v.Width
 			}
 		}
+	}
+
+	if noWrap {
+		width = 0
+	}
+
+	currentTime := time.Now()
+
+	loc := currentTime.Location()
+	if useUTC {
+		loc = time.UTC
+	}
+
+	var now time.Time
+	if !isWatch {
+		now = currentTime.In(loc)
 	}
 
 	if !color {
@@ -269,6 +303,7 @@ func NewLogStyles(color bool, extra ...any) Styles {
 			relative:  isRelative,
 			shortTime: false,
 			width:     width,
+			location:  loc,
 			now:       now,
 		}
 	}
@@ -290,6 +325,7 @@ func NewLogStyles(color bool, extra ...any) Styles {
 		relative:  isRelative,
 		shortTime: false,
 		width:     width,
+		location:  loc,
 		now:       now,
 	}
 }
@@ -309,7 +345,7 @@ func displayBoundedRetainedLogs(
 	records := splitLogRecords(buf.Bytes())
 
 	styles := NewLogStyles(options.Color, options)
-	if !styles.relative && shouldElideSameDayDate(records, styles.now) {
+	if !styles.relative && shouldElideSameDayDate(records, styles.now, styles.displayLocation()) {
 		styles.shortTime = true
 	}
 
@@ -487,6 +523,9 @@ func shouldPruneField(key string, value any, record map[string]any, verbose bool
 	}
 
 	return key == "socket" ||
+		key == "version" ||
+		key == "commit" ||
+		key == "pid" ||
 		isRedundantCommandField(key, value, record) ||
 		isDefaultExitCodeField(key, value, record) ||
 		isDefaultNoiseBooleanField(key, value) ||
@@ -585,6 +624,14 @@ func toInt64(value any) (int64, bool) {
 	return 0, false
 }
 
+func (s Styles) displayLocation() *time.Location {
+	if s.location != nil {
+		return s.location
+	}
+
+	return time.Now().Location()
+}
+
 func formatLogTimestamp(value string, styles Styles) string {
 	parsed, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
@@ -594,20 +641,23 @@ func formatLogTimestamp(value string, styles Styles) string {
 		}
 	}
 
+	loc := styles.displayLocation()
+	localized := parsed.In(loc)
+
 	if styles.relative {
 		now := styles.now
 		if now.IsZero() {
-			now = time.Now().UTC()
+			now = time.Now()
 		}
 
-		return formatRelativeTime(parsed, now)
+		return formatRelativeTime(localized, now.In(loc))
 	}
 
 	if styles.shortTime {
-		return parsed.UTC().Format("15:04:05")
+		return localized.Format("15:04:05")
 	}
 
-	return parsed.UTC().Format(logTimeLayout)
+	return localized.Format(logTimeLayout)
 }
 
 func formatRelativeTime(t time.Time, now time.Time) string {
@@ -625,7 +675,7 @@ func formatRelativeTime(t time.Time, now time.Time) string {
 	case diff < 30*24*time.Hour:
 		return fmt.Sprintf("%dd ago", int(diff.Hours()/hoursPerDay))
 	default:
-		return t.UTC().Format("2006-01-02")
+		return t.Format("2006-01-02")
 	}
 }
 
@@ -738,7 +788,7 @@ func orderedLogFieldKeys(record map[string]any) []string {
 
 func isLogDisplayBaseField(key string) bool {
 	switch key {
-	case "time", "level", "message", "component", "version", "commit", "pid":
+	case "time", "level", "message", "component":
 		return true
 	default:
 		return false
@@ -778,20 +828,24 @@ func safeLogText(value string) string {
 	return quoted[1 : len(quoted)-1]
 }
 
-func shouldElideSameDayDate(records [][]byte, now time.Time) bool {
+func shouldElideSameDayDate(records [][]byte, now time.Time, loc *time.Location) bool {
 	if len(records) == 0 {
 		return false
 	}
 
 	if now.IsZero() {
-		now = time.Now().UTC()
+		now = time.Now()
 	}
 
-	nowY, nowM, nowD := now.Date()
+	if loc == nil {
+		loc = now.Location()
+	}
+
+	nowY, nowM, nowD := now.In(loc).Date()
 	foundAny := false
 
 	for _, rec := range records {
-		matches, ok := recordMatchesDate(rec, nowY, nowM, nowD)
+		matches, ok := recordMatchesDate(rec, nowY, nowM, nowD, loc)
 		if !ok {
 			continue
 		}
@@ -806,7 +860,7 @@ func shouldElideSameDayDate(records [][]byte, now time.Time) bool {
 	return foundAny
 }
 
-func recordMatchesDate(line []byte, y int, m time.Month, d int) (bool, bool) {
+func recordMatchesDate(line []byte, y int, m time.Month, d int, loc *time.Location) (bool, bool) {
 	if len(line) == 0 {
 		return false, false
 	}
@@ -828,7 +882,7 @@ func recordMatchesDate(line []byte, y int, m time.Month, d int) (bool, bool) {
 		return false, false
 	}
 
-	ry, rm, rd := t.UTC().Date()
+	ry, rm, rd := t.In(loc).Date()
 
 	return ry == y && rm == m && rd == d, true
 }

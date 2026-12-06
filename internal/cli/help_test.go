@@ -69,13 +69,79 @@ func TestHelpFlagsKeepNonZeroDefaultsAndBooleanFlagsBare(t *testing.T) {
 	}
 
 	for flag, want := range map[string]string{
-		"--color <choice>":     "Colorize output [choices: auto, always, never] [default: auto]",
-		"-l, --level <choice>": "Minimum log level to display [choices: trace, debug, info, warn, error]",
-		"-n, --lines <number>": "Number of most recent log lines to display (0 for all, maximum 100000) [default: 50]",
-		"-a, --all":            "Display all historical log lines without limit",
+		"-l, --level <choice>":      "Minimum log level [choices: trace, debug, info, warn, error]",
+		"-n, --lines <count>":       "Most recent lines to display (0 for none, max 100000) [default: 50]",
+		"-a, --all":                 "Display all historical log lines without limit",
+		"-c, --component <name...>": "Include only matching components (repeatable or comma-separated)",
+		"--field <key=value...>":    "Match structured field (key=value or key!=value, repeatable)",
+		"-g, --grep <regex>":        "Match records against a regular expression",
+		"-s, --since <time>": "Records at or after a duration (15m, 2h, 1d, 1w), " +
+			"today, yesterday, or timestamp",
 	} {
 		if lines[flag] != want {
 			t.Fatalf("logs help %q = %q, want %q", flag, lines[flag], want)
+		}
+	}
+
+	for _, section := range []string{"\nFlags:\n", "\nFilter Flags:\n", "\nOutput Flags:\n"} {
+		if !strings.Contains(stdout, section) {
+			t.Fatalf("logs help missing section %q:\n%s", section, stdout)
+		}
+	}
+}
+
+func TestHelpGroupsWiringFlagsAcrossCommands(t *testing.T) {
+	cases := []struct {
+		args     []string
+		contains []string
+	}{
+		{
+			args: []string{"task", "new", "--help"},
+			contains: []string{
+				"\nFlags:\n",
+				"\nContext Flags:\n",
+				"\nEndpoint Flags:\n",
+				"--client-width <cols>",
+				"--client-height <rows>",
+			},
+		},
+		{
+			args: []string{"setup", "services", "--help"},
+			contains: []string{
+				"\nFlags:\n",
+				"\nPath Flags:\n",
+				"-f, --force",
+				"--program <path>",
+				"--tmux <path>",
+			},
+		},
+		{
+			args: []string{"pick", "--help"},
+			contains: []string{
+				"\nFlags:\n",
+				"\nEndpoint Flags:\n",
+			},
+		},
+		{
+			args: []string{"snapshot", "restore", "--help"},
+			contains: []string{
+				"\nFlags:\n",
+				"\nEndpoint Flags:\n",
+				"-v, --verbose",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		stdout, stderr, err := executeCommand(t, tc.args...)
+		if err != nil || stderr != "" {
+			t.Fatalf("%v failed: err=%v stderr=%q", tc.args, err, stderr)
+		}
+
+		for _, want := range tc.contains {
+			if !strings.Contains(stdout, want) {
+				t.Fatalf("%v help missing %q:\n%s", tc.args, want, stdout)
+			}
 		}
 	}
 }
@@ -191,8 +257,18 @@ func TestCompletionOffersFlagChoices(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{args: []string{"__complete", "logs", "--color", ""}, want: []string{"auto", "always", "never"}},
-		{args: []string{"__complete", "pick", "--ui", ""}, want: []string{"auto", "popup", "inline", "fullscreen"}},
+		{
+			args: []string{"__complete", "logs", "--level", ""},
+			want: []string{"trace", "debug", "info", "warn", "error"},
+		},
+		{
+			args: []string{"__complete", "logs", "--component", ""},
+			want: []string{"agents", "cli", "daemon"},
+		},
+		{
+			args: []string{"__complete", "pick", "--ui", ""},
+			want: []string{"auto", "popup", "inline", "fullscreen"},
+		},
 	} {
 		stdout, _, err := executeCommand(t, test.args...)
 		if err != nil {

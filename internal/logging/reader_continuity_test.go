@@ -9,14 +9,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestFollowDoesNotReplayInitialRecords(t *testing.T) {
-	for _, lines := range []int{0, 1} {
-		t.Run(strconv.Itoa(lines), func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts ReadOptions
+	}{
+		{name: "all", opts: ReadOptions{All: true, Follow: true}},
+		{name: "bounded", opts: ReadOptions{Lines: 1, Follow: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "events.log")
 
 			record := []byte("{\"message\":\"initial\"}\n")
@@ -31,7 +37,7 @@ func TestFollowDoesNotReplayInitialRecords(t *testing.T) {
 			if err := StreamLogs(
 				ctx,
 				path,
-				ReadOptions{Lines: lines, Follow: true},
+				tc.opts,
 				&output,
 			); err != nil {
 				t.Fatal(err)
@@ -41,6 +47,50 @@ func TestFollowDoesNotReplayInitialRecords(t *testing.T) {
 				t.Fatalf("replayed initial records: %q", output.Bytes())
 			}
 		})
+	}
+}
+
+func TestFollowWithZeroLinesSkipsHistoricalRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.log")
+	if err := os.WriteFile(path, []byte("{\"message\":\"old\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var output syncBuffer
+
+	done := make(chan error, 1)
+
+	go func() {
+		done <- StreamLogs(ctx, path, ReadOptions{Lines: 0, Follow: true}, &output)
+	}()
+
+	time.Sleep(80 * time.Millisecond)
+	appendReaderFixture(t, path, "{\"message\":\"fresh\"}\n")
+
+	for range 50 {
+		if strings.Contains(output.String(), "fresh") {
+			break
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+
+	if err := <-done; err != nil {
+		t.Fatalf("StreamLogs() error = %v", err)
+	}
+
+	got := output.String()
+	if strings.Contains(got, "old") {
+		t.Fatalf("Lines:0 follow emitted historical record: %q", got)
+	}
+
+	if !strings.Contains(got, "fresh") {
+		t.Fatalf("Lines:0 follow missed newly appended record: %q", got)
 	}
 }
 

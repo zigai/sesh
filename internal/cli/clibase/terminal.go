@@ -3,6 +3,8 @@ package clibase
 import (
 	"io"
 	"os"
+
+	"github.com/charmbracelet/x/term"
 )
 
 // TerminalFile finds the file behind a command's staged output writer.
@@ -16,4 +18,14 @@ func TerminalFile(writer io.Writer) (*os.File, bool) {
 	}
 
 	return nil, false
+}
+
+// IsTerminalInput reports whether reader is backed by an interactive terminal.
+func IsTerminalInput(reader io.Reader) bool {
+	file, ok := reader.(*os.File)
+	if !ok {
+		return false
+	}
+
+	return term.IsTerminal(file.Fd())
 }

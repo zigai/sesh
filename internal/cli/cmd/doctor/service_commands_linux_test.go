@@ -121,7 +121,7 @@ func TestDoctorAcceptsAttachedAndClusteredShortFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	unit := "[Service]\nExecStart=/opt/bin/sesh logs -n10 -pv\n"
+	unit := "[Service]\nExecStart=/opt/bin/sesh logs -n10 -wv\n"
 	if err := os.WriteFile(filepath.Join(dir, "logs.service"), []byte(unit), 0o600); err != nil {
 		t.Fatal(err)
 	}

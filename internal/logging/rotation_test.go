@@ -331,7 +331,7 @@ func TestEqualActiveAndBackupBothSurvive(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	records, err := ReadRecords(t.Context(), path, ReadOptions{})
+	records, err := ReadRecords(t.Context(), path, ReadOptions{All: true})
 	if err != nil {
 		t.Fatalf("ReadRecords() error = %v", err)
 	}
@@ -371,7 +371,7 @@ func TestRenameRotationInterruptedAfterRename(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	records, err := ReadRecords(t.Context(), path, ReadOptions{})
+	records, err := ReadRecords(t.Context(), path, ReadOptions{All: true})
 	if err != nil {
 		t.Fatalf("ReadRecords() error = %v", err)
 	}
@@ -415,7 +415,7 @@ func TestRenameRotationInterruptedDuringBackupShift(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	records, err := ReadRecords(t.Context(), path, ReadOptions{})
+	records, err := ReadRecords(t.Context(), path, ReadOptions{All: true})
 	if err != nil {
 		t.Fatalf("ReadRecords() error = %v", err)
 	}

@@ -31,7 +31,7 @@ func TestCanceledLogClearPreservesContents(t *testing.T) {
 
 	err := cli.ExecuteApplication(
 		ctx,
-		[]string{testConfigFlag, cfg, testLogsCmd, "--clear"},
+		[]string{testConfigFlag, cfg, testLogsCmd, "clear", "--yes"},
 		nil,
 		&stdout,
 		&stderr,

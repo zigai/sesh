@@ -287,16 +287,16 @@ func testBinaryPathText(t *testing.T, binaryPath string, configPath string, logP
 		"--config",
 		configPath,
 		testLogsCmd,
-		"--path",
+		"path",
 	)
 
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("logs --path error: %v\noutput: %s", err, out)
+		t.Fatalf("logs path error: %v\noutput: %s", err, out)
 	}
 
 	if strings.TrimSpace(string(out)) != logPath {
-		t.Fatalf("logs --path = %q, want %q", strings.TrimSpace(string(out)), logPath)
+		t.Fatalf("logs path = %q, want %q", strings.TrimSpace(string(out)), logPath)
 	}
 }
 
@@ -309,7 +309,7 @@ func testBinaryPathJSON(t *testing.T, binaryPath string, configPath string, logP
 		"--config",
 		configPath,
 		testLogsCmd,
-		"--path",
+		"path",
 		"--json",
 	)
 
@@ -319,7 +319,7 @@ func testBinaryPathJSON(t *testing.T, binaryPath string, configPath string, logP
 
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("logs --path --json error: %v\nstderr: %s", err, stderr.String())
+		t.Fatalf("logs path --json error: %v\nstderr: %s", err, stderr.String())
 	}
 
 	var env testJSONEnvelope
@@ -327,7 +327,7 @@ func testBinaryPathJSON(t *testing.T, binaryPath string, configPath string, logP
 		t.Fatalf("unmarshal envelope: %v\noutput: %s", err, stdout.String())
 	}
 
-	if !env.OK || env.Command != testLogsCmd || env.SchemaVersion != 2 {
+	if !env.OK || env.Command != "logs.path" || env.SchemaVersion != 2 {
 		t.Fatalf("unexpected envelope: %+v", env)
 	}
 
@@ -352,7 +352,8 @@ func testBinaryClearJSON(t *testing.T, binaryPath string, configPath string, log
 		"--config",
 		configPath,
 		testLogsCmd,
-		"--clear",
+		"clear",
+		"--yes",
 		"--json",
 	)
 
@@ -362,7 +363,7 @@ func testBinaryClearJSON(t *testing.T, binaryPath string, configPath string, log
 
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("logs --clear --json error: %v\nstderr: %s", err, stderr.String())
+		t.Fatalf("logs clear --yes --json error: %v\nstderr: %s", err, stderr.String())
 	}
 
 	var env testJSONEnvelope
@@ -370,7 +371,7 @@ func testBinaryClearJSON(t *testing.T, binaryPath string, configPath string, log
 		t.Fatalf("unmarshal envelope: %v\noutput: %s", err, stdout.String())
 	}
 
-	if !env.OK || env.Command != testLogsCmd || env.SchemaVersion != 2 {
+	if !env.OK || env.Command != "logs.clear" || env.SchemaVersion != 2 {
 		t.Fatalf("unexpected envelope: %+v", env)
 	}
 
@@ -431,21 +432,28 @@ func TestLogsFollowRenameAndTruncateContinuity(t *testing.T) {
 	}
 
 	options := logview.Options{
-		Raw:       true,
-		Pretty:    false,
-		Watch:     true,
-		Color:     false,
-		Verbose:   false,
-		Relative:  false,
-		Lines:     0,
-		Level:     0,
-		HasLevel:  false,
-		Component: "",
-		Since:     time.Time{},
-		HasSince:  false,
-		Until:     time.Time{},
-		HasUntil:  false,
-		Grep:      nil,
+		Raw:               true,
+		Pretty:            false,
+		Watch:             true,
+		Color:             false,
+		Verbose:           false,
+		Relative:          false,
+		UTC:               false,
+		NoWrap:            false,
+		Width:             0,
+		Lines:             0,
+		All:               true,
+		Level:             0,
+		HasLevel:          false,
+		Components:        nil,
+		ExcludeComponents: nil,
+		Fields:            nil,
+		Since:             time.Time{},
+		HasSince:          false,
+		Until:             time.Time{},
+		HasUntil:          false,
+		Grep:              nil,
+		InvertGrep:        false,
 	}
 	if err := logview.DisplayRetainedLogs(ctx, writer, io.Discard, logPath, options); err != nil {
 		t.Fatalf("displayRetainedLogs: %v", err)
@@ -473,21 +481,28 @@ func TestLogsHostileRecordsAndTerminalSanitization(t *testing.T) {
 	var buf bytes.Buffer
 
 	options := logview.Options{
-		Raw:       false,
-		Pretty:    false,
-		Watch:     false,
-		Color:     false,
-		Verbose:   false,
-		Relative:  false,
-		Lines:     10,
-		Level:     0,
-		HasLevel:  false,
-		Component: "",
-		Since:     time.Time{},
-		HasSince:  false,
-		Until:     time.Time{},
-		HasUntil:  false,
-		Grep:      nil,
+		Raw:               false,
+		Pretty:            false,
+		Watch:             false,
+		Color:             false,
+		Verbose:           false,
+		Relative:          false,
+		UTC:               false,
+		NoWrap:            false,
+		Width:             0,
+		Lines:             10,
+		All:               false,
+		Level:             0,
+		HasLevel:          false,
+		Components:        nil,
+		ExcludeComponents: nil,
+		Fields:            nil,
+		Since:             time.Time{},
+		HasSince:          false,
+		Until:             time.Time{},
+		HasUntil:          false,
+		Grep:              nil,
+		InvertGrep:        false,
 	}
 	if err := logview.DisplayRetainedLogs(
 		t.Context(),
@@ -521,21 +536,28 @@ func TestLogsBrokenWriterNoRecursion(t *testing.T) {
 	}
 
 	options := logview.Options{
-		Raw:       false,
-		Pretty:    false,
-		Watch:     false,
-		Color:     false,
-		Verbose:   false,
-		Relative:  false,
-		Lines:     10,
-		Level:     0,
-		HasLevel:  false,
-		Component: "",
-		Since:     time.Time{},
-		HasSince:  false,
-		Until:     time.Time{},
-		HasUntil:  false,
-		Grep:      nil,
+		Raw:               false,
+		Pretty:            false,
+		Watch:             false,
+		Color:             false,
+		Verbose:           false,
+		Relative:          false,
+		UTC:               false,
+		NoWrap:            false,
+		Width:             0,
+		Lines:             10,
+		All:               false,
+		Level:             0,
+		HasLevel:          false,
+		Components:        nil,
+		ExcludeComponents: nil,
+		Fields:            nil,
+		Since:             time.Time{},
+		HasSince:          false,
+		Until:             time.Time{},
+		HasUntil:          false,
+		Grep:              nil,
+		InvertGrep:        false,
 	}
 
 	err := logview.DisplayRetainedLogs(
@@ -566,29 +588,29 @@ func TestLogsMissingLogPathDoesNotCreateFiles(t *testing.T) {
 		t.Fatalf("WriteFile(config.toml): %v", err)
 	}
 
-	stdout, stderr, err := executeCommand(t, "--config", configFile, testLogsCmd, "--path")
+	stdout, stderr, err := executeCommand(t, "--config", configFile, testLogsCmd, "path")
 	if err != nil {
-		t.Fatalf("logs --path failed: %v, stderr: %s", err, stderr)
+		t.Fatalf("logs path failed: %v, stderr: %s", err, stderr)
 	}
 
 	if strings.TrimSpace(stdout) != nonexistentLog {
-		t.Fatalf("logs --path = %q, want %q", strings.TrimSpace(stdout), nonexistentLog)
+		t.Fatalf("logs path = %q, want %q", strings.TrimSpace(stdout), nonexistentLog)
 	}
 
 	if _, err := os.Stat(filepath.Dir(nonexistentLog)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("logs --path created directory: %v", err)
+		t.Fatalf("logs path created directory: %v", err)
 	}
 
-	stdout, stderr, err = executeCommand(t, "--config", configFile, testLogsCmd, "--clear")
+	stdout, stderr, err = executeCommand(t, "--config", configFile, testLogsCmd, "clear", "--yes")
 	if err != nil {
-		t.Fatalf("logs --clear failed: %v, stderr: %s", err, stderr)
+		t.Fatalf("logs clear failed: %v, stderr: %s", err, stderr)
 	}
 
 	if !strings.Contains(stdout, "Cleared diagnostic log") {
-		t.Fatalf("logs --clear output = %q, want 'Cleared diagnostic log'", stdout)
+		t.Fatalf("logs clear output = %q, want 'Cleared diagnostic log'", stdout)
 	}
 
 	if _, err := os.Stat(filepath.Dir(nonexistentLog)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("logs --clear created directory: %v", err)
+		t.Fatalf("logs clear created directory: %v", err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,19 +28,29 @@ const (
 	initialRingBufferCapacity = 64
 )
 
+type FieldFilter struct {
+	Key    string
+	Value  string
+	Negate bool
+}
+
 type FilterOptions struct {
-	Level     zerolog.Level
-	HasLevel  bool
-	Component string
-	Since     time.Time
-	HasSince  bool
-	Until     time.Time
-	HasUntil  bool
-	Grep      *regexp.Regexp
+	Level             zerolog.Level
+	HasLevel          bool
+	Components        []string
+	ExcludeComponents []string
+	Fields            []FieldFilter
+	Since             time.Time
+	HasSince          bool
+	Until             time.Time
+	HasUntil          bool
+	Grep              *regexp.Regexp
+	InvertGrep        bool
 }
 
 type ReadOptions struct {
 	Lines  int
+	All    bool
 	Filter FilterOptions
 	Follow bool
 }
@@ -153,8 +164,15 @@ func LineMatchesFilter(line []byte, opts FilterOptions) bool {
 		return true
 	}
 
-	if opts.Grep != nil && !opts.Grep.Match(line) {
-		return false
+	if opts.Grep != nil {
+		matched := opts.Grep.Match(line)
+		if opts.InvertGrep {
+			matched = !matched
+		}
+
+		if !matched {
+			return false
+		}
 	}
 
 	if !opts.hasRecordFilter() {
@@ -167,7 +185,11 @@ func LineMatchesFilter(line []byte, opts FilterOptions) bool {
 	}
 
 	var record map[string]any
-	if err := json.Unmarshal(trimmed, &record); err != nil {
+
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+
+	if err := decoder.Decode(&record); err != nil || record == nil {
 		return false
 	}
 
@@ -185,8 +207,12 @@ func StreamLogs(ctx context.Context, path string, opts ReadOptions, out io.Write
 
 	paths := RetainedPaths(path)
 
-	if opts.Lines <= 0 {
+	if opts.All {
 		return streamAllLogs(ctx, paths, path, opts, out)
+	}
+
+	if opts.Lines == 0 {
+		return streamNewLogs(ctx, path, opts, out)
 	}
 
 	return streamBoundedLogs(ctx, paths, path, opts, out)
@@ -469,11 +495,22 @@ func truncateActiveLogFile(parentFd int, baseName string) error {
 }
 
 func (f FilterOptions) isZero() bool {
-	return !f.HasLevel && f.Component == "" && !f.HasSince && !f.HasUntil && f.Grep == nil
+	return !f.HasLevel &&
+		len(f.Components) == 0 &&
+		len(f.ExcludeComponents) == 0 &&
+		len(f.Fields) == 0 &&
+		!f.HasSince &&
+		!f.HasUntil &&
+		f.Grep == nil
 }
 
 func (f FilterOptions) hasRecordFilter() bool {
-	return f.HasLevel || f.Component != "" || f.HasSince || f.HasUntil
+	return f.HasLevel ||
+		len(f.Components) > 0 ||
+		len(f.ExcludeComponents) > 0 ||
+		len(f.Fields) > 0 ||
+		f.HasSince ||
+		f.HasUntil
 }
 
 func matchesRecordFilters(record map[string]any, opts FilterOptions) bool {
@@ -490,14 +527,80 @@ func matchesRecordFilters(record map[string]any, opts FilterOptions) bool {
 		}
 	}
 
-	if opts.Component != "" {
-		compStr, _ := record["component"].(string)
-		if !strings.EqualFold(compStr, opts.Component) {
+	if !matchesComponentFilters(record, opts) {
+		return false
+	}
+
+	if !matchesFieldFilters(record, opts.Fields) {
+		return false
+	}
+
+	return matchesTimeFilters(record, opts)
+}
+
+func matchesComponentFilters(record map[string]any, opts FilterOptions) bool {
+	if len(opts.Components) == 0 && len(opts.ExcludeComponents) == 0 {
+		return true
+	}
+
+	compStr, _ := record["component"].(string)
+
+	if len(opts.Components) > 0 && !containsFold(opts.Components, compStr) {
+		return false
+	}
+
+	if len(opts.ExcludeComponents) > 0 && containsFold(opts.ExcludeComponents, compStr) {
+		return false
+	}
+
+	return true
+}
+
+func containsFold(items []string, target string) bool {
+	for _, item := range items {
+		if strings.EqualFold(item, target) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func matchesFieldFilters(record map[string]any, filters []FieldFilter) bool {
+	for _, filter := range filters {
+		val, exists := record[filter.Key]
+		matched := exists && fieldValueEquals(val, filter.Value)
+
+		if filter.Negate {
+			matched = !matched
+		}
+
+		if !matched {
 			return false
 		}
 	}
 
-	return matchesTimeFilters(record, opts)
+	return true
+}
+
+func fieldValueEquals(value any, expected string) bool {
+	switch v := value.(type) {
+	case string:
+		return v == expected
+	case json.Number:
+		return v.String() == expected
+	case bool:
+		return strconv.FormatBool(v) == expected
+	case nil:
+		return expected == "null"
+	default:
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return false
+		}
+
+		return string(encoded) == expected
+	}
 }
 
 func matchesTimeFilters(record map[string]any, opts FilterOptions) bool {
@@ -509,7 +612,7 @@ func matchesTimeFilters(record map[string]any, opts FilterOptions) bool {
 
 	recTime, err := parseRecordTime(timeStr)
 	if err != nil {
-		return true
+		return false
 	}
 
 	if opts.HasSince && recTime.Before(opts.Since) {
@@ -618,6 +721,43 @@ func (r *ringBuffer) drain() [][]byte {
 	}
 
 	return out
+}
+
+func streamNewLogs(
+	ctx context.Context,
+	activePath string,
+	opts ReadOptions,
+	out io.Writer,
+) error {
+	if !opts.Follow {
+		return nil
+	}
+
+	state := &followState{file: nil, reader: nil, partial: nil, lastSize: 0}
+
+	file, err := OpenReader(activePath)
+	if err != nil && !isOnlyNotExist(err) {
+		return err
+	}
+
+	if file != nil {
+		pos, seekErr := file.Seek(0, io.SeekEnd)
+		if seekErr != nil {
+			closeErr := file.Close()
+
+			return wrapErr(
+				errors.Join(seekErr, closeErr),
+				"log_read_failed",
+				"seek to active log end",
+			)
+		}
+
+		state.file = file
+		state.reader = bufio.NewReader(file)
+		state.lastSize = pos
+	}
+
+	return finishInitialLogs(ctx, state, activePath, opts, out)
 }
 
 func streamAllLogs(

@@ -157,13 +157,29 @@ func TestLineMatchesFilter(t *testing.T) {
 		t.Error("error should match warn filter")
 	}
 
-	compFilter := FilterOptions{Component: "tmux"}
+	compFilter := FilterOptions{Components: []string{"tmux"}}
 	if LineMatchesFilter(lineInfo, compFilter) {
 		t.Error("cli should not match tmux component filter")
 	}
 
 	if !LineMatchesFilter(lineWarn, compFilter) {
 		t.Error("tmux should match tmux component filter")
+	}
+
+	multiCompFilter := FilterOptions{Components: []string{"cli", "tmux"}}
+	if !LineMatchesFilter(lineInfo, multiCompFilter) ||
+		!LineMatchesFilter(lineWarn, multiCompFilter) {
+		t.Error("cli and tmux should match multi-component filter")
+	}
+
+	if LineMatchesFilter(lineError, multiCompFilter) {
+		t.Error("store should not match cli/tmux multi-component filter")
+	}
+
+	excludeCompFilter := FilterOptions{ExcludeComponents: []string{"tmux"}}
+	if !LineMatchesFilter(lineInfo, excludeCompFilter) ||
+		LineMatchesFilter(lineWarn, excludeCompFilter) {
+		t.Error("exclude component filter did not exclude tmux only")
 	}
 
 	timeFilter := FilterOptions{Since: t1, HasSince: true, Until: t2, HasUntil: true}
@@ -179,6 +195,11 @@ func TestLineMatchesFilter(t *testing.T) {
 		t.Error("lineError after Until should not match")
 	}
 
+	missingTime := []byte(`{"level":"info","component":"cli","message":"no timestamp"}` + "\n")
+	if LineMatchesFilter(missingTime, timeFilter) {
+		t.Error("record without time should not match time filter")
+	}
+
 	grepFilter := FilterOptions{Grep: regexp.MustCompile("warning")}
 	if LineMatchesFilter(lineInfo, grepFilter) {
 		t.Error("lineInfo should not match grep filter")
@@ -186,6 +207,42 @@ func TestLineMatchesFilter(t *testing.T) {
 
 	if !LineMatchesFilter(lineWarn, grepFilter) {
 		t.Error("lineWarn should match grep filter")
+	}
+
+	invertGrep := FilterOptions{Grep: regexp.MustCompile("warning"), InvertGrep: true}
+	if !LineMatchesFilter(lineInfo, invertGrep) || LineMatchesFilter(lineWarn, invertGrep) {
+		t.Error("inverted grep filter did not invert matches")
+	}
+
+	lineFields := []byte(
+		`{"time":"2026-09-20T12:05:00Z","level":"error","component":"snapshot",` +
+			`"operation":"restore","status":"failed","pid":4242,"partial":true}` + "\n",
+	)
+
+	fieldMatch := FilterOptions{
+		Fields: []FieldFilter{
+			{Key: "operation", Value: "restore", Negate: false},
+			{Key: "pid", Value: "4242", Negate: false},
+			{Key: "partial", Value: "true", Negate: false},
+			{Key: "status", Value: "ok", Negate: true},
+		},
+	}
+	if !LineMatchesFilter(lineFields, fieldMatch) {
+		t.Error("record should match structured field filters")
+	}
+
+	fieldMismatch := FilterOptions{
+		Fields: []FieldFilter{{Key: "status", Value: "failed", Negate: true}},
+	}
+	if LineMatchesFilter(lineFields, fieldMismatch) {
+		t.Error("negated field filter should exclude matching value")
+	}
+
+	missingFieldNegated := FilterOptions{
+		Fields: []FieldFilter{{Key: "task_id", Value: "abc", Negate: true}},
+	}
+	if !LineMatchesFilter(lineFields, missingFieldNegated) {
+		t.Error("negated field filter should include record missing the field")
 	}
 }
 
@@ -250,10 +307,11 @@ func TestStreamLogsFiltering(t *testing.T) {
 	var buf bytes.Buffer
 
 	opts := ReadOptions{
+		All: true,
 		Filter: FilterOptions{
-			Level:     zerolog.WarnLevel,
-			HasLevel:  true,
-			Component: "tmux",
+			Level:      zerolog.WarnLevel,
+			HasLevel:   true,
+			Components: []string{"tmux"},
 		},
 	}
 	if err := StreamLogs(context.Background(), path, opts, &buf); err != nil {
@@ -328,7 +386,7 @@ func TestStreamLogsFollowAppends(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- StreamLogs(ctx, path, ReadOptions{Follow: true}, &buf)
+		done <- StreamLogs(ctx, path, ReadOptions{All: true, Follow: true}, &buf)
 	}()
 
 	for range 50 {
@@ -383,7 +441,7 @@ func TestStreamLogsFollowAcrossCopyTruncate(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		done <- StreamLogs(ctx, path, ReadOptions{Follow: true}, &buf)
+		done <- StreamLogs(ctx, path, ReadOptions{All: true, Follow: true}, &buf)
 	}()
 
 	for range 50 {
@@ -446,7 +504,7 @@ func TestStreamLogsFollowAcrossRenameRotation(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		done <- StreamLogs(ctx, path, ReadOptions{Follow: true}, &buf)
+		done <- StreamLogs(ctx, path, ReadOptions{All: true, Follow: true}, &buf)
 	}()
 
 	for range 50 {
@@ -512,7 +570,7 @@ func TestReadRecords(t *testing.T) {
 		t.Fatalf("Close() error = %v", err)
 	}
 
-	records, err := ReadRecords(t.Context(), path, ReadOptions{})
+	records, err := ReadRecords(t.Context(), path, ReadOptions{All: true})
 	if err != nil {
 		t.Fatalf("ReadRecords() error = %v", err)
 	}
@@ -570,7 +628,7 @@ func TestFollowDrainsBeforeRotation(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		done <- StreamLogs(ctx, path, ReadOptions{Follow: true}, &buf)
+		done <- StreamLogs(ctx, path, ReadOptions{All: true, Follow: true}, &buf)
 	}()
 
 	logger.Info().Str("msg", "event-before-rotate").Msg("e1")
@@ -646,7 +704,7 @@ func TestReaderRejectsOversizedLines(t *testing.T) {
 
 	_ = file.Close()
 
-	_, err = ReadRecords(t.Context(), path, ReadOptions{})
+	_, err = ReadRecords(t.Context(), path, ReadOptions{All: true})
 	if err == nil || !errors.Is(err, ErrLogRecordTooLong) {
 		t.Fatalf("ReadRecords() error = %v, want ErrLogRecordTooLong", err)
 	}
@@ -834,7 +892,7 @@ func TestReadRecordsAggregateByteOverflowRejection(t *testing.T) {
 		t.Fatalf("file.Close: %v", err)
 	}
 
-	_, err = ReadRecords(t.Context(), path, ReadOptions{Lines: 0})
+	_, err = ReadRecords(t.Context(), path, ReadOptions{All: true})
 	if !errors.Is(err, ErrLogReadLimit) {
 		t.Fatalf("ReadRecords overflow error = %v, want ErrLogReadLimit", err)
 	}
@@ -879,7 +937,7 @@ func TestStreamLogsCancellationViaWriterInjectingCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	writer := &cancelOnWriteWriter{cancel: cancel}
 
-	err = StreamLogs(ctx, path, ReadOptions{Lines: 0, Follow: true}, writer)
+	err = StreamLogs(ctx, path, ReadOptions{All: true, Follow: true}, writer)
 	if err != nil {
 		t.Fatalf("StreamLogs clean cancellation error = %v, want nil", err)
 	}
@@ -916,7 +974,7 @@ func TestStreamLogsJoinedWriterCancellationAndSentinelPreservesBoth(t *testing.T
 
 	writer := &joinedErrorWriter{cancel: cancel}
 
-	err := StreamLogs(ctx, path, ReadOptions{Follow: true}, writer)
+	err := StreamLogs(ctx, path, ReadOptions{All: true, Follow: true}, writer)
 	if err == nil {
 		t.Fatalf("StreamLogs with joined error succeeded, want error")
 	}

@@ -141,7 +141,7 @@ func TestLogWatchContinuesAfterCopyTruncateRotation(t *testing.T) {
 		}
 	}
 
-	options := Options{Watch: true}
+	options := Options{Watch: true, All: true}
 	if err := DisplayRetainedLogs(ctx, writer, io.Discard, path, options); err != nil {
 		t.Fatalf("DisplayRetainedLogs() error = %v", err)
 	}
@@ -179,7 +179,7 @@ func TestDisplayRetainedLogsPreservesJoinedOutputFailure(t *testing.T) {
 		failingLogOutput{err: cause},
 		io.Discard,
 		path,
-		Options{Raw: true},
+		Options{Raw: true, All: true},
 	)
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("joined output failure was discarded: %v", err)
@@ -197,7 +197,10 @@ func TestLogStreamWriterRejectsOversizedRecord(t *testing.T) {
 }
 
 func TestLogRendererAppliesStylesAndEscapesTerminalControlCharacters(t *testing.T) {
-	colored, err := RenderLogLine([]byte(formattedWarningRecord+"\n"), NewLogStyles(true))
+	colored, err := RenderLogLine(
+		[]byte(formattedWarningRecord+"\n"),
+		NewLogStyles(true, Options{UTC: true}),
+	)
 	if err != nil {
 		t.Fatalf("RenderLogLine() color error = %v", err)
 	}
@@ -294,6 +297,33 @@ func TestLogRendererPrunesRedundantFieldsInCompactMode(t *testing.T) {
 	if !strings.Contains(verboseLine, "boot_reconciled=false") {
 		t.Errorf("verbose line missing false boolean: %s", verboseLine)
 	}
+
+	fullRecord := []byte(formattedWarningRecord + "\n")
+
+	compactFull, err := RenderLogLine(fullRecord, NewLogStyles(false, Options{UTC: true}))
+	if err != nil {
+		t.Fatalf("render compact full: %v", err)
+	}
+
+	for _, hidden := range []string{"pid=42", "version=dev", "commit=abc123"} {
+		if strings.Contains(compactFull, hidden) {
+			t.Errorf("compact line unexpectedly contains %q: %s", hidden, compactFull)
+		}
+	}
+
+	verboseFull, err := RenderLogLine(
+		fullRecord,
+		NewLogStyles(false, Options{Verbose: true, UTC: true}),
+	)
+	if err != nil {
+		t.Fatalf("render verbose full: %v", err)
+	}
+
+	for _, shown := range []string{"pid=42", "version=dev", "commit=abc123"} {
+		if !strings.Contains(verboseFull, shown) {
+			t.Errorf("verbose line missing %q: %s", shown, verboseFull)
+		}
+	}
 }
 
 func TestLineMatchesFilterWithSinceUntilAndGrep(t *testing.T) {
@@ -379,7 +409,7 @@ const degradedDependencyRecord = `{"time":"2026-08-06T14:48:04Z","level":"warn",
 func TestLogRendererWrapsBetweenFieldsWithHangingIndent(t *testing.T) {
 	rendered, err := RenderLogLine(
 		[]byte(degradedDependencyRecord),
-		NewLogStyles(false, Options{Width: 80}),
+		NewLogStyles(false, Options{Width: 80, UTC: true}),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -405,7 +435,7 @@ func TestLogRendererKeepsRecordOnOneLineWhenItFitsOrWidthIsUnknown(t *testing.T)
 	for _, width := range []int{0, len(want)} {
 		rendered, err := RenderLogLine(
 			[]byte(degradedDependencyRecord),
-			NewLogStyles(false, Options{Width: width}),
+			NewLogStyles(false, Options{Width: width, UTC: true}),
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -414,6 +444,49 @@ func TestLogRendererKeepsRecordOnOneLineWhenItFitsOrWidthIsUnknown(t *testing.T)
 		if rendered != want {
 			t.Fatalf("width %d: rendered = %q, want %q", width, rendered, want)
 		}
+	}
+
+	noWrap, err := RenderLogLine(
+		[]byte(degradedDependencyRecord),
+		NewLogStyles(false, Options{Width: 50, NoWrap: true, UTC: true}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if noWrap != want {
+		t.Fatalf("NoWrap rendered = %q, want single line %q", noWrap, want)
+	}
+}
+
+func TestLogRendererRespectsTimezoneAndWatchRelativeClock(t *testing.T) {
+	stylesLocal := NewLogStyles(false)
+	stylesLocal.location = time.FixedZone("CET", 3600)
+
+	renderedLocal, err := RenderLogLine([]byte(formattedInfoRecord+"\n"), stylesLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.HasPrefix(renderedLocal, "2026-08-06 16:46:01 ") {
+		t.Fatalf("local timezone output = %q, want 16:46:01 prefix", renderedLocal)
+	}
+
+	renderedUTC, err := RenderLogLine(
+		[]byte(formattedInfoRecord+"\n"),
+		NewLogStyles(false, Options{UTC: true}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.HasPrefix(renderedUTC, "2026-08-06 15:46:01 ") {
+		t.Fatalf("UTC output = %q, want 15:46:01 prefix", renderedUTC)
+	}
+
+	watchStyles := NewLogStyles(false, Options{Watch: true, Relative: true})
+	if !watchStyles.now.IsZero() {
+		t.Fatalf("watch styles captured fixed now = %v, want zero for live clock", watchStyles.now)
 	}
 }
 
@@ -512,7 +585,13 @@ func TestDisplayRetainedLogsWithLineLimitShowsShortTimesWhenAllRecordsAreFromTod
 
 	var output, diagnostics bytes.Buffer
 
-	err := DisplayRetainedLogs(t.Context(), &output, &diagnostics, path, Options{Lines: 10})
+	err := DisplayRetainedLogs(
+		t.Context(),
+		&output,
+		&diagnostics,
+		path,
+		Options{Lines: 10, UTC: true},
+	)
 	if err != nil {
 		t.Fatalf("DisplayRetainedLogs() error = %v", err)
 	}
@@ -543,7 +622,7 @@ func TestDisplayRetainedLogsWithLineLimitShowsFullTimesWhenAnyRecordIsFromAnothe
 		&output,
 		io.Discard,
 		path,
-		Options{Lines: 10},
+		Options{Lines: 10, UTC: true},
 	); err != nil {
 		t.Fatalf("DisplayRetainedLogs() error = %v", err)
 	}
@@ -571,7 +650,7 @@ func TestDisplayRetainedLogsWithLineLimitIgnoresRecordsWithoutUsableTimeForShort
 		&output,
 		io.Discard,
 		path,
-		Options{Lines: 10},
+		Options{Lines: 10, UTC: true},
 	); err != nil {
 		t.Fatalf("DisplayRetainedLogs() error = %v", err)
 	}
@@ -597,7 +676,7 @@ func TestDisplayRetainedLogsWithLineLimitReportsMalformedRecordAndKeepsRendering
 		&output,
 		&diagnostics,
 		path,
-		Options{Lines: 10},
+		Options{Lines: 10, UTC: true},
 	); err != nil {
 		t.Fatalf("DisplayRetainedLogs() error = %v", err)
 	}
@@ -628,7 +707,7 @@ func TestDisplayRetainedLogsWithLineLimitShowsOnlyTheLastRecords(t *testing.T) {
 		&output,
 		io.Discard,
 		path,
-		Options{Lines: 2},
+		Options{Lines: 2, UTC: true},
 	); err != nil {
 		t.Fatalf("DisplayRetainedLogs() error = %v", err)
 	}
@@ -650,7 +729,7 @@ func TestDisplayRetainedLogsWithLineLimitStopsWhenCanceledMidOutput(t *testing.T
 
 	writer := &logWatchTestWriter{afterWrite: func(int) { cancel() }}
 
-	err := DisplayRetainedLogs(ctx, writer, io.Discard, path, Options{Lines: 10})
+	err := DisplayRetainedLogs(ctx, writer, io.Discard, path, Options{Lines: 10, UTC: true})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("DisplayRetainedLogs() error = %v, want context.Canceled", err)
 	}
