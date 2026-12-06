@@ -337,33 +337,7 @@ func resolveServiceInputs(cmd *cobra.Command, withTmux bool) (setup.ServiceInput
 		return setup.ServiceInputs{}, err
 	}
 
-	managedTmux := withTmux
-	existingSocket := ""
-
-	if managedTmux && runtime.GOOS == setup.PlatformLinux {
-		searchDirs, searchErr := serviceLookupDirs(cmd)
-		if searchErr != nil {
-			return setup.ServiceInputs{}, searchErr
-		}
-
-		existing, found, detectErr := setup.DetectExistingTmuxService(
-			searchDirs,
-			clibase.DefaultTmuxSocket(),
-		)
-		if detectErr != nil {
-			return setup.ServiceInputs{}, clibase.NewExitError(
-				clibase.ExitCodeGeneral,
-				oops.In("cli").With("operation", "detect_existing_tmux_service").Wrap(detectErr),
-			)
-		}
-
-		if found {
-			managedTmux = false
-			existingSocket = existing.SocketPath
-		}
-	}
-
-	socketPath, err := resolveSetupServiceSocket(cmd, managedTmux, existingSocket)
+	socketPath, managedTmux, tmuxServiceUnit, err := resolveServiceTmuxTarget(cmd, withTmux)
 	if err != nil {
 		return setup.ServiceInputs{}, err
 	}
@@ -385,6 +359,7 @@ func resolveServiceInputs(cmd *cobra.Command, withTmux bool) (setup.ServiceInput
 		FinalSaveDeadline:      deadline,
 		Platform:               "",
 		WithTmuxService:        managedTmux,
+		TmuxServiceUnit:        tmuxServiceUnit,
 		WithCoordinator:        false,
 		TmuxForegroundVerified: false,
 		RequiresTmuxForeground: false,
@@ -400,6 +375,59 @@ func resolveServiceInputs(cmd *cobra.Command, withTmux bool) (setup.ServiceInput
 	}
 
 	return inputs, nil
+}
+
+func resolveServiceTmuxTarget(
+	cmd *cobra.Command,
+	withTmux bool,
+) (string, bool, string, error) {
+	existingSocket, existingFound, err := detectExistingTmuxService(cmd)
+	if err != nil {
+		return "", false, "", err
+	}
+
+	managedTmux := withTmux && !existingFound
+
+	socketForExisting := ""
+	if withTmux && existingFound {
+		socketForExisting = existingSocket
+	}
+
+	socketPath, err := resolveSetupServiceSocket(cmd, managedTmux, socketForExisting)
+	if err != nil {
+		return "", false, "", err
+	}
+
+	tmuxServiceUnit := ""
+	if !managedTmux && existingFound && existingSocket == socketPath {
+		tmuxServiceUnit = setup.ExistingTmuxServiceName
+	}
+
+	return socketPath, managedTmux, tmuxServiceUnit, nil
+}
+
+func detectExistingTmuxService(cmd *cobra.Command) (string, bool, error) {
+	if runtime.GOOS != setup.PlatformLinux {
+		return "", false, nil
+	}
+
+	searchDirs, err := serviceLookupDirs(cmd)
+	if err != nil {
+		return "", false, err
+	}
+
+	existing, found, err := setup.DetectExistingTmuxService(
+		searchDirs,
+		clibase.DefaultTmuxSocket(),
+	)
+	if err != nil {
+		return "", false, clibase.NewExitError(
+			clibase.ExitCodeGeneral,
+			oops.In("cli").With("operation", "detect_existing_tmux_service").Wrap(err),
+		)
+	}
+
+	return existing.SocketPath, found, nil
 }
 
 func resolveServiceTiming(

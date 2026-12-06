@@ -97,6 +97,7 @@ type ServiceInputs struct {
 	FinalSaveDeadline      time.Duration
 	Platform               string
 	WithTmuxService        bool
+	TmuxServiceUnit        string
 	TmuxForegroundVerified bool
 	RequiresTmuxForeground bool
 	WithCoordinator        bool
@@ -539,16 +540,25 @@ func renderSystemdAutosaveService(inputs ServiceInputs) string {
 }
 
 func managedTmuxOrdering(inputs ServiceInputs, partOf bool) string {
-	if !inputs.WithTmuxService {
+	unit := inputs.tmuxOrderingUnit()
+	if unit == "" {
 		return ""
 	}
 
-	ordering := "After=" + TmuxServiceName + "\n"
-	if partOf {
-		ordering += "PartOf=" + TmuxServiceName + "\n"
+	ordering := "After=" + unit + "\n"
+	if partOf && inputs.WithTmuxService {
+		ordering += "PartOf=" + unit + "\n"
 	}
 
 	return ordering
+}
+
+func (inputs ServiceInputs) tmuxOrderingUnit() string {
+	if inputs.WithTmuxService {
+		return TmuxServiceName
+	}
+
+	return inputs.TmuxServiceUnit
 }
 
 func formatSystemdDuration(d time.Duration) string {

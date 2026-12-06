@@ -596,6 +596,16 @@ func TestSetupServicesWithTmuxServiceUsesExistingTmuxServiceWithoutParallelUnits
 			!targetsSocket(svc.Content, detectedSocket) {
 			t.Fatalf("%s does not target %q:\n%s", svc.Name, detectedSocket, svc.Content)
 		}
+
+		if svc.Kind == string(setup.KindSystemdService) &&
+			!strings.Contains(svc.Content, "After="+setup.ExistingTmuxServiceName+"\n") {
+			t.Fatalf(
+				"%s does not order after %s:\n%s",
+				svc.Name,
+				setup.ExistingTmuxServiceName,
+				svc.Content,
+			)
+		}
 	}
 
 	if _, err := os.Stat(filepath.Join(directory, setup.TmuxServiceName)); !os.IsNotExist(err) {
@@ -623,6 +633,16 @@ func TestSetupServicesWithTmuxServiceUsesExistingTmuxServiceWithoutParallelUnits
 				"%s did not honor CLI --socket override %q:\n%s",
 				svc.Name,
 				overrideSocket,
+				svc.Content,
+			)
+		}
+
+		if svc.Kind == string(setup.KindSystemdService) &&
+			strings.Contains(svc.Content, "After="+setup.ExistingTmuxServiceName+"\n") {
+			t.Fatalf(
+				"%s must not order after %s for another socket:\n%s",
+				svc.Name,
+				setup.ExistingTmuxServiceName,
 				svc.Content,
 			)
 		}
