@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -563,6 +564,10 @@ func (local *Local) openTaskPopup(
 	}
 
 	if err := client.Popup(ctx, options); err != nil {
+		if popupAlreadyOpen(err) {
+			return result, nil
+		}
+
 		return result, oops.In("app").With("operation", "open_task_popup").Wrap(err)
 	}
 
@@ -708,20 +713,93 @@ func (local *Local) HandoffPopup(
 		return oops.In("app").With("operation", "popup_handoff_client").Wrap(err)
 	}
 
-	batch := outer.Batch().ClosePopup(clientHandle)
-	if key != "" {
-		batch.SendClientKey(clientHandle, gotmux.Key(key))
-	}
-
-	if reopen {
-		batch.SendClientKey(clientHandle, gotmux.Key(popupDetachKey))
-	}
-
-	if err := batch.Run(ctx); err != nil {
+	if err := runPopupHandoff(ctx, outer, clientHandle, key, reopen); err != nil {
 		return oops.In("app").With("operation", "popup_handoff_key").Wrap(err)
 	}
 
 	return nil
+}
+
+func runPopupHandoff(
+	ctx context.Context,
+	outer *gotmux.Server,
+	clientHandle gotmux.Client,
+	key string,
+	reopen bool,
+) error {
+	var keys []string
+
+	if key != "" {
+		if !gotmux.Key(key).Valid() {
+			return oops.In("app").
+				With("operation", "validate_popup_handoff").
+				Wrap(gotmux.ErrInvalidArgument)
+		}
+
+		keys = append(keys, key)
+	}
+
+	if reopen {
+		keys = append(keys, popupDetachKey)
+	}
+
+	if len(keys) == 0 {
+		if err := outer.Batch().ClosePopup(clientHandle).Run(ctx); err != nil {
+			return oops.In("app").With("operation", "close_popup").Wrap(err)
+		}
+
+		return nil
+	}
+
+	clientName := string(clientHandle.Name())
+
+	closeCmd, err := gotmux.NewCommand("display-popup", "-C", "-c", clientName)
+	if err != nil {
+		return oops.In("app").With("operation", "build_popup_handoff").Wrap(err)
+	}
+
+	// Dispatch handed-off keys via run-shell -b -C so closing a downstream popup (e.g. picker
+	// exiting with SIGHUP/129 on session switch) does not block or fail this handoff command.
+	dispatchCmd, err := gotmux.NewCommand(
+		"run-shell",
+		"-b",
+		"-C",
+		popupHandoffKeyCommands(clientName, keys),
+	)
+	if err != nil {
+		return oops.In("app").With("operation", "build_popup_handoff").Wrap(err)
+	}
+
+	seq, err := gotmux.Sequence(closeCmd, dispatchCmd)
+	if err != nil {
+		return oops.In("app").With("operation", "build_popup_handoff").Wrap(err)
+	}
+
+	if _, err := outer.RunSequence(ctx, seq); err != nil {
+		return oops.In("app").With("operation", "dispatch_popup_handoff").Wrap(err)
+	}
+
+	return nil
+}
+
+func popupHandoffKeyCommands(clientName string, keys []string) string {
+	quotedClient := tmuxPopupWord(clientName)
+	commands := make([]string, 0, len(keys))
+
+	for _, key := range keys {
+		commands = append(
+			commands,
+			"send-keys -K -c "+quotedClient+" -- "+tmuxPopupWord(key),
+		)
+	}
+
+	return strings.Join(commands, " ; ")
+}
+
+func popupAlreadyOpen(err error) bool {
+	command, ok := errors.AsType[*gotmux.CommandError](err)
+
+	return ok && bytes.Contains(command.Result.Stderr, []byte("already has a modal pane"))
 }
 
 func (local *Local) resolvePopupExecTarget(
