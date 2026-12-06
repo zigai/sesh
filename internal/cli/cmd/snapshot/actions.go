@@ -38,7 +38,7 @@ func newSnapshotRestoreCommand() *cobra.Command {
 				cmd.Flags().
 					Bool("pick", false, "Interactively select an immutable generation from the snapshot timeline")
 				cmd.Flags().
-					Bool("verbose", false, "Also print the operation, per-pane outcomes and verification details")
+					BoolP("verbose", "v", false, "Also print the operation, per-pane outcomes and verification details")
 			},
 			Prepare:  prepareSnapshotRestore,
 			Frontend: nil,

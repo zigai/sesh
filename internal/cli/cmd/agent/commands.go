@@ -346,7 +346,7 @@ func newAgentStatusRunCommand() *cobra.Command {
 
 	addAgentRegistryFlags(cmd)
 	clibase.AddSocketFlag(cmd)
-	cmd.Flags().Bool("quiet", false, "Silence informational log output")
+	cmd.Flags().BoolP("quiet", "q", false, "Silence informational log output")
 
 	return cmd
 }

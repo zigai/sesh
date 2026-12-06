@@ -81,19 +81,15 @@ func Command[In, Out any](
 		cmd.Annotations[clibase.AnnotationSuccessOwned] = ownedValue
 	}
 
-	AddEnvironmentFlags(cmd)
+	cmd.Flags().SortFlags = false
+
+	for _, param := range definition.Params {
+		addParamFlag(cmd, param)
+	}
 
 	if definition.Remote != action.RemoteNever {
 		cmd.Flags().
 			String(ConnectionFlag, "", "Run on this configured remote connection instead of this machine")
-	}
-
-	if definition.NeedsClient {
-		addCallerFlags(cmd)
-	}
-
-	for _, param := range definition.Params {
-		addParamFlag(cmd, param)
 	}
 
 	clibase.AddJSONFlag(cmd)
@@ -101,6 +97,12 @@ func Command[In, Out any](
 	if opts.Configure != nil {
 		opts.Configure(cmd)
 	}
+
+	if definition.NeedsClient {
+		addCallerFlags(cmd)
+	}
+
+	AddEnvironmentFlags(cmd)
 
 	return cmd
 }
@@ -116,6 +118,15 @@ func AddEnvironmentFlags(cmd *cobra.Command) {
 			"",
 			"AHT agent registry file [default: agent_status.store_path setting, else AHT's default registry]",
 		)
+	clibase.SetFlagGroup(
+		cmd,
+		"Endpoint",
+		"socket",
+		"repository",
+		"lease-root",
+		"history",
+		"agent-state",
+	)
 }
 
 func CallerOf(cmd *cobra.Command) action.Caller {
@@ -230,6 +241,15 @@ func addCallerFlags(cmd *cobra.Command) {
 	cmd.Flags().String(ClientWidthFlag, "", "Invoking client width [default: the client's width]")
 	cmd.Flags().
 		String(ClientHeightFlag, "", "Invoking client height [default: the client's height]")
+	clibase.SetFlagGroup(
+		cmd,
+		"Context",
+		ClientFlag,
+		PaneFlag,
+		ClientSessionFlag,
+		ClientWidthFlag,
+		ClientHeightFlag,
+	)
 }
 
 func run[In, Out any](

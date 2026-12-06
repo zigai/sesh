@@ -29,17 +29,10 @@ var (
 		ID:      "task.new",
 		Title:   "New task",
 		Summary: "Start a task with an agent harness",
-		Help: "Start a task from the invoking pane, in a window with the agent and the configured panes, " +
-			"laid out by --layout or the first configured layout that fits the window. In a project " +
-			"session, a repository, or the project --project names, --where picks the task's checkout: " +
-			"new (a worktree " +
-			"on a new branch from --branch, by default the default branch, " +
-			"or origin's when the local one is behind), branch (a new worktree on " +
-			"--branch, a local branch or one only --remote has), worktree (the existing worktree --dir) " +
-			"or main (the main checkout). Sesh removes on finish only the worktree and branch it created. " +
-			"Elsewhere the task runs in the pane's directory. --title names the task and its new branch and " +
-			"is passed to the agent as configured by the harness's prompt_args. Without an invoking pane, as on " +
-			"a remote connection, the task starts in the session of the project --project names.",
+		Help: "Start a task window from the invoking pane with the agent harness and configured panes.\n\n" +
+			"Inside a project or repository, --where chooses the git checkout (new worktree, existing branch, " +
+			"existing worktree, or main checkout); sesh removes only a worktree and branch it created on finish. " +
+			"Outside a project, the task runs in the pane's directory. Without an invoking pane, specify --project.",
 		Subject: SubjectNone,
 		Arity:   ArityOne,
 		Params: []Param{

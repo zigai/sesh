@@ -12,34 +12,55 @@ import (
 	"github.com/zigai/sesh/internal/cli/clibase"
 )
 
-const metavarMarker = "\x01"
+const (
+	metavarMarker = "\x01"
+	metavarPath   = "<path>"
+)
 
 var flagMetavars = map[string]string{
-	"config":          "<path>",
-	"socket":          "<path>",
-	"repository":      "<path>",
-	"history":         "<path>",
-	"lease-root":      "<path>",
-	"status-file":     "<path>",
-	"state":           "<path>",
-	"dir":             "<path>",
-	"tmux-config":     "<path>",
-	"file":            "<path>",
-	"output":          "<path>",
-	"agent-state":     "<path>",
-	"generation":      "<id>",
-	"operation":       "<id>",
-	"target-pane":     "<id>",
-	"current-pane":    "<id>",
-	"pane":            "<id>",
-	"max-bytes":       "<bytes>",
-	"max-generations": "<count>",
-	"max-count":       "<count>",
-	"retention-days":  "<days>",
+	"config":            metavarPath,
+	"socket":            metavarPath,
+	"repository":        metavarPath,
+	"history":           metavarPath,
+	"lease-root":        metavarPath,
+	"status-file":       metavarPath,
+	"state":             metavarPath,
+	"dir":               metavarPath,
+	"tmux-config":       metavarPath,
+	"file":              metavarPath,
+	"output":            metavarPath,
+	"agent-state":       metavarPath,
+	"program":           metavarPath,
+	"tmux":              metavarPath,
+	"target-binary":     metavarPath,
+	"ipc-socket":        metavarPath,
+	"client-width":      "<cols>",
+	"client-height":     "<rows>",
+	"generation":        "<id>",
+	"operation":         "<id>",
+	"target-pane":       "<id>",
+	"current-pane":      "<id>",
+	"pane":              "<id>",
+	"max-bytes":         "<bytes>",
+	"max-generations":   "<count>",
+	"max-count":         "<count>",
+	"lines":             "<count>",
+	"retention-days":    "<days>",
+	"component":         "<name...>",
+	"exclude-component": "<name...>",
+	"field":             "<key=value...>",
+	"since":             "<time>",
+	"until":             "<time>",
+	"grep":              "<regex>",
 }
 
 type defaultlessValue struct {
 	pflag.Value
+}
+
+type flagGroup struct {
+	name  string
+	flags []*pflag.Flag
 }
 
 func configureCommandHelp(root *cobra.Command) {
@@ -125,14 +146,117 @@ func writeUsageCommands(out *strings.Builder, cmd *cobra.Command) {
 
 func writeUsageFlags(out *strings.Builder, cmd *cobra.Command) {
 	if cmd.HasAvailableLocalFlags() {
-		out.WriteString("\n\nFlags:\n")
-		out.WriteString(strings.TrimRight(flagUsages(cmd.LocalFlags()), " \t\n"))
+		writeLocalFlagUsages(out, cmd)
 	}
 
 	if cmd.HasAvailableInheritedFlags() {
 		out.WriteString("\n\nGlobal Flags:\n")
 		out.WriteString(strings.TrimRight(flagUsages(cmd.InheritedFlags()), " \t\n"))
 	}
+}
+
+func writeLocalFlagUsages(out *strings.Builder, cmd *cobra.Command) {
+	local := cmd.LocalFlags()
+	local.SortFlags = cmd.Flags().SortFlags
+
+	groups := collectFlagGroups(local)
+	if len(groups) == 0 {
+		return
+	}
+
+	if len(groups) == 1 && groups[0].name == "" {
+		out.WriteString("\n\nFlags:\n")
+		out.WriteString(strings.TrimRight(flagUsages(local), " \t\n"))
+
+		return
+	}
+
+	rendered := pflag.NewFlagSet(local.Name(), pflag.ContinueOnError)
+	rendered.SortFlags = false
+
+	var inline []string
+
+	for _, group := range groups {
+		for _, flag := range group.flags {
+			rendered.AddFlag(prepareDisplayFlag(flag, &inline))
+		}
+	}
+
+	entries := splitFlagUsageEntries(renderFlagSet(rendered, inline))
+
+	offset := 0
+
+	for _, group := range groups {
+		heading := "Flags:"
+		if group.name != "" {
+			heading = group.name + " Flags:"
+		}
+
+		end := min(offset+len(group.flags), len(entries))
+		if offset >= end {
+			continue
+		}
+
+		out.WriteString("\n\n")
+		out.WriteString(heading)
+		out.WriteString("\n")
+		out.WriteString(strings.Join(entries[offset:end], "\n"))
+
+		offset = end
+	}
+}
+
+func collectFlagGroups(flags *pflag.FlagSet) []flagGroup {
+	var (
+		groups []flagGroup
+		index  = make(map[string]int)
+	)
+
+	flags.VisitAll(func(flag *pflag.Flag) {
+		if flag.Hidden {
+			return
+		}
+
+		name := clibase.FlagGroup(flag)
+
+		pos, ok := index[name]
+		if !ok {
+			pos = len(groups)
+			index[name] = pos
+			groups = append(groups, flagGroup{name: name, flags: nil})
+		}
+
+		groups[pos].flags = append(groups[pos].flags, flag)
+	})
+
+	if pos, ok := index[""]; ok && pos > 0 {
+		ungrouped := groups[pos]
+		copy(groups[1:pos+1], groups[0:pos])
+		groups[0] = ungrouped
+	}
+
+	return groups
+}
+
+func splitFlagUsageEntries(usages string) []string {
+	trimmed := strings.TrimRight(usages, " \t\n")
+	if trimmed == "" {
+		return nil
+	}
+
+	var entries []string
+
+	for line := range strings.SplitSeq(trimmed, "\n") {
+		if strings.HasPrefix(strings.TrimLeft(line, " "), "-") || len(entries) == 0 {
+			entries = append(entries, line)
+
+			continue
+		}
+
+		entries[len(entries)-1] += "\n" + line
+	}
+
+	return entries
 }
 
 func writeUsageHelpTopics(out *strings.Builder, cmd *cobra.Command) {
@@ -162,29 +286,36 @@ func flagUsages(flags *pflag.FlagSet) string {
 	var inline []string
 
 	flags.VisitAll(func(flag *pflag.Flag) {
-		display := *flag
-		// Hiding the concrete value type keeps pflag from appending a default of its own.
-		display.Value = defaultlessValue{Value: flag.Value}
-		display.DefValue = ""
-
-		if choices := clibase.FlagChoices(flag); len(choices) > 0 {
-			display.Usage += " [choices: " + strings.Join(choices, ", ") + "]"
-		}
-
-		if value, ok := flagDefault(flag); ok {
-			display.Usage += " [default: " + value + "]"
-		}
-
-		// pflag also keeps a back-quoted placeholder in the description; the marked copy is
-		// removed.
-		if metavar := flagMetavar(flag); metavar != "" {
-			display.Usage = "`" + metavar + "`" + metavarMarker + display.Usage
-			inline = append(inline, metavar+metavarMarker)
-		}
-
-		rendered.AddFlag(&display)
+		rendered.AddFlag(prepareDisplayFlag(flag, &inline))
 	})
 
+	return renderFlagSet(rendered, inline)
+}
+
+func prepareDisplayFlag(flag *pflag.Flag, inline *[]string) *pflag.Flag {
+	display := *flag
+	// Hiding the concrete value type keeps pflag from appending a default of its own.
+	display.Value = defaultlessValue{Value: flag.Value}
+	display.DefValue = ""
+
+	if choices := clibase.FlagChoices(flag); len(choices) > 0 {
+		display.Usage += " [choices: " + strings.Join(choices, ", ") + "]"
+	}
+
+	if value, ok := flagDefault(flag); ok {
+		display.Usage += " [default: " + value + "]"
+	}
+
+	// pflag also keeps a back-quoted placeholder in the description; the marked copy is removed.
+	if metavar := flagMetavar(flag); metavar != "" {
+		display.Usage = "`" + metavar + "`" + metavarMarker + display.Usage
+		*inline = append(*inline, metavar+metavarMarker)
+	}
+
+	return &display
+}
+
+func renderFlagSet(rendered *pflag.FlagSet, inline []string) string {
 	usages := rendered.FlagUsages()
 	for _, duplicate := range inline {
 		usages = strings.ReplaceAll(usages, duplicate, "")
@@ -243,7 +374,7 @@ func flagMetavar(flag *pflag.Flag) string {
 		return "<duration>"
 	case "int", "int64", "uint", "uint64":
 		return "<number>"
-	case "stringSlice":
+	case "stringSlice", "stringArray":
 		return "<string...>"
 	default:
 		return "<string>"

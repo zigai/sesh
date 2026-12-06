@@ -100,8 +100,8 @@ func newSetupAgentsCommand() *cobra.Command {
 		Annotations: map[string]string{clibase.AnnotationOperation: "setup_agents"},
 	}
 
-	cmd.Flags().Bool("dry-run", false, "Show changes without writing")
-	cmd.Flags().Bool("force", false, "Replace integration files that AHT does not own")
+	cmd.Flags().BoolP("dry-run", "n", false, "Show changes without writing")
+	cmd.Flags().BoolP("force", "f", false, "Replace integration files that AHT does not own")
 	cmd.Flags().Bool("shim", false, "Install a wrapper executable instead of editing harness files")
 	cmd.Flags().
 		Bool("status", false, "Report integration and tracker state without changing anything")
@@ -260,47 +260,68 @@ func newSetupServicesCommand() *cobra.Command {
 		RunE:        runSetupServices,
 	}
 
+	cmd.Flags().SortFlags = false
 	addServiceSetupFlags(cmd)
-	cmd.Flags().Bool("with-tmux-service", false, "Advanced: add a managed tmux server")
-	cmd.Flags().
-		Bool("with-coordinator", false, "Also render the sleep and shutdown save coordinator definition")
-	cmd.Flags().
-		Bool(
-			"verify-tmux",
-			false,
-			"Verify the target tmux version through the given socket before rendering the tmux service",
-		)
 
 	return cmd
 }
 
 func addServiceSetupFlags(cmd *cobra.Command) {
-	cmd.Flags().Bool("apply", false, "Write the rendered definitions to the service directory")
-	cmd.Flags().Bool("force", false, "Replace service files that sesh does not own")
-	cmd.Flags().
-		String("dir", "", "Service directory to render into [default: the platform user service directory]")
-	cmd.Flags().
-		String("program", "", "Absolute path of the sesh executable [default: the running sesh executable]")
-	cmd.Flags().String("tmux", "", "Explicit absolute path of the tmux executable")
-	cmd.Flags().
-		String(
-			"socket",
-			"",
-			"Socket of the tmux server the services target "+
-				"[default: the sesh-managed socket with --with-tmux-service, else tmux's default socket]",
-		)
-	cmd.Flags().String("repository", "", clibase.RepositoryFlagUsage)
-	cmd.Flags().String("lease-root", "", clibase.LeaseRootFlagUsage)
-	cmd.Flags().String("history", "", clibase.HistoryFlagUsage)
-	cmd.Flags().String("status-file", "", clibase.StatusFileFlagUsage)
-	cmd.Flags().Duration("interval", 0, "Autosave interval [default: autosave.interval setting]")
-	cmd.Flags().
-		Duration(
-			"final-save-deadline",
-			defaultServiceFinalSaveDeadline,
-			"Bounded time budget for the shutdown final save",
-		)
+	flags := cmd.Flags()
+	flags.Bool("apply", false, "Write the rendered definitions to the service directory")
+	flags.BoolP("force", "f", false, "Replace service files that sesh does not own")
+	flags.Bool(
+		"with-coordinator",
+		false,
+		"Also render the sleep and shutdown save coordinator definition",
+	)
+	flags.Bool("with-tmux-service", false, "Advanced: add a managed tmux server")
+	flags.Bool(
+		"verify-tmux",
+		false,
+		"Verify the target tmux version through the given socket before rendering the tmux service",
+	)
+	flags.Duration("interval", 0, "Autosave interval [default: autosave.interval setting]")
+	flags.Duration(
+		"final-save-deadline",
+		defaultServiceFinalSaveDeadline,
+		"Bounded time budget for the shutdown final save",
+	)
 	clibase.AddJSONFlag(cmd)
+
+	flags.String(
+		"dir",
+		"",
+		"Service directory to render into [default: the platform user service directory]",
+	)
+	flags.String(
+		"socket",
+		"",
+		"Socket of the tmux server the services target "+
+			"[default: the sesh-managed socket with --with-tmux-service, else tmux's default socket]",
+	)
+	flags.String("repository", "", clibase.RepositoryFlagUsage)
+	flags.String("lease-root", "", clibase.LeaseRootFlagUsage)
+	flags.String("history", "", clibase.HistoryFlagUsage)
+	flags.String("status-file", "", clibase.StatusFileFlagUsage)
+	flags.String(
+		"program",
+		"",
+		"Absolute path of the sesh executable [default: the running sesh executable]",
+	)
+	flags.String("tmux", "", "Explicit absolute path of the tmux executable")
+	clibase.SetFlagGroup(
+		cmd,
+		"Path",
+		"dir",
+		"socket",
+		"repository",
+		"lease-root",
+		"history",
+		"status-file",
+		"program",
+		"tmux",
+	)
 }
 
 func resolveServiceInputs(cmd *cobra.Command, withTmux bool) (setup.ServiceInputs, error) {

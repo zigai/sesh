@@ -56,7 +56,7 @@ func newConfigInitCommand() *cobra.Command {
 
 	cmd.Flags().
 		String("path", "", "Configuration file to create [default: $XDG_CONFIG_HOME/sesh/config.toml]")
-	cmd.Flags().Bool("force", false, "Replace an existing regular configuration file")
+	cmd.Flags().BoolP("force", "f", false, "Replace an existing regular configuration file")
 	clibase.AddJSONFlag(cmd)
 
 	return cmd

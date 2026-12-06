@@ -75,7 +75,7 @@ func newSetupTmuxCommand() *cobra.Command {
 	}
 
 	cmd.Flags().Bool("apply", false, "Register the bindings on the target tmux server")
-	cmd.Flags().Bool("force", false, "Overwrite keys that are already bound")
+	cmd.Flags().BoolP("force", "f", false, "Overwrite keys that are already bound")
 	clibase.AddSocketFlag(cmd)
 	clibase.AddJSONFlag(cmd)
 

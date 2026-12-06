@@ -288,7 +288,7 @@ func newSnapshotHistoryCommand() *cobra.Command {
 	cmd.Flags().String("repository", "", clibase.RepositoryFlagUsage)
 	cmd.Flags().Bool("full", false, "Show complete values using an adaptive layout")
 	cmd.Flags().Int("limit", defaultHistoryLimit, "Number of the newest save attempts to show")
-	cmd.Flags().Bool("all", false, "Show every save attempt")
+	cmd.Flags().BoolP("all", "a", false, "Show every save attempt")
 	clibase.AddJSONFlag(cmd)
 
 	return cmd

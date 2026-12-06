@@ -5,7 +5,10 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const FlagChoicesAnnotation = "choices"
+const (
+	FlagChoicesAnnotation = "choices"
+	FlagGroupAnnotation   = "group"
+)
 
 // SetFlagChoices only feeds help and shell completion; the command still validates the value.
 func SetFlagChoices(cmd *cobra.Command, name string, choices ...string) {
@@ -18,4 +21,19 @@ func SetFlagChoices(cmd *cobra.Command, name string, choices ...string) {
 
 func FlagChoices(flag *pflag.Flag) []string {
 	return flag.Annotations[FlagChoicesAnnotation]
+}
+
+// SetFlagGroup assigns flags to a named help section rendered under "<group> Flags:".
+func SetFlagGroup(cmd *cobra.Command, group string, names ...string) {
+	for _, name := range names {
+		_ = cmd.Flags().SetAnnotation(name, FlagGroupAnnotation, []string{group})
+	}
+}
+
+func FlagGroup(flag *pflag.Flag) string {
+	if values := flag.Annotations[FlagGroupAnnotation]; len(values) > 0 {
+		return values[0]
+	}
+
+	return ""
 }

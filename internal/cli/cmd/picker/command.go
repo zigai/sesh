@@ -176,10 +176,11 @@ func NewPickCommand(remote ...RemoteFactory) *cobra.Command {
 		},
 	}
 
-	addPickerPathFlags(cmd)
+	cmd.Flags().SortFlags = false
 	cmd.Flags().String(uiFlag, uiAuto, "Picker layout")
 	clibase.SetFlagChoices(cmd, uiFlag, uiAuto, "popup", "inline", "fullscreen")
 	addPickerModeFlag(cmd)
+	addPickerPathFlags(cmd)
 
 	cmd.AddCommand(
 		newPickPopupCommand(remoteFactory),
@@ -255,6 +256,15 @@ func addPickerPathFlags(cmd *cobra.Command) {
 			"",
 			"AHT agent registry file [default: agent_status.store_path setting, else AHT's default registry]",
 		)
+	clibase.SetFlagGroup(
+		cmd,
+		"Endpoint",
+		"socket",
+		"repository",
+		"lease-root",
+		"history",
+		"agent-state",
+	)
 }
 
 func remoteCLIError(operation string, err error) error {
