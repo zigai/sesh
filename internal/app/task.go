@@ -58,6 +58,7 @@ type TaskPopupExecRequest struct {
 	OuterTask    string
 	PopupTTY     string
 	TmuxEnv      string
+	ClientEnv    []string
 	Width        int
 	Height       int
 	//exhaustruct:optional
@@ -818,6 +819,7 @@ func (local *Local) resolvePopupExecTarget(
 			Directory:          record.Directory,
 			TaskID:             record.ID,
 			Env:                task.Env(record),
+			ClientEnv:          req.ClientEnv,
 			ExistingServerOnly: req.ExistingServerOnly,
 		}, nil
 	}
@@ -836,6 +838,7 @@ func (local *Local) resolvePopupExecTarget(
 		Directory:          dir,
 		TaskID:             "",
 		Env:                nil,
+		ClientEnv:          req.ClientEnv,
 		ExistingServerOnly: req.ExistingServerOnly,
 	}, nil
 }

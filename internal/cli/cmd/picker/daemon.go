@@ -441,6 +441,7 @@ func (d *pickerDaemon) handleTaskPopup(
 		OuterTask:          envLookup(hello.Env, task.PopupOuterTaskEnv),
 		PopupTTY:           popupTTY,
 		TmuxEnv:            tmuxEnv,
+		ClientEnv:          hello.Env,
 		Width:              int(hello.Width),
 		Height:             int(hello.Height),
 		ExistingServerOnly: true,

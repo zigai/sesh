@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	gotmux "github.com/zigai/gotmux/tmux"
@@ -42,6 +43,12 @@ const (
 	popupHandoffConfiguredOpt = "@sesh_popup_handoff_version"
 )
 
+var popupDesktopEnv = []string{
+	"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+	"XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION",
+	"KDE_FULL_SESSION", "KDE_SESSION_VERSION", "KDE_SESSION_UID", "SSH_AUTH_SOCK",
+}
+
 var popupWindowSwitchKeys = []string{
 	"M-1", "M-2", "M-3", "M-4", "M-5",
 	"M-6", "M-7", "M-8", "M-9", "M-0",
@@ -53,6 +60,7 @@ type PopupTarget struct {
 	Directory   string
 	TaskID      string
 	Env         map[string]string
+	ClientEnv   []string
 	//exhaustruct:optional
 	ExistingServerOnly bool
 }
@@ -218,6 +226,7 @@ func EnsurePopupSession(
 			Directory:   record.Directory,
 			TaskID:      record.ID,
 			Env:         Env(record),
+			ClientEnv:   os.Environ(),
 		},
 		size,
 		"",
@@ -461,8 +470,11 @@ func createPopupSession(
 		"TMUX_POPUP_DIR": target.Directory,
 	}
 
-	for _, key := range []string{"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"} {
-		if value := os.Getenv(key); value != "" {
+	// The picker daemon can start before the desktop session exports these, so take
+	// them from the requesting client instead of this process.
+	for _, assignment := range target.ClientEnv {
+		key, value, ok := strings.Cut(assignment, "=")
+		if ok && value != "" && slices.Contains(popupDesktopEnv, key) {
 			tmuxEnv[key] = value
 		}
 	}
@@ -592,9 +604,7 @@ func applyPopupSessionOptions(ctx context.Context, popup *gotmux.Server) error {
 		{"menu-border-style", "fg=#6c7086,bg=#000000"},
 		{
 			"update-environment",
-			"DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS " +
-				"XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP DESKTOP_SESSION " +
-				"KDE_FULL_SESSION KDE_SESSION_VERSION KDE_SESSION_UID SSH_AUTH_SOCK",
+			strings.Join(popupDesktopEnv, " "),
 		},
 	} {
 		if err := options.Set(ctx, setting.name, setting.value); err != nil {

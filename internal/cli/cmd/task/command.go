@@ -203,6 +203,7 @@ func runPopupExec(cmd *cobra.Command, _ []string) error {
 		OuterTask:    os.Getenv(task.PopupOuterTaskEnv),
 		PopupTTY:     app.PopupClientTTY(ctx, os.Stdin),
 		TmuxEnv:      os.Getenv("TMUX"),
+		ClientEnv:    os.Environ(),
 		Width:        width,
 		Height:       height,
 	})
