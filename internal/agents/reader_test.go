@@ -198,7 +198,8 @@ func nativeRecord(fixture registryFixture, observedAt string) map[string]any {
 	attributes := map[string]any{}
 
 	if fixture.NativeMode != "" {
-		attributes["aht_interaction_mode"] = fixture.NativeMode
+		harness := defaultString(fixture.Harness, string(aht.HarnessOmp))
+		attributes[harness+"_interaction_mode"] = fixture.NativeMode
 	}
 
 	nativeProcessPID := fixture.NativeProcessPID

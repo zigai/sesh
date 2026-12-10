@@ -298,8 +298,9 @@ func ineligibleIdleSession(pane agents.PaneLocation, name string) aht.Session {
 	case "wrong_session":
 		s.Location.SessionID = "$404"
 	case "noninteractive":
+		s.Harness = aht.HarnessOmp
 		s.Observations.Native = &registry.NativeObservation{
-			Attributes: map[string]string{"aht_interaction_mode": "print"},
+			Attributes: map[string]string{"omp_interaction_mode": "print"},
 		}
 	case "ended":
 		s.Liveness = aht.Gone{}

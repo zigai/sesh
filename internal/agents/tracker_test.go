@@ -573,7 +573,7 @@ func TestTrackerIgnoresHeadlessSessions(t *testing.T) {
 	session := trackerSession("%1", "@1", aht.ActivityWaiting, aht.PresenceLive)
 	session.Process = &registry.ProcessIdentity{PID: 4242, StartIdentity: "boot:42"}
 	session.Observations.Native = &registry.NativeObservation{
-		Attributes: map[string]string{"aht_interaction_mode": "print"},
+		Attributes: map[string]string{"omp_interaction_mode": "print"},
 		Process:    *session.Process,
 	}
 

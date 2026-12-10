@@ -50,7 +50,7 @@ func TestPickerServicesLoadAndWatchPiConversationNames(t *testing.T) {
 		},
 		Observations: registry.Observations{Native: &registry.NativeObservation{
 			Process:    identity,
-			Attributes: map[string]string{"aht_interaction_mode": "tui"},
+			Attributes: map[string]string{"pi_interaction_mode": "tui"},
 			ObservedAt: now,
 		}},
 		CreatedAt: now, UpdatedAt: now, PresenceChangedAt: now, ActivityChangedAt: now,

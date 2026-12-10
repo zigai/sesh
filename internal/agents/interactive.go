@@ -10,17 +10,15 @@ func nonInteractiveAgent(agent aht.Session) bool {
 	if agent.Harness == aht.HarnessPi {
 		native := agent.Observations.Native
 
-		return native == nil || native.Attributes["aht_interaction_mode"] != "tui" ||
+		return native == nil || nativeInteractionMode(agent) != "tui" ||
 			agent.Process == nil || !agent.Process.Complete() || !native.Process.Equal(*agent.Process)
 	}
 
-	if native := agent.Observations.Native; native != nil {
-		switch native.Attributes["aht_interaction_mode"] {
-		case "print", "json", "rpc", "headless", "batch", "acp":
-			return true
-		case "tui":
-			return false
-		}
+	switch nativeInteractionMode(agent) {
+	case "print", "json", "rpc", "headless", "batch", "acp":
+		return true
+	case "tui":
+		return false
 	}
 
 	if agent.Process == nil || agent.Process.PID <= 0 {
@@ -28,4 +26,13 @@ func nonInteractiveAgent(agent aht.Session) bool {
 	}
 
 	return NonInteractiveArguments(agent.Harness, agentProcessArguments(agent.Process.PID))
+}
+
+func nativeInteractionMode(agent aht.Session) string {
+	native := agent.Observations.Native
+	if native == nil || agent.Harness == "" {
+		return ""
+	}
+
+	return native.Attributes[string(agent.Harness)+"_interaction_mode"]
 }
