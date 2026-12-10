@@ -109,8 +109,10 @@ coverage:
     go test -coverpkg=./... ./... -args -test.gocoverdir="$PWD/coverage"
     {{ INTEGRATION_ENV }} go test -coverpkg=./... -tags=integration ./... -args -test.gocoverdir="$PWD/coverage"
     SESH_APPLICATION_INTEGRATION_REQUIRED=1 TMUX_INTEGRATION_REQUIRED=1 go test -coverpkg=./... -tags=integration ./test/integration/application/... -args -test.gocoverdir="$PWD/coverage"
+    printf '\n'
     go tool covdata percent -i coverage -pkg "$coverage_package/..."
     go tool covdata textfmt -i coverage -o coverage/profile.txt -pkg "$coverage_package/..."
+    printf '\n'
     go tool cover -func coverage/profile.txt | awk '$1 == "total:"'
 
 # Format every supported first-party file type
@@ -344,7 +346,7 @@ run-checks +steps:
         if [[ -t 1 ]]; then run=(script -qefc "${run[*]@Q}" /dev/null); fi
         if "${run[@]}" < /dev/null > "$log" 2>&1; then status=ok; else status=FAIL; failed+=("$step"); fi
         printf '%-4s  %7.1fs\n' "$status" "$(LC_NUMERIC=C awk -v a="$start" -v b="$EPOCHREALTIME" 'BEGIN { print b - a }')"
-        if [[ "$status" == FAIL ]]; then sed 's/\r$//; s/^/    /' "$log"; fi
+        if [[ "$status" == FAIL ]]; then sed 's/\r$//; s/^/    /' "$log"; printf '\n'; fi
     done
     if (( ${#failed[@]} )); then printf '%d of %d failed: %s\n' "${#failed[@]}" "$#" "${failed[*]}"; exit 1; fi
     printf 'all %d passed\n' "$#"
