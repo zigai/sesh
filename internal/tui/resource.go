@@ -15,10 +15,11 @@ import (
 type resourceTickMsg struct{}
 
 type resourceResultMsg struct {
-	request uint64
-	sample  providers.ResourceSample
-	rows    providers.Rows
-	err     error
+	request    uint64
+	sample     providers.ResourceSample
+	rows       providers.Rows
+	err        error
+	cacheWrite cacheWrite
 }
 
 func (m *Model) resourceEnabled() bool {
@@ -85,23 +86,34 @@ func (m *Model) loadResourceCommand() tea.Cmd {
 		sample, err := providers.ReadResourceSample(ctx, procRoot, time.Now())
 		if err != nil {
 			return resourceResultMsg{
-				request: request,
-				sample:  providers.ResourceSample{At: time.Time{}, Processes: nil},
-				rows:    nil,
-				err:     err,
+				request:    request,
+				sample:     providers.ResourceSample{At: time.Time{}, Processes: nil},
+				rows:       nil,
+				err:        err,
+				cacheWrite: cacheWrite{attempted: false, err: nil},
 			}
 		}
 
 		rows := providers.ResourceRows(sample, previous, targets)
+
+		written := cacheWrite{attempted: false, err: nil}
 		if ctx.Err() == nil {
-			logCacheWriteFailure(ctx, "resource", writeResourceCache(cachePath, sample))
+			written = cacheWrite{attempted: true, err: writeResourceCache(cachePath, sample)}
 		}
 
-		return resourceResultMsg{request: request, sample: sample, rows: rows, err: nil}
+		return resourceResultMsg{
+			request:    request,
+			sample:     sample,
+			rows:       rows,
+			err:        nil,
+			cacheWrite: written,
+		}
 	}
 }
 
 func (m *Model) handleResource(msg resourceResultMsg) tea.Cmd {
+	observeCacheWrite(m.operationContext(), &m.episodes.resourceCache, "resource", msg.cacheWrite)
+
 	if !m.providerRunner.InFlight(providers.Resource) ||
 		msg.request != m.providerRunner.CurrentRequest(providers.Resource) {
 		return m.resourceTickCommand()

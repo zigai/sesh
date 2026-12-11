@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -602,10 +604,27 @@ func (r gitRunner) output(
 			return "", false, oops.With("command", args[0]).Wrap(commandCtx.Err())
 		}
 
-		return "", false, nil
+		if expectedGitFailure(err) {
+			return "", false, nil
+		}
+
+		return "", false, oops.In("tui").
+			Code("git_failed").
+			With("command", args[0], "directory", directory).
+			Wrap(err)
 	}
 
 	return strings.TrimSpace(output.String()), true, nil
+}
+
+func expectedGitFailure(err error) bool {
+	if _, exited := errors.AsType[*exec.ExitError](err); exited {
+		return true
+	}
+
+	pathErr, ok := errors.AsType[*fs.PathError](err)
+
+	return ok && pathErr.Op == "chdir" && errors.Is(pathErr.Err, fs.ErrNotExist)
 }
 
 func emptyAgentGitCacheEntry() agentGitCacheEntry {

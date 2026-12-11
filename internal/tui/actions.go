@@ -328,12 +328,18 @@ func (m *Model) logSessionActionResult(msg sessionActionResultMsg) {
 			tuiOperationResolveWorkingDirectory,
 			tuiOperationSaveState,
 			tuiOperationSnapshotSession,
-			tuiOperationAgentGitScan,
 			tuiOperationRunAction,
 			tuiOperationCustomFieldRun,
 			tuiOperationSaveInbox,
 			tuiOperationOpen,
-			tuiOperationLoadEvidence:
+			tuiOperationLoadEvidence,
+			tuiOperationLoadTasks,
+			tuiOperationLoadWork,
+			tuiOperationLoadInbox,
+			tuiOperationSyncTasks,
+			tuiOperationSyncWork,
+			tuiOperationLoadPaneLocations,
+			tuiOperationSuggestPaths:
 		}
 	}
 

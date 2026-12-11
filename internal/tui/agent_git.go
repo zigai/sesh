@@ -15,9 +15,10 @@ import (
 type agentGitTickMsg struct{}
 
 type agentGitResultMsg struct {
-	request uint64
-	entries map[string]agentGitCacheEntry
-	err     error
+	request    uint64
+	entries    map[string]agentGitCacheEntry
+	err        error
+	cacheWrite cacheWrite
 }
 
 func (m *Model) SetGitCache(cache *GitMetadataCache) {
@@ -91,11 +92,12 @@ func (m *Model) loadAgentGitCommand() tea.Cmd {
 			entries = retainPreviousAgentGit(directories, previous, entries, incomplete)
 		}
 
+		written := cacheWrite{attempted: false, err: nil}
 		if !maps.Equal(previous, entries) && ctx.Err() == nil {
-			logCacheWriteFailure(ctx, "agent_git", writeAgentGitCache(cachePath, entries))
+			written = cacheWrite{attempted: true, err: writeAgentGitCache(cachePath, entries)}
 		}
 
-		return agentGitResultMsg{request: request, entries: entries, err: err}
+		return agentGitResultMsg{request: request, entries: entries, err: err, cacheWrite: written}
 	}
 }
 
@@ -123,6 +125,8 @@ func retainPreviousAgentGit(
 }
 
 func (m *Model) handleAgentGit(msg agentGitResultMsg) tea.Cmd {
+	observeCacheWrite(m.operationContext(), &m.episodes.agentGitCache, "agent_git", msg.cacheWrite)
+
 	if !m.providerRunner.Complete(providers.Git, msg.request, m.gitProviderRows(msg.entries)) {
 		return m.agentGitTickCommand()
 	}

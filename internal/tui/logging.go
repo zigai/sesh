@@ -28,12 +28,18 @@ const (
 	tuiOperationResolveWorkingDirectory tuiLogOperation = "resolve_working_directory"
 	tuiOperationSaveState               tuiLogOperation = "save_state"
 	tuiOperationSnapshotSession         tuiLogOperation = "snapshot_session"
-	tuiOperationAgentGitScan            tuiLogOperation = "agent_git_scan"
 	tuiOperationRunAction               tuiLogOperation = "run_action"
 	tuiOperationCustomFieldRun          tuiLogOperation = "custom_field_run"
 	tuiOperationSaveInbox               tuiLogOperation = "save_inbox"
 	tuiOperationOpen                    tuiLogOperation = "open"
 	tuiOperationLoadEvidence            tuiLogOperation = "load_evidence"
+	tuiOperationLoadTasks               tuiLogOperation = "load_tasks"
+	tuiOperationLoadWork                tuiLogOperation = "load_work"
+	tuiOperationLoadInbox               tuiLogOperation = "load_inbox"
+	tuiOperationSyncTasks               tuiLogOperation = "sync_tasks"
+	tuiOperationSyncWork                tuiLogOperation = "sync_work"
+	tuiOperationLoadPaneLocations       tuiLogOperation = "load_pane_locations"
+	tuiOperationSuggestPaths            tuiLogOperation = "suggest_paths"
 )
 
 const (
@@ -73,6 +79,27 @@ type firstFrameTiming struct {
 
 type tuiLogOutcome uint8
 
+type cacheWrite struct {
+	attempted bool
+	err       error
+}
+
+type tuiEpisodes struct {
+	catalog         logging.Episode
+	origin          logging.Episode
+	remoteCatalog   logging.Episode
+	agentSummaries  logging.Episode
+	tasks           logging.Episode
+	work            logging.Episode
+	inbox           logging.Episode
+	syncTasks       logging.Episode
+	syncWork        logging.Episode
+	paneLocations   logging.Episode
+	pathSuggestions logging.Episode
+	resourceCache   logging.Episode
+	agentGitCache   logging.Episode
+}
+
 func knownTUIOperation(operation tuiLogOperation) bool {
 	switch operation {
 	case tuiOperationLoadCatalog,
@@ -89,12 +116,18 @@ func knownTUIOperation(operation tuiLogOperation) bool {
 		tuiOperationResolveWorkingDirectory,
 		tuiOperationSaveState,
 		tuiOperationSnapshotSession,
-		tuiOperationAgentGitScan,
 		tuiOperationRunAction,
 		tuiOperationCustomFieldRun,
 		tuiOperationSaveInbox,
 		tuiOperationOpen,
-		tuiOperationLoadEvidence:
+		tuiOperationLoadEvidence,
+		tuiOperationLoadTasks,
+		tuiOperationLoadWork,
+		tuiOperationLoadInbox,
+		tuiOperationSyncTasks,
+		tuiOperationSyncWork,
+		tuiOperationLoadPaneLocations,
+		tuiOperationSuggestPaths:
 		return true
 	default:
 		return false
@@ -178,35 +211,54 @@ func operationOutcome(err error) (gotmux.Outcome, bool) {
 	return gotmux.Outcome{Effect: gotmux.EffectNotSent, Steps: nil, Created: nil}, false
 }
 
-func logTUIFailure(ctx context.Context, operation tuiLogOperation, err error) {
+func logTUIFailure(
+	ctx context.Context,
+	operation tuiLogOperation,
+	err error,
+	details ...func(*zerolog.Event),
+) {
 	if !knownTUIOperation(operation) {
 		return
 	}
 
-	logger := zerolog.Ctx(ctx)
-
-	event := logger.Error().
+	event := zerolog.Ctx(ctx).Error().
 		Str("component", "tui").
 		Str("operation", string(operation)).
 		Str("status", "failed").
 		Str("reason", classifyTUIErrorCode(err)).
 		Func(logging.Cause(err))
 
-	event.Msg("tui operation failed")
+	withDetails(event, details).Msg("tui operation failed")
 }
 
-func logCacheWriteFailure(ctx context.Context, cache string, err error) {
+func logCacheWriteEpisode(
+	ctx context.Context,
+	cache string,
+	err error,
+	details ...func(*zerolog.Event),
+) {
+	logger := zerolog.Ctx(ctx)
+
 	if err == nil {
+		event := logger.Info().
+			Str("component", "tui").
+			Str("operation", "cache_write").
+			Str("cache", cache).
+			Str("status", "recovered")
+
+		withDetails(event, details).Msg("tui cache write recovered")
+
 		return
 	}
 
-	zerolog.Ctx(ctx).Warn().
+	event := logger.Warn().
 		Str("component", "tui").
 		Str("operation", "cache_write").
 		Str("cache", cache).
 		Str("status", "failed").
-		Func(logging.Cause(err)).
-		Msg("tui cache write failed")
+		Func(logging.Cause(err))
+
+	withDetails(event, details).Msg("tui cache write failed")
 }
 
 func logProviderEpisode(ctx context.Context, provider string, err error) {
@@ -232,21 +284,32 @@ func logProviderEpisode(ctx context.Context, provider string, err error) {
 		Msg("tui provider could not be read")
 }
 
-func logTUIDegradation(ctx context.Context, operation tuiLogOperation, err error) {
+func logTUIDegradation(
+	ctx context.Context,
+	operation tuiLogOperation,
+	err error,
+	details ...func(*zerolog.Event),
+) {
 	if !knownTUIOperation(operation) {
 		return
 	}
 
-	zerolog.Ctx(ctx).Warn().
+	event := zerolog.Ctx(ctx).Warn().
 		Str("component", "tui").
 		Str("operation", string(operation)).
 		Str("status", "degraded").
-		Str("reason", "dependency_unavailable").
-		Func(logging.Cause(err)).
-		Msg("tui dependency degraded")
+		Str("reason", classifyTUIErrorCode(err)).
+		Func(logging.Cause(err))
+
+	withDetails(event, details).Msg("tui operation degraded")
 }
 
-func logTUIEvent(ctx context.Context, operation tuiLogOperation, outcome tuiLogOutcome) {
+func logTUIEvent(
+	ctx context.Context,
+	operation tuiLogOperation,
+	outcome tuiLogOutcome,
+	details ...func(*zerolog.Event),
+) {
 	if !knownTUIOperation(operation) {
 		return
 	}
@@ -255,23 +318,66 @@ func logTUIEvent(ctx context.Context, operation tuiLogOperation, outcome tuiLogO
 
 	switch outcome {
 	case tuiLogOutcomeSuccess:
-		logger.Info().
+		event := logger.Info().
 			Str("component", "tui").
 			Str("operation", string(operation)).
-			Str("status", "ok").
-			Msg("tui operation completed")
+			Str("status", "ok")
+
+		withDetails(event, details).Msg("tui operation completed")
 	case tuiLogOutcomeFailure:
-		logTUIFailure(ctx, operation, nil)
+		logTUIFailure(ctx, operation, nil, details...)
 	case tuiLogOutcomeDegradation:
-		logTUIDegradation(ctx, operation, nil)
+		logTUIDegradation(ctx, operation, nil, details...)
 	case tuiLogOutcomeRecovery:
-		logger.Info().
+		event := logger.Info().
 			Str("component", "tui").
 			Str("operation", string(operation)).
 			Str("status", "recovered").
-			Str("reason", "dependency_available").
-			Msg("tui dependency recovered")
+			Str("reason", "dependency_available")
+
+		withDetails(event, details).Msg("tui dependency recovered")
 	}
+}
+
+func observeTUIEpisode(
+	ctx context.Context,
+	episode *logging.Episode,
+	operation tuiLogOperation,
+	err error,
+	failure tuiLogOutcome,
+) {
+	if !episode.Observe(err) {
+		return
+	}
+
+	switch {
+	case err == nil:
+		logTUIEvent(ctx, operation, tuiLogOutcomeRecovery)
+	case failure == tuiLogOutcomeFailure:
+		logTUIFailure(ctx, operation, err)
+	default:
+		logTUIDegradation(ctx, operation, err)
+	}
+}
+
+func observeCacheWrite(
+	ctx context.Context,
+	episode *logging.Episode,
+	cache string,
+	write cacheWrite,
+	details ...func(*zerolog.Event),
+) {
+	if write.attempted && episode.Observe(write.err) {
+		logCacheWriteEpisode(ctx, cache, write.err, details...)
+	}
+}
+
+func withDetails(event *zerolog.Event, details []func(*zerolog.Event)) *zerolog.Event {
+	for _, detail := range details {
+		event.Func(detail)
+	}
+
+	return event
 }
 
 func logTUIFirstFrame(ctx context.Context, timing firstFrameTiming) {
@@ -331,26 +437,4 @@ func firstFrameTimingAt(
 	}
 
 	return timing
-}
-
-func logTUILoadTransition(
-	ctx context.Context,
-	operation tuiLogOperation,
-	previous error,
-	current error,
-	failureOutcome tuiLogOutcome,
-) {
-	switch {
-	case previous == nil && current != nil:
-		switch failureOutcome {
-		case tuiLogOutcomeFailure:
-			logTUIFailure(ctx, operation, current)
-		case tuiLogOutcomeDegradation:
-			logTUIDegradation(ctx, operation, current)
-		case tuiLogOutcomeSuccess, tuiLogOutcomeRecovery:
-			logTUIEvent(ctx, operation, failureOutcome)
-		}
-	case previous != nil && current == nil:
-		logTUIEvent(ctx, operation, tuiLogOutcomeRecovery)
-	}
 }

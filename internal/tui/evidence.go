@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/samber/oops"
 
 	"github.com/zigai/sesh/internal/inbox"
 	"github.com/zigai/sesh/internal/session"
@@ -101,13 +103,21 @@ func readReports(
 	wanted map[string]session.AgentSession,
 ) (map[string]evidenceEntry, error) {
 	entries := make(map[string]evidenceEntry, len(wanted))
-	unread := 0
+	causes := make([]error, 0)
 
-	for key, agent := range wanted {
+	var first session.AgentSession
+
+	for _, key := range slices.Sorted(maps.Keys(wanted)) {
+		agent := wanted[key]
+
 		report, err := source.LastReport(ctx, agent)
 		if err != nil {
 			if ctx.Err() == nil {
-				unread++
+				if len(causes) == 0 {
+					first = agent
+				}
+
+				causes = append(causes, err)
 				entries[key] = unreadableUntilNextTurn(agent)
 			}
 
@@ -120,8 +130,21 @@ func readReports(
 		}
 	}
 
-	if unread > 0 && ctx.Err() == nil {
-		return entries, errEvidenceUnreadable
+	if len(causes) > 0 && ctx.Err() == nil {
+		builder := oops.In("tui").
+			Code("evidence_unreadable").
+			With("operation", string(tuiOperationLoadEvidence), "unread_count", len(causes))
+		if first.PaneID != "" {
+			builder = builder.With("pane_id", first.PaneID)
+		}
+
+		if first.Host != "" {
+			builder = builder.With("connection_id", first.Host)
+		}
+
+		return entries, builder.Wrap(
+			errors.Join(append([]error{errEvidenceUnreadable}, causes...)...),
+		)
 	}
 
 	return entries, nil

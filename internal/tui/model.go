@@ -206,6 +206,7 @@ type Model struct {
 	customFields                 customFieldState
 	agentGit                     map[string]agentGitCacheEntry
 	agentGitEpisode              logging.Episode
+	episodes                     tuiEpisodes
 	gitScan                      gitScanner
 	gitCache                     *GitMetadataCache
 	remoteCatalogUpdates         chan remoteCatalogMsg
@@ -431,16 +432,31 @@ func buildModel(
 			uiMode:      modeFullscreen,
 			query:       "",
 		},
-		agentRowRatchet:           rowlayout.RatchetState{},
-		providerRunner:            providers.Runner{},
-		resourceSample:            providers.ResourceSample{At: time.Time{}, Processes: nil},
-		resourceEpisode:           logging.Episode{},
-		resourceProcRoot:          "",
-		ghEntries:                 nil,
-		ghEpisode:                 logging.Episode{},
-		customFields:              customFields,
-		agentGit:                  map[string]agentGitCacheEntry{},
-		agentGitEpisode:           logging.Episode{},
+		agentRowRatchet:  rowlayout.RatchetState{},
+		providerRunner:   providers.Runner{},
+		resourceSample:   providers.ResourceSample{At: time.Time{}, Processes: nil},
+		resourceEpisode:  logging.Episode{},
+		resourceProcRoot: "",
+		ghEntries:        nil,
+		ghEpisode:        logging.Episode{},
+		customFields:     customFields,
+		agentGit:         map[string]agentGitCacheEntry{},
+		agentGitEpisode:  logging.Episode{},
+		episodes: tuiEpisodes{
+			catalog:         logging.Episode{},
+			origin:          logging.Episode{},
+			remoteCatalog:   logging.Episode{},
+			agentSummaries:  logging.Episode{},
+			tasks:           logging.Episode{},
+			work:            logging.Episode{},
+			inbox:           logging.Episode{},
+			syncTasks:       logging.Episode{},
+			syncWork:        logging.Episode{},
+			paneLocations:   logging.Episode{},
+			pathSuggestions: logging.Episode{},
+			resourceCache:   logging.Episode{},
+			agentGitCache:   logging.Episode{},
+		},
 		gitScan:                   scanGitMetadata,
 		gitCache:                  nil,
 		remoteCatalogUpdates:      make(chan remoteCatalogMsg, 1),
@@ -519,7 +535,15 @@ func (m *Model) Close(ctx context.Context) {
 
 	m.flushCustomFieldCaches(ctx)
 	m.providerRunner.Close()
-	m.lifecycle.Close()
+
+	if !m.lifecycle.Close() {
+		m.logger.Warn().
+			Str("component", "tui").
+			Str("operation", "tui_shutdown_drain").
+			Str("status", "degraded").
+			Str("reason", "drain_timeout").
+			Msg("tui workers did not finish before shutdown")
+	}
 }
 
 func (m *Model) SetTerminal(terminal *os.File) {
@@ -1008,7 +1032,7 @@ func (m *Model) handleModelMessage(msg tea.Msg) func() (tea.Model, tea.Cmd) {
 		}
 	case workSyncMsg:
 		return func() (tea.Model, tea.Cmd) {
-			cmd := m.handleTaskSync(taskSyncMsg(msg))
+			cmd := m.handleWorkSync(msg)
 
 			return m, cmd
 		}

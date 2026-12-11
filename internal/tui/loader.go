@@ -93,38 +93,12 @@ func (m *Model) loadSessions() error {
 	result.loadGeneration = m.sessionLoadGeneration
 
 	if result.catalogErr != nil && len(result.sessions) == 0 {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadCatalog,
-			m.sessionLoadErr,
-			result.catalogErr,
-			tuiLogOutcomeFailure,
-		)
-		m.sessionLoadErr = result.catalogErr
+		m.observeCatalogLoad(result.catalogErr, tuiLogOutcomeFailure)
 
 		return result.catalogErr
 	}
 
-	if result.catalogErr != nil {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadCatalog,
-			m.sessionLoadErr,
-			result.catalogErr,
-			tuiLogOutcomeDegradation,
-		)
-		m.sessionLoadErr = result.catalogErr
-	} else if m.sessionLoadErr != nil {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadCatalog,
-			m.sessionLoadErr,
-			nil,
-			tuiLogOutcomeFailure,
-		)
-		m.sessionLoadErr = nil
-	}
-
+	m.observeCatalogLoad(result.catalogErr, tuiLogOutcomeDegradation)
 	m.applySessionRows(result)
 
 	return nil
@@ -564,7 +538,8 @@ func (m *Model) applySessionRows(result sessionLoadResultMsg) []agentViewStateUp
 
 	acceptLoadedRemote := m.acceptsLoadedRemote(result)
 	if acceptLoadedRemote {
-		m.remoteCatalogErr = result.remoteErr
+		m.observeRemoteCatalogLoad(result.remoteErr)
+
 		if result.remoteErr == nil {
 			m.remoteCatalog = result.remoteCatalog
 		}
@@ -582,7 +557,8 @@ func (m *Model) applySessionRows(result sessionLoadResultMsg) []agentViewStateUp
 	}
 
 	if m.acceptsLoadedAgents(result) {
-		m.agentSummaryErr = result.agentSummaryErr
+		m.observeAgentSummaryLoad(result.agentSummaryErr)
+
 		if result.agentSummaryErr == nil {
 			m.agentSummaries = cloneAgentSummaries(result.agentSummaries)
 		}
@@ -621,24 +597,95 @@ func (m *Model) applyLoadedTasks(result sessionLoadResultMsg) {
 	}
 
 	if result.inboxLoaded && result.inboxRevision == m.inboxRevision {
-		m.inboxErr = result.inboxErr
+		m.observeInboxLoad(result.inboxErr)
+
 		if result.inboxErr == nil {
 			m.inbox = result.inbox
 		}
 	}
 
-	if result.workLoaded && result.workErr == nil {
-		m.work = result.work
+	if result.workLoaded {
+		m.observeWorkLoad(result.workErr)
+
+		if result.workErr == nil {
+			m.work = result.work
+		}
 	}
 
 	if !result.tasksLoaded {
 		return
 	}
 
-	m.tasksErr = result.tasksErr
+	m.observeTasksLoad(result.tasksErr)
+
 	if result.tasksErr == nil {
 		m.tasks = result.tasks
 	}
+}
+
+func (m *Model) observeCatalogLoad(err error, failure tuiLogOutcome) {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.catalog,
+		tuiOperationLoadCatalog,
+		err,
+		failure,
+	)
+	m.sessionLoadErr = err
+}
+
+func (m *Model) observeRemoteCatalogLoad(err error) {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.remoteCatalog,
+		tuiOperationLoadRemoteCatalog,
+		err,
+		tuiLogOutcomeDegradation,
+	)
+	m.remoteCatalogErr = err
+}
+
+func (m *Model) observeAgentSummaryLoad(err error) {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.agentSummaries,
+		tuiOperationLoadAgentSummaries,
+		err,
+		tuiLogOutcomeDegradation,
+	)
+	m.agentSummaryErr = err
+}
+
+func (m *Model) observeTasksLoad(err error) {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.tasks,
+		tuiOperationLoadTasks,
+		err,
+		tuiLogOutcomeDegradation,
+	)
+	m.tasksErr = err
+}
+
+func (m *Model) observeWorkLoad(err error) {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.work,
+		tuiOperationLoadWork,
+		err,
+		tuiLogOutcomeDegradation,
+	)
+}
+
+func (m *Model) observeInboxLoad(err error) {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.inbox,
+		tuiOperationLoadInbox,
+		err,
+		tuiLogOutcomeDegradation,
+	)
+	m.inboxErr = err
 }
 
 func (m *Model) selectionBeforeCatalogLoad() sessionIdentity {
@@ -701,10 +748,10 @@ func (m *Model) handleOriginSessions(msg originSessionsMsg) {
 }
 
 func (m *Model) observeOriginLoad(err error) {
-	logTUILoadTransition(
+	observeTUIEpisode(
 		m.operationContext(),
+		&m.episodes.origin,
 		tuiOperationLoadOriginSessions,
-		m.originLoadErr,
 		err,
 		tuiLogOutcomeDegradation,
 	)
@@ -770,18 +817,10 @@ func (m *Model) waitRemoteCatalogUpdateCommand() tea.Cmd {
 
 func (m *Model) handleRemoteCatalog(msg remoteCatalogMsg) {
 	m.remoteCatalogObservation++
-	previousErr := m.remoteCatalogErr
-	m.remoteCatalogErr = msg.err
+	m.observeRemoteCatalogLoad(msg.err)
 
 	if msg.err != nil {
 		m.applyRemoteStatus(msg.err)
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadRemoteCatalog,
-			previousErr,
-			msg.err,
-			tuiLogOutcomeDegradation,
-		)
 
 		return
 	}
@@ -789,16 +828,6 @@ func (m *Model) handleRemoteCatalog(msg remoteCatalogMsg) {
 	m.remoteCatalog = msg.catalog
 	m.remoteCatalogWatchDelivered = true
 	m.applyRemoteStatus(nil)
-
-	if previousErr != nil {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadRemoteCatalog,
-			previousErr,
-			nil,
-			tuiLogOutcomeDegradation,
-		)
-	}
 
 	selected := m.selectedSessionIdentity()
 	m.sessions = mergeRemoteSessionRows(
@@ -848,33 +877,15 @@ func (m *Model) handleAgentSummaries(msg agentSummariesMsg) tea.Cmd {
 		m.agentSummaryRevision = msg.revision
 	}
 
-	previousErr := m.agentSummaryErr
-	m.agentSummaryErr = msg.err
+	m.observeAgentSummaryLoad(msg.err)
 
 	if msg.err != nil {
 		m.applyAgentSummaryStatus(msg.err)
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadAgentSummaries,
-			previousErr,
-			msg.err,
-			tuiLogOutcomeDegradation,
-		)
 
 		return nil
 	}
 
 	m.applyAgentSummaryStatus(nil)
-
-	if previousErr != nil {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadAgentSummaries,
-			previousErr,
-			nil,
-			tuiLogOutcomeDegradation,
-		)
-	}
 
 	m.agentSummaries = cloneAgentSummaries(msg.summaries)
 	m.applyAgentSummaries(m.agentSummaries)
@@ -1101,18 +1112,24 @@ func (m *Model) handleInboxDataLoaded(msg inboxDataLoadedMsg) tea.Cmd {
 	}
 
 	if msg.inboxLoaded && msg.inboxRevision == m.inboxRevision {
-		m.inboxErr = msg.inboxErr
+		m.observeInboxLoad(msg.inboxErr)
+
 		if msg.inboxErr == nil {
 			m.inbox = msg.inbox
 		}
 	}
 
-	if msg.workLoaded && msg.workErr == nil {
-		m.work = msg.work
+	if msg.workLoaded {
+		m.observeWorkLoad(msg.workErr)
+
+		if msg.workErr == nil {
+			m.work = msg.work
+		}
 	}
 
 	if msg.tasksLoaded {
-		m.tasksErr = msg.tasksErr
+		m.observeTasksLoad(msg.tasksErr)
+
 		if msg.tasksErr == nil {
 			m.tasks = msg.tasks
 		}
@@ -1310,7 +1327,7 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 		return m.handleCatalogLoadFailure(msg.catalogErr)
 	}
 
-	m.recordCatalogLoadDegradation(msg.catalogErr)
+	m.observeCatalogLoad(msg.catalogErr, tuiLogOutcomeDegradation)
 
 	wasLoading := m.loadingSessions
 	cachedGit := wasLoading && msg.agentGit != nil
@@ -1338,52 +1355,13 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 		commands = append(commands, m.initialLoadFollowups(msg)...)
 	}
 
-	if msg.agentSummaryErr != nil && m.acceptsLoadedAgents(msg) {
-		m.agentSummaryErr = msg.agentSummaryErr
-		m.applyAgentSummaryStatus(msg.agentSummaryErr)
-		logTUIFailure(m.operationContext(), tuiOperationLoadAgentSummaries, msg.agentSummaryErr)
-	}
-
 	return tea.Batch(commands...)
 }
 
-func (m *Model) recordCatalogLoadDegradation(err error) {
-	if err != nil {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadCatalog,
-			m.sessionLoadErr,
-			err,
-			tuiLogOutcomeDegradation,
-		)
-		m.sessionLoadErr = err
-
-		return
-	}
-
-	if m.sessionLoadErr != nil {
-		logTUILoadTransition(
-			m.operationContext(),
-			tuiOperationLoadCatalog,
-			m.sessionLoadErr,
-			nil,
-			tuiLogOutcomeDegradation,
-		)
-		m.sessionLoadErr = nil
-	}
-}
-
 func (m *Model) handleCatalogLoadFailure(catalogErr error) tea.Cmd {
-	logTUILoadTransition(
-		m.operationContext(),
-		tuiOperationLoadCatalog,
-		m.sessionLoadErr,
-		catalogErr,
-		tuiLogOutcomeFailure,
-	)
+	m.observeCatalogLoad(catalogErr, tuiLogOutcomeFailure)
 
 	wasLoading := m.loadingSessions
-	m.sessionLoadErr = catalogErr
 	m.setErrorStatusf("Failed to load sessions: %v", catalogErr)
 	m.loadingSessions = false
 

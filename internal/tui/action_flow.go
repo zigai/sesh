@@ -1,13 +1,16 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 
 	"github.com/zigai/sesh/internal/action"
@@ -41,6 +44,7 @@ type actionResultMsg struct {
 	request pendingAction
 	output  any
 	err     error
+	elapsed time.Duration
 }
 
 func actionOperation(id action.ID) tuiLogOperation {
@@ -340,7 +344,12 @@ func (m *Model) dispatchAction(request pendingAction) func() (tea.Model, tea.Cmd
 
 	input, err := request.entry.BindAny(request.subject, request.values)
 	if err != nil {
-		logTUIFailure(m.operationContext(), actionOperation(descriptor.ID), err)
+		logTUIFailure(
+			m.operationContext(),
+			actionOperation(descriptor.ID),
+			err,
+			actionLogDetails(descriptor.ID, request.subject, 0),
+		)
 		m.setErrorStatusf("%s failed: %v", descriptor.Title, err)
 
 		return func() (tea.Model, tea.Cmd) { return m, nil }
@@ -373,9 +382,15 @@ func (m *Model) dispatchAction(request pendingAction) func() (tea.Model, tea.Cmd
 			}
 			defer m.lifecycle.EndWorker()
 
+			started := time.Now()
 			output, err := action.RunAny(ctx, m.deps.Actions, invocation)
 
-			return actionResultMsg{request: request, output: output, err: err}
+			return actionResultMsg{
+				request: request,
+				output:  output,
+				err:     err,
+				elapsed: time.Since(started),
+			}
 		}
 	}
 }
@@ -384,16 +399,18 @@ func (m *Model) handleActionResult(msg actionResultMsg) (tea.Model, tea.Cmd) {
 	descriptor := msg.request.entry.Describe()
 	operation := actionOperation(descriptor.ID)
 	ctx := m.operationContext()
+	details := actionLogDetails(descriptor.ID, msg.request.subject, msg.elapsed)
 
 	if descriptor.ID == action.SessionDelete.ID {
 		m.finishDeletingSessions(msg.request.subject.Sessions, msg.err == nil)
 	}
 
 	if descriptor.ID == action.SessionMoveWindow.ID && m.tabMove != nil {
-		if msg.err != nil {
-			logTUIFailure(ctx, operation, msg.err)
-		} else {
-			logTUIEvent(ctx, operation, tuiLogOutcomeSuccess)
+		switch {
+		case msg.err == nil:
+			logTUIEvent(ctx, operation, tuiLogOutcomeSuccess, details)
+		case !outcomeLogged(msg.err):
+			logTUIFailure(ctx, operation, msg.err, details)
 		}
 
 		cmd := m.finishTabMove(msg)
@@ -406,11 +423,9 @@ func (m *Model) handleActionResult(msg actionResultMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 
-		if !outcomeLogged(msg.err) {
-			logTUIFailure(ctx, operation, msg.err)
-		}
-
 		code := action.CodeOf(msg.err)
+		logActionFailure(ctx, operation, code, msg.err, details)
+
 		if code == action.CodePartial {
 			m.statusMessage = fmt.Sprintf("%s incomplete: %v", descriptor.Title, msg.err)
 			m.statusLevel = statusDegraded
@@ -431,7 +446,7 @@ func (m *Model) handleActionResult(msg actionResultMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	logTUIEvent(ctx, operation, tuiLogOutcomeSuccess)
+	logTUIEvent(ctx, operation, tuiLogOutcomeSuccess, details)
 	m.clearStatus()
 
 	cmd := m.followAction(msg)
@@ -500,6 +515,57 @@ func (m *Model) recordActionState(update func(*session.State)) {
 	if err := m.updateState(m.operationContext(), update); err != nil {
 		logTUIFailure(m.operationContext(), tuiOperationSaveState, err)
 		m.setErrorStatusf("Failed to save state: %v", err)
+	}
+}
+
+func logActionFailure(
+	ctx context.Context,
+	operation tuiLogOperation,
+	code action.Code,
+	err error,
+	details func(*zerolog.Event),
+) {
+	switch {
+	case outcomeLogged(err):
+	case code == action.CodePartial:
+		logTUIDegradation(ctx, operation, err, details)
+	default:
+		logTUIFailure(ctx, operation, err, details)
+	}
+}
+
+func actionLogDetails(
+	id action.ID,
+	subject action.Subject,
+	elapsed time.Duration,
+) func(*zerolog.Event) {
+	return func(event *zerolog.Event) {
+		event.Str("action", string(id))
+
+		if subject.At.Connection != "" {
+			event.Str("connection_id", subject.At.Connection)
+		}
+
+		if len(subject.Sessions) > 0 {
+			names := make([]string, 0, len(subject.Sessions))
+			for _, target := range subject.Sessions {
+				names = append(names, target.Name)
+			}
+
+			event.Strs("sessions", names)
+		}
+
+		if subject.Pane != "" {
+			event.Str("pane_id", subject.Pane)
+		}
+
+		if subject.Task != "" {
+			event.Str("task_id", subject.Task)
+		}
+
+		if elapsed > 0 {
+			event.Int64("duration_ms", elapsed.Milliseconds())
+		}
 	}
 }
 

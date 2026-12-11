@@ -4,9 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 
+	"github.com/samber/oops"
 	"golang.org/x/sys/unix"
 
 	"github.com/zigai/sesh/internal/config"
@@ -49,7 +49,7 @@ func readResourceCache(path string) providers.ResourceSample {
 func writeResourceCache(path string, sample providers.ResourceSample) error {
 	data, err := json.Marshal(resourceCacheFile{Version: 1, Sample: sample})
 	if err != nil {
-		return fmt.Errorf("encode resource cache: %w", err)
+		return oops.In("tui").Code("resource_cache_failed").With("operation", "encode").Wrap(err)
 	}
 
 	if len(data) > maxResourceCacheBytes {
@@ -58,29 +58,44 @@ func writeResourceCache(path string, sample providers.ResourceSample) error {
 
 	dir, err := privatefs.Ensure(filepath.Dir(path))
 	if err != nil {
-		return fmt.Errorf("create resource cache directory: %w", err)
+		return oops.In("tui").
+			Code("resource_cache_failed").
+			With("operation", "create_directory").
+			Wrap(err)
 	}
 
 	name := ".resource-" + rand.Text() + ".tmp"
 
 	file, createErr := dir.File(name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL)
 	if createErr != nil {
-		return errors.Join(createErr, dir.Close())
+		return oops.In("tui").
+			Code("resource_cache_failed").
+			With("operation", "create_temp_file").
+			Wrap(errors.Join(createErr, dir.Close()))
 	}
 
 	_, writeErr := file.Write(data)
 
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
-		return errors.Join(err, dir.Remove(name), dir.Close())
+		return oops.In("tui").
+			Code("resource_cache_failed").
+			With("operation", "save").
+			Wrap(errors.Join(err, dir.Remove(name), dir.Close()))
 	}
 
 	if err := dir.Rename(name, dir, filepath.Base(path)); err != nil {
-		return errors.Join(err, dir.Remove(name), dir.Close())
+		return oops.In("tui").
+			Code("resource_cache_failed").
+			With("operation", "save").
+			Wrap(errors.Join(err, dir.Remove(name), dir.Close()))
 	}
 
 	if err := dir.Close(); err != nil {
-		return fmt.Errorf("close resource cache directory: %w", err)
+		return oops.In("tui").
+			Code("resource_cache_failed").
+			With("operation", "close_directory").
+			Wrap(err)
 	}
 
 	return nil

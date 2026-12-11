@@ -190,17 +190,19 @@ func (m *Model) refreshPathSuggestions() {
 		m.pathInput.Value(),
 		cwd,
 	)
-	if err != nil {
-		if !errors.Is(err, session.ErrDirectoryLimit) {
-			logTUIFailure(m.operationContext(), tuiOperationResolveWorkingDirectory, err)
-		}
 
-		m.pathSuggestions = suggestions
-		m.pathSuggestionIndex = 0
-		m.scrollPathSuggestions()
-
-		return
+	failure := err
+	if errors.Is(err, session.ErrDirectoryLimit) {
+		failure = nil
 	}
+
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.pathSuggestions,
+		tuiOperationSuggestPaths,
+		failure,
+		tuiLogOutcomeDegradation,
+	)
 
 	m.pathSuggestions = suggestions
 	m.pathSuggestionIndex = 0

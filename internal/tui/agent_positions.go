@@ -16,6 +16,7 @@ type agentPositionTickMsg struct{}
 type agentPositionsMsg struct {
 	panes []PaneLocation
 	ready bool
+	err   error
 }
 
 func (m *Model) agentPositionTickCommand() tea.Cmd {
@@ -50,11 +51,19 @@ func (m *Model) loadAgentPositionsCommand() tea.Cmd {
 
 		locations, err := panes.TmuxPaneLocations(ctx)
 
-		return agentPositionsMsg{panes: locations, ready: err == nil}
+		return agentPositionsMsg{panes: locations, ready: err == nil, err: err}
 	}
 }
 
 func (m *Model) applyAgentPositions(msg agentPositionsMsg) {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.paneLocations,
+		tuiOperationLoadPaneLocations,
+		msg.err,
+		tuiLogOutcomeDegradation,
+	)
+
 	if !msg.ready {
 		return
 	}

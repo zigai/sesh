@@ -161,7 +161,7 @@ func TestProviderLoadsOutsideTheTickLoopDoNotAddTicks(t *testing.T) {
 	}
 }
 
-func TestGHFailuresLogOncePerCauseWithGHMessage(t *testing.T) {
+func TestGHFailuresLogOncePerCauseWithoutGHStderr(t *testing.T) {
 	gh := installFakeGH(t)
 	gh.fail(t, true)
 
@@ -187,8 +187,8 @@ func TestGHFailuresLogOncePerCauseWithGHMessage(t *testing.T) {
 		t.Fatalf("failure records = %d, want one:\n%s", got, text)
 	}
 
-	if !strings.Contains(text, "API rate limit exceeded") {
-		t.Fatalf("failure record lacks gh's message:\n%s", text)
+	if strings.Contains(text, "API rate limit exceeded") {
+		t.Fatalf("failure record contains gh's stderr:\n%s", text)
 	}
 
 	if got := strings.Count(text, "tui provider recovered"); got != 1 {

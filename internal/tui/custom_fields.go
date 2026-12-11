@@ -36,6 +36,7 @@ type customFieldCell struct {
 	changeKey string
 	text      string
 	state     layout.State
+	runs      logging.Episode
 }
 
 type customFieldState struct {
@@ -44,6 +45,7 @@ type customFieldState struct {
 	cache       map[string]map[string]fields.CacheEntry
 	unsaved     map[string]map[string]fields.CacheEntry
 	writeErrors map[string]error
+	writes      map[string]*logging.Episode
 	ticking     map[string]bool
 	requests    uint64
 	dirty       bool
@@ -99,6 +101,7 @@ func newCustomFieldState(
 		cache:       make(map[string]map[string]fields.CacheEntry),
 		unsaved:     make(map[string]map[string]fields.CacheEntry),
 		writeErrors: make(map[string]error),
+		writes:      make(map[string]*logging.Episode),
 		ticking:     make(map[string]bool),
 		requests:    0,
 		dirty:       false,
@@ -183,6 +186,7 @@ func (m *Model) seededCustomFieldCell(target customFieldTarget) *customFieldCell
 		changeKey: "",
 		text:      "",
 		state:     layout.Pending,
+		runs:      logging.Episode{},
 	}
 
 	if entry, ok := m.customFields.cache[target.key.field][target.key.row]; ok &&
@@ -241,11 +245,11 @@ func (m *Model) handleCustomFieldResult(msg customFieldResultMsg) {
 
 	cancelCustomFieldRun(cell)
 
-	if msg.result.Failed() {
-		if !errors.Is(msg.result.Err, context.Canceled) {
-			logCustomFieldFailure(m.operationContext(), msg.result)
-		}
+	if !errors.Is(msg.result.Err, context.Canceled) && cell.runs.Observe(msg.result.Err) {
+		logCustomFieldEpisode(m.operationContext(), msg.key, msg.result)
+	}
 
+	if msg.result.Failed() {
 		cell.state = layout.Pending
 
 		return
@@ -294,22 +298,30 @@ func (m *Model) saveCustomFieldCache(ctx context.Context, name string) {
 		return
 	}
 
-	if err := fields.MergeCache(ctx, fields.CachePath(name), updates); err != nil {
-		if m.customFields.writeErrors[name] == nil {
-			zerolog.Ctx(ctx).Error().
-				Str("component", "tui").
-				Str("operation", "custom_field_cache_write").
-				Str("status", "failed").
-				Str("reason", "cache_write_failed").
-				Str("field", name).
-				Func(logging.Cause(err)).
-				Msg("custom field cache write failed")
-		}
+	episode := m.customFields.writes[name]
+	if episode == nil {
+		episode = &logging.Episode{}
+		m.customFields.writes[name] = episode
+	}
 
-		m.customFields.writeErrors[name] = oops.In("tui").
+	err := fields.MergeCache(ctx, fields.CachePath(name), updates)
+	if err != nil {
+		err = oops.In("tui").
 			Code("custom_field_cache_write_failed").
-			With("operation", "custom_field_cache_write").
+			With("operation", "custom_field_cache_write", "field", name).
 			Wrap(err)
+	}
+
+	observeCacheWrite(
+		ctx,
+		episode,
+		"custom_field",
+		cacheWrite{attempted: true, err: err},
+		func(event *zerolog.Event) { event.Str("field", name) },
+	)
+
+	if err != nil {
+		m.customFields.writeErrors[name] = err
 
 		return
 	}
@@ -511,12 +523,28 @@ func (v sessionFormatValues) resolveCustomCell(field string) (string, layout.Sta
 	return text, cell.state
 }
 
-func logCustomFieldFailure(ctx context.Context, result fields.Result) {
-	zerolog.Ctx(ctx).Error().
+func logCustomFieldEpisode(ctx context.Context, key customFieldKey, result fields.Result) {
+	logger := zerolog.Ctx(ctx)
+
+	if !result.Failed() {
+		logger.Info().
+			Str("component", "tui").
+			Str("operation", string(tuiOperationCustomFieldRun)).
+			Str("status", "recovered").
+			Str("field", key.field).
+			Str("row", key.row).
+			Msg("custom field command recovered")
+
+		return
+	}
+
+	logger.Warn().
 		Str("component", "tui").
 		Str("operation", string(tuiOperationCustomFieldRun)).
 		Str("status", "failed").
 		Str("reason", "command_failed").
+		Str("field", key.field).
+		Str("row", key.row).
 		Int("exit_code", result.ExitCode).
 		Func(logging.Cause(result.Err)).
 		Msg("custom field command failed")

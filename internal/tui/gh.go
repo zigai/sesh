@@ -21,7 +21,6 @@ const (
 	ghCommandBudget = 3 * time.Second
 	ghScanBudget    = 5 * time.Second
 	ghOutputLimit   = 64 * 1024
-	ghStderrLimit   = 2048
 )
 
 type ghTickMsg struct{}
@@ -69,8 +68,7 @@ type ghCheck struct {
 }
 
 type ghCommandError struct {
-	err    error
-	detail string
+	err error
 }
 
 type ghQuery func(context.Context, ghTarget, time.Time) (ghEntry, error)
@@ -191,6 +189,8 @@ func scanGHWithQuery(
 	available bool,
 	query ghQuery,
 ) (map[ghKey]ghEntry, providers.Rows, ghScanOutcome) {
+	parentCtx := ctx
+
 	ctx, cancel := context.WithTimeout(ctx, ghScanBudget)
 	defer cancel()
 
@@ -201,7 +201,8 @@ func scanGHWithQuery(
 
 	observed := func(ctx context.Context, target ghTarget, at time.Time) ghEntry {
 		entry, err := query(ctx, target, at)
-		if ctx.Err() == nil {
+
+		if parentCtx.Err() == nil {
 			outcome.queried = true
 			if outcome.failure == nil {
 				outcome.failure = err
@@ -307,10 +308,7 @@ func queryGH(
 	)
 	command.WaitDelay = gitWaitDelay
 	output := &boundedBuffer{data: nil, limit: ghOutputLimit}
-	stderr := &boundedBuffer{data: nil, limit: ghStderrLimit}
-
 	command.Stdout = output
-	command.Stderr = stderr
 
 	if err := command.Run(); err != nil {
 		entry.pr.State, entry.ci.State = layout.Pending, layout.Pending
@@ -322,7 +320,7 @@ func queryGH(
 		return entry, ghFailure(
 			"gh_failed",
 			target,
-			&ghCommandError{err: err, detail: lastLine(stderr.String())},
+			&ghCommandError{err: err},
 		)
 	}
 
@@ -352,27 +350,11 @@ func ghFailure(code string, target ghTarget, err error) error {
 }
 
 func (e *ghCommandError) Error() string {
-	if e.detail == "" {
-		return "gh pr list failed: " + e.err.Error()
-	}
-
-	return "gh pr list failed: " + e.detail
+	return "gh pr list failed: " + e.err.Error()
 }
 
 func (e *ghCommandError) Unwrap() error {
 	return e.err
-}
-
-func lastLine(text string) string {
-	line := ""
-
-	for candidate := range strings.Lines(text) {
-		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
-			line = trimmed
-		}
-	}
-
-	return line
 }
 
 func classifyGHChecks(checks []ghCheck) layout.Cell {

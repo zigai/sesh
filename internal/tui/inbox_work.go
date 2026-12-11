@@ -32,6 +32,7 @@ var (
 
 type workSyncMsg struct {
 	changed bool
+	err     error
 }
 
 type remoteResume struct {
@@ -423,8 +424,24 @@ func (m *Model) syncWorkCommand() tea.Cmd {
 
 		changed, err := source.SyncWork(ctx)
 
-		return workSyncMsg{changed: changed && err == nil}
+		return workSyncMsg{changed: changed && err == nil, err: err}
 	}
+}
+
+func (m *Model) handleWorkSync(msg workSyncMsg) tea.Cmd {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.syncWork,
+		tuiOperationSyncWork,
+		msg.err,
+		tuiLogOutcomeDegradation,
+	)
+
+	if !msg.changed {
+		return nil
+	}
+
+	return m.refreshSessions()
 }
 
 func linkedPRs(recorded work.Item) string {

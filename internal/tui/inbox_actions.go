@@ -12,10 +12,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/rs/zerolog"
 
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/inbox"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/task"
 )
@@ -551,7 +553,19 @@ func startOpener(ctx context.Context, directory string, program string, args ...
 		return fmt.Errorf("start opener: %w", err)
 	}
 
-	go func() { _ = command.Wait() }()
+	logger := zerolog.Ctx(ctx)
+
+	go func() {
+		if err := command.Wait(); err != nil {
+			logger.Warn().
+				Str("component", "tui").
+				Str("operation", string(tuiOperationOpen)).
+				Str("status", "failed").
+				Str("program", program).
+				Func(logging.Cause(err)).
+				Msg("tui opener exited with an error")
+		}
+	}()
 
 	return nil
 }

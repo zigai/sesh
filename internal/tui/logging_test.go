@@ -212,8 +212,9 @@ func TestCustomFieldCacheFailureIsRetainedAndCloseFlushesAcceptedValue(t *testin
 		t.Fatalf("accepted value after close flush = %#v, %v", entries, err)
 	}
 
-	if len(loggingTestRecords(t, &logs)) != 1 {
-		t.Fatalf("successful flush logged another failure: %s", logs.String())
+	records = loggingTestRecords(t, &logs)
+	if len(records) != 2 || records[1]["status"] != "recovered" {
+		t.Fatalf("successful flush logs = %#v, want one recovery after the failure", records)
 	}
 }
 

@@ -49,6 +49,7 @@ type taskRunTickMsg struct{}
 
 type taskSyncMsg struct {
 	changed bool
+	err     error
 }
 
 type inboxItemKind uint8
@@ -639,7 +640,7 @@ func (m *Model) syncTasksCommand() tea.Cmd {
 
 		changed, err := source.SyncTasks(ctx, titles)
 
-		return taskSyncMsg{changed: changed && err == nil}
+		return taskSyncMsg{changed: changed && err == nil, err: err}
 	}
 }
 
@@ -663,6 +664,14 @@ func (m *Model) taskRunInProgress() bool {
 }
 
 func (m *Model) handleTaskSync(msg taskSyncMsg) tea.Cmd {
+	observeTUIEpisode(
+		m.operationContext(),
+		&m.episodes.syncTasks,
+		tuiOperationSyncTasks,
+		msg.err,
+		tuiLogOutcomeDegradation,
+	)
+
 	if !msg.changed {
 		return nil
 	}
