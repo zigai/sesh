@@ -36,7 +36,8 @@ type customFieldCell struct {
 	changeKey string
 	text      string
 	state     layout.State
-	runs      logging.Episode
+	err       error
+	exitCode  int
 }
 
 type customFieldState struct {
@@ -45,6 +46,7 @@ type customFieldState struct {
 	cache       map[string]map[string]fields.CacheEntry
 	unsaved     map[string]map[string]fields.CacheEntry
 	writeErrors map[string]error
+	runs        map[string]*logging.Episode
 	writes      map[string]*logging.Episode
 	ticking     map[string]bool
 	requests    uint64
@@ -101,6 +103,7 @@ func newCustomFieldState(
 		cache:       make(map[string]map[string]fields.CacheEntry),
 		unsaved:     make(map[string]map[string]fields.CacheEntry),
 		writeErrors: make(map[string]error),
+		runs:        make(map[string]*logging.Episode),
 		writes:      make(map[string]*logging.Episode),
 		ticking:     make(map[string]bool),
 		requests:    0,
@@ -186,7 +189,8 @@ func (m *Model) seededCustomFieldCell(target customFieldTarget) *customFieldCell
 		changeKey: "",
 		text:      "",
 		state:     layout.Pending,
-		runs:      logging.Episode{},
+		err:       nil,
+		exitCode:  0,
 	}
 
 	if entry, ok := m.customFields.cache[target.key.field][target.key.row]; ok &&
@@ -245,8 +249,10 @@ func (m *Model) handleCustomFieldResult(msg customFieldResultMsg) {
 
 	cancelCustomFieldRun(cell)
 
-	if !errors.Is(msg.result.Err, context.Canceled) && cell.runs.Observe(msg.result.Err) {
-		logCustomFieldEpisode(m.operationContext(), msg.key, msg.result)
+	if !errors.Is(msg.result.Err, context.Canceled) {
+		cell.err = msg.result.Err
+		cell.exitCode = msg.result.ExitCode
+		m.observeCustomFieldRun(msg.key, msg.result)
 	}
 
 	if msg.result.Failed() {
@@ -521,6 +527,56 @@ func (v sessionFormatValues) resolveCustomCell(field string) (string, layout.Sta
 	}
 
 	return text, cell.state
+}
+
+func (m *Model) observeCustomFieldRun(key customFieldKey, result fields.Result) {
+	episode := m.customFields.runs[key.field]
+	if episode == nil {
+		episode = &logging.Episode{}
+		m.customFields.runs[key.field] = episode
+	}
+
+	failingKey, exitCode, failingErr := m.firstFailingCustomFieldCell(key.field)
+	if !episode.Observe(failingErr) {
+		return
+	}
+
+	if failingErr == nil {
+		logCustomFieldEpisode(m.operationContext(), key, result)
+
+		return
+	}
+
+	logCustomFieldEpisode(m.operationContext(), failingKey, fields.Result{
+		Text:     "",
+		ExitCode: exitCode,
+		Stderr:   "",
+		Err:      failingErr,
+	})
+}
+
+func (m *Model) firstFailingCustomFieldCell(field string) (customFieldKey, int, error) {
+	var (
+		found    bool
+		firstKey customFieldKey
+		firstErr error
+		exitCode int
+	)
+
+	for key, cell := range m.customFields.cells {
+		if key.field != field || cell.err == nil {
+			continue
+		}
+
+		if !found || key.row < firstKey.row {
+			found = true
+			firstKey = key
+			firstErr = cell.err
+			exitCode = cell.exitCode
+		}
+	}
+
+	return firstKey, exitCode, firstErr
 }
 
 func logCustomFieldEpisode(ctx context.Context, key customFieldKey, result fields.Result) {

@@ -794,3 +794,54 @@ func TestCloseFlushesCacheAfterCallerCancellation(t *testing.T) {
 		t.Fatalf("cache after canceled close = %#v, %v", entries, err)
 	}
 }
+
+func TestCustomFieldRunLoggingDeduplicatesAcrossRowsAndMixedOutcomes(t *testing.T) {
+	failAlpha := filepath.Join(t.TempDir(), "fail-alpha")
+	failBeta := filepath.Join(t.TempDir(), "fail-beta")
+
+	if err := os.WriteFile(failAlpha, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(failBeta, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	command := shellFieldCommand(
+		`if [ "$SESH_SESSION" = alpha ] && [ -e ` + failAlpha + ` ]; then exit 2; fi; ` +
+			`if [ "$SESH_SESSION" = beta ] && [ -e ` + failBeta + ` ]; then exit 2; fi; ` +
+			`printf ok`,
+	)
+	command.Refresh = "1ms"
+
+	var output bytes.Buffer
+
+	model := customFieldTestModel(t, "{session_name} {custom.probe}", config.FieldCommands{
+		"probe": command,
+	})
+	model.logger = zerolog.New(&output)
+
+	rows := []session.Session{liveTestSession("$1", "alpha"), liveTestSession("$2", "beta")}
+	model.SetInitialSessions(rows)
+	runCustomFieldCommands(t, model, model.syncCustomFields())
+
+	if err := os.Remove(failBeta); err != nil {
+		t.Fatal(err)
+	}
+
+	_, next := model.Update(customFieldTickMsg{field: "probe"})
+	runCustomFieldCommandsSkippingTicks(t, model, next)
+
+	if err := os.Remove(failAlpha); err != nil {
+		t.Fatal(err)
+	}
+
+	_, next = model.Update(customFieldTickMsg{field: "probe"})
+	runCustomFieldCommandsSkippingTicks(t, model, next)
+
+	records := loggingTestRecords(t, &output)
+	if len(records) != 2 || records[0]["status"] != "failed" ||
+		records[1]["status"] != "recovered" {
+		t.Fatalf("custom_field_run logs = %#v, want [failed recovered]", records)
+	}
+}
