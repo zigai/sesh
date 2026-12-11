@@ -24,15 +24,15 @@ const (
 	lockRetryInterval     time.Duration = 5 * time.Millisecond
 )
 
-type rotationPolicy struct {
-	maxBytes    int64
-	backupCount int
+type RotationPolicy struct {
+	MaxBytes    int64
+	BackupCount int
 }
 
 type rotationState struct {
 	path        string
 	baseName    string
-	policy      rotationPolicy
+	policy      RotationPolicy
 	preOpenHook func(parentDir *os.File, baseName string)
 }
 
@@ -43,10 +43,10 @@ type rollbackSinkFile interface {
 	Truncate(size int64) error
 }
 
-func defaultRotationPolicy() rotationPolicy {
-	return rotationPolicy{
-		maxBytes:    defaultMaxLogBytes,
-		backupCount: defaultLogBackupCount,
+func DefaultRotationPolicy() RotationPolicy {
+	return RotationPolicy{
+		MaxBytes:    defaultMaxLogBytes,
+		BackupCount: defaultLogBackupCount,
 	}
 }
 
@@ -54,10 +54,10 @@ func newRotatingSink(
 	file *os.File,
 	path string, baseName string,
 	parentDir *os.File,
-	policy rotationPolicy,
+	policy RotationPolicy,
 ) *Sink {
 	sink := newSink(file)
-	if policy.maxBytes > 0 {
+	if policy.MaxBytes > 0 {
 		sink.path = path
 		sink.baseName = baseName
 		sink.parentDir = parentDir
@@ -182,31 +182,31 @@ func handleLockRetry(ctx context.Context, deadline time.Time) error {
 	}
 }
 
-func (s *Sink) syncActiveFileLocked(currentFile *os.File) (*os.File, error) {
-	if s.parentDir == nil || s.baseName == "" {
-		return currentFile, nil
-	}
-
-	parentFd := int(s.parentDir.Fd())
-
+// syncActiveFileLocked returns the file at the log path and its size, reopening it when the path
+// was rotated or removed by another process.
+func (s *Sink) syncActiveFileLocked(currentFile *os.File) (*os.File, int64, error) {
 	currentInfo, statErr := currentFile.Stat()
 	if statErr != nil {
-		return currentFile, wrapErr(statErr, "log_open_failed", "inspect current log file")
+		return currentFile, 0, wrapErr(statErr, "log_open_failed", "inspect current log file")
+	}
+
+	if s.parentDir == nil || s.baseName == "" {
+		return currentFile, currentInfo.Size(), nil
 	}
 
 	var pathStat unix.Stat_t
 
-	statErr = unix.Fstatat(parentFd, s.baseName, &pathStat, unix.AT_SYMLINK_NOFOLLOW)
+	statErr = unix.Fstatat(int(s.parentDir.Fd()), s.baseName, &pathStat, unix.AT_SYMLINK_NOFOLLOW)
 	if statErr != nil {
 		if errors.Is(statErr, unix.ENOENT) {
-			return s.recreateActiveLog(currentFile)
+			return activeFileSize(s.recreateActiveLog(currentFile))
 		}
 
-		return currentFile, wrapErr(statErr, "log_open_failed", "inspect active log path")
+		return currentFile, 0, wrapErr(statErr, "log_open_failed", "inspect active log path")
 	}
 
 	if pathStat.Mode&unix.S_IFMT != unix.S_IFREG {
-		return currentFile, wrapErr(
+		return currentFile, 0, wrapErr(
 			ErrLogPathNotRegular,
 			"log_path_not_regular",
 			"inspect active log path",
@@ -214,10 +214,23 @@ func (s *Sink) syncActiveFileLocked(currentFile *os.File) (*os.File, error) {
 	}
 
 	if !sameInode(currentInfo, &pathStat) {
-		return s.reopenActiveLog(currentFile, &pathStat)
+		return activeFileSize(s.reopenActiveLog(currentFile, &pathStat))
 	}
 
-	return currentFile, nil
+	return currentFile, currentInfo.Size(), nil
+}
+
+func activeFileSize(file *os.File, err error) (*os.File, int64, error) {
+	if err != nil {
+		return file, 0, err
+	}
+
+	info, statErr := file.Stat()
+	if statErr != nil {
+		return file, 0, wrapErr(statErr, "log_open_failed", "inspect reopened log file")
+	}
+
+	return file, info.Size(), nil
 }
 
 func sameInode(fi fs.FileInfo, stat *unix.Stat_t) bool {
@@ -454,6 +467,12 @@ func writeEventWithRollback(file sinkFile, event []byte) (int, error) {
 		return 0, wrapErr(err, "log_write_failed", "inspect log file before write")
 	}
 
+	return writeEventFromSize(recoverable, info.Size(), event)
+}
+
+// writeEventFromSize appends event to a file whose size before the write is size, and truncates it
+// back to size when only part of the event was written.
+func writeEventFromSize(file rollbackSinkFile, size int64, event []byte) (int, error) {
 	n, writeErr := file.Write(event)
 	if n == len(event) {
 		if writeErr != nil {
@@ -467,14 +486,14 @@ func writeEventWithRollback(file sinkFile, event []byte) (int, error) {
 		writeErr = io.ErrShortWrite
 	}
 
-	if err := recoverable.Truncate(info.Size()); err != nil {
+	if err := file.Truncate(size); err != nil {
 		return n, errors.Join(
 			writeErr,
 			wrapErr(err, "log_write_failed", "restore log file after partial write"),
 		)
 	}
 
-	if _, err := recoverable.Seek(0, io.SeekEnd); err != nil {
+	if _, err := file.Seek(0, io.SeekEnd); err != nil {
 		return n, errors.Join(
 			writeErr,
 			wrapErr(err, "log_write_failed", "restore log file position after partial write"),
@@ -484,19 +503,23 @@ func writeEventWithRollback(file sinkFile, event []byte) (int, error) {
 	return n, writeErr
 }
 
-func (s *Sink) writeEvent(event []byte) (int, error) {
+// writeEvent reports whether the whole event reached the log file. A rotation or unlock failure
+// can come with a written event.
+func (s *Sink) writeEvent(event []byte) (bool, error) {
 	if s.rotation == nil {
-		n, err := writeEventWithRollback(s.file, event)
+		n, writeErr := writeEventWithRollback(s.file, event)
+
+		written, err := eventWritten(event, n, writeErr)
 		if err != nil {
-			return n, wrapErr(err, "log_write_failed", "write unrotated log event")
+			return written, wrapErr(err, "log_write_failed", "write unrotated log event")
 		}
 
-		return n, nil
+		return written, nil
 	}
 
 	file, ok := s.file.(*os.File)
 	if !ok {
-		return 0, wrapErr(ErrRotatingSinkNoFile, "log_write_failed", "write event")
+		return false, wrapErr(ErrRotatingSinkNoFile, "log_write_failed", "write event")
 	}
 
 	lockTarget := file
@@ -505,36 +528,44 @@ func (s *Sink) writeEvent(event []byte) (int, error) {
 	}
 
 	if err := setLogFileLock(lockTarget, unix.LOCK_EX); err != nil {
-		return 0, err
+		return false, err
 	}
 
-	activeFile, syncErr := s.syncActiveFileLocked(file)
+	activeFile, size, syncErr := s.syncActiveFileLocked(file)
 	if syncErr != nil {
 		unlockErr := setLogFileLock(lockTarget, unix.LOCK_UN)
 
-		return 0, errors.Join(syncErr, unlockErr)
+		return false, errors.Join(syncErr, unlockErr)
 	}
 
 	file = activeFile
 
-	newFile, rotationErr := rotateLogIfNeeded(file, s.rotation, s.parentDir, int64(len(event)))
+	newFile, size, rotationErr := rotateLogIfNeeded(
+		file,
+		size,
+		s.rotation,
+		s.parentDir,
+		int64(len(event)),
+	)
 	if rotationErr != nil {
 		return s.handleRotationFailure(file, newFile, rotationErr, lockTarget, event)
 	}
 
-	if newFile != nil && newFile != file {
+	if newFile != file {
 		file = newFile
 		s.file = newFile
 	}
 
-	n, writeErr := writeEventWithRollback(file, event)
+	n, writeErr := writeEventFromSize(file, size, event)
+
+	written, writeErr := eventWritten(event, n, writeErr)
 	if writeErr != nil {
 		writeErr = wrapErr(writeErr, "log_write_failed", "write rotated log event")
 	}
 
 	unlockErr := setLogFileLock(lockTarget, unix.LOCK_UN)
 
-	return n, errors.Join(writeErr, unlockErr)
+	return written, errors.Join(writeErr, unlockErr)
 }
 
 func (s *Sink) handleRotationFailure(
@@ -542,11 +573,11 @@ func (s *Sink) handleRotationFailure(
 	rotationErr error,
 	lockTarget *os.File,
 	event []byte,
-) (int, error) {
+) (bool, error) {
 	if newFile == nil {
 		unlockErr := setLogFileLock(lockTarget, unix.LOCK_UN)
 
-		return 0, errors.Join(rotationErr, unlockErr)
+		return false, errors.Join(rotationErr, unlockErr)
 	}
 
 	if newFile != file {
@@ -555,32 +586,47 @@ func (s *Sink) handleRotationFailure(
 	}
 
 	n, writeErr := writeEventWithRollback(file, event)
+
+	written, writeErr := eventWritten(event, n, writeErr)
 	if writeErr != nil {
 		writeErr = wrapErr(writeErr, "log_write_failed", "write rotated log event")
 	}
 
 	unlockErr := setLogFileLock(lockTarget, unix.LOCK_UN)
 
-	return n, errors.Join(rotationErr, writeErr, unlockErr)
+	return written, errors.Join(rotationErr, writeErr, unlockErr)
+}
+
+func eventWritten(event []byte, n int, writeErr error) (bool, error) {
+	if writeErr != nil {
+		return false, writeErr
+	}
+
+	if n != len(event) {
+		return false, io.ErrShortWrite
+	}
+
+	return true, nil
 }
 
 func rotateLogIfNeeded(
 	file *os.File,
+	size int64,
 	state *rotationState,
 	parentDir *os.File,
 	eventBytes int64,
-) (*os.File, error) {
-	info, err := file.Stat()
+) (*os.File, int64, error) {
+	if size == 0 ||
+		(eventBytes <= state.policy.MaxBytes && size <= state.policy.MaxBytes-eventBytes) {
+		return file, size, nil
+	}
+
+	rotated, err := rotateLog(file, state, parentDir)
 	if err != nil {
-		return file, wrapErr(err, "log_rotation_failed", "inspect log file for rotation")
+		return rotated, 0, err
 	}
 
-	if info.Size() == 0 ||
-		(eventBytes <= state.policy.maxBytes && info.Size() <= state.policy.maxBytes-eventBytes) {
-		return file, nil
-	}
-
-	return rotateLog(file, state, parentDir)
+	return activeFileSize(rotated, nil)
 }
 
 func cleanStaleRotationTemp(parentFile *os.File, baseName string) error {
@@ -606,11 +652,7 @@ func cleanStaleRotationTemp(parentFile *os.File, baseName string) error {
 		)
 	}
 
-	if err := unix.Unlinkat(parentFd, tempName, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return wrapErr(err, "log_rotation_failed", "remove stale rotation temporary file")
-	}
-
-	return nil
+	return unlinkRotationTemp(parentFd, tempName)
 }
 
 func rotateLog(file *os.File, state *rotationState, parentDir *os.File) (*os.File, error) {
@@ -618,14 +660,14 @@ func rotateLog(file *os.File, state *rotationState, parentDir *os.File) (*os.Fil
 		return file, err
 	}
 
-	if state.policy.backupCount <= 0 {
-		return truncateActiveLog(file)
+	if state.policy.BackupCount <= 0 {
+		return replaceActiveLog(file, state, parentDir)
 	}
 
 	if err := shiftRotationBackups(
 		parentDir,
 		state.baseName,
-		state.policy.backupCount,
+		state.policy.BackupCount,
 	); err != nil {
 		return file, err
 	}
@@ -669,16 +711,56 @@ func rotateLog(file *os.File, state *rotationState, parentDir *os.File) (*os.Fil
 	return newFile, nil
 }
 
-func truncateActiveLog(file *os.File) (*os.File, error) {
-	if err := file.Truncate(0); err != nil {
-		return file, wrapErr(err, "log_rotation_failed", "truncate active log after rotation")
+// replaceActiveLog swaps a fresh empty file in at the active log path, so followers holding the old
+// file see a new inode instead of an in-place truncation they could miss.
+func replaceActiveLog(file *os.File, state *rotationState, parentDir *os.File) (*os.File, error) {
+	parentFd := int(parentDir.Fd())
+	tempName := state.baseName + ".rotate.tmp"
+
+	fd, err := unix.Openat(
+		parentFd,
+		tempName,
+		unix.O_CREAT|unix.O_EXCL|unix.O_APPEND|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK,
+		uint32(logFileMode),
+	)
+	if err != nil {
+		if errors.Is(err, unix.ELOOP) {
+			return file, wrapErr(
+				ErrRotationPathNotRegular,
+				"log_path_not_regular",
+				"create replacement active log",
+			)
+		}
+
+		return file, wrapErr(err, "log_rotation_failed", "create replacement active log")
 	}
 
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return file, wrapErr(err, "log_rotation_failed", "seek to start after rotation")
+	newFile, err := configureActiveFD(fd, state.path)
+	if err != nil {
+		return file, errors.Join(err, unlinkRotationTemp(parentFd, tempName))
 	}
 
-	return file, nil
+	if err := unix.Renameat(parentFd, tempName, parentFd, state.baseName); err != nil {
+		return file, errors.Join(
+			wrapErr(err, "log_rotation_failed", "replace active log"),
+			newFile.Close(),
+			unlinkRotationTemp(parentFd, tempName),
+		)
+	}
+
+	if err := file.Close(); err != nil {
+		return newFile, wrapErr(err, "log_close_failed", "close replaced active log")
+	}
+
+	return newFile, nil
+}
+
+func unlinkRotationTemp(parentFd int, tempName string) error {
+	if err := unix.Unlinkat(parentFd, tempName, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return wrapErr(err, "log_rotation_failed", "remove rotation temporary file")
+	}
+
+	return nil
 }
 
 func shiftRotationBackups(parentDir *os.File, baseName string, backupCount int) error {
@@ -732,6 +814,7 @@ func shiftRotationBackups(parentDir *os.File, baseName string, backupCount int) 
 	return nil
 }
 
+// removeRegularRotationFile removes name when it exists.
 func removeRegularRotationFile(parentDir *os.File, name string) error {
 	parentFd := int(parentDir.Fd())
 

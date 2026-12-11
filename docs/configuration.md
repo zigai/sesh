@@ -75,7 +75,9 @@ table = "prefix"
 - `default_session_path_suggestion` `(string: "~/Projects/{session}")` - Initial directory for a new session. `{session}` becomes the session name. The picker creates the directory if it is missing.
 - `shortcut_style` `(string: "none")` - Where session keys are shown: `none`, `indent` (left of each row), or `right`.
 - `session_key_action` `(string: "focus")` - What a session key does in the agents mode: `focus` waits for an agent key, `open` opens the session. In the inbox mode the letters mark groups and always focus.
-- `log_level` `(string: "info")` - One of `debug`, `info`, `warn`, `error`, or `disabled`.
+- `log_level` `(string: "info")` - One of `trace`, `debug`, `info`, `warn`, `error`, or `disabled`. `--log-level` overrides it for one command.
+- `log_max_bytes` `(int: 104857600)` - Size at which the log file is rotated.
+- `log_backups` `(int: 3)` - Rotated log files kept, up to 100. `0` truncates the log instead.
 
 ### `[paths]`
 
@@ -303,7 +305,7 @@ tmux window styles for agents that need attention. Applied by `sesh-agent-status
 - `initial_backoff` `(duration: "500ms")` - First reconnect delay after losing aht.
 - `max_backoff` `(duration: "5s")` - Longest reconnect delay.
 - `backoff_factor` `(float: 2.0)` - Reconnect delay multiplier.
-- `quiet` `(bool: false)` - Drop informational log records.
+- `quiet` `(bool: false)` - Skip routine startup log records in daemon mode.
 
 ## Projects and tasks
 

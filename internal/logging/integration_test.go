@@ -246,9 +246,9 @@ func TestConcurrentAppendRotationWorkerHelper(t *testing.T) {
 		os.Exit(1)
 	}
 
-	sink.rotation.policy = rotationPolicy{
-		maxBytes:    512,
-		backupCount: 3,
+	sink.rotation.policy = RotationPolicy{
+		MaxBytes:    512,
+		BackupCount: 3,
 	}
 
 	_, _ = os.Stdout.WriteString("READY\n")

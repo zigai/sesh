@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/zigai/sesh/internal/logging"
 )
 
 const (
@@ -160,6 +162,8 @@ type SettingsConfig struct {
 	DefaultSessionPathSuggestion string   `toml:"default_session_path_suggestion"`
 	DisplayModes                 []string `toml:"display_modes"`
 	LogLevel                     string   `toml:"log_level"`
+	LogMaxBytes                  int64    `toml:"log_max_bytes"`
+	LogBackups                   int      `toml:"log_backups"`
 	ShortcutStyle                string   `toml:"shortcut_style"`
 	SessionKeyAction             string   `toml:"session_key_action"`
 }
@@ -392,6 +396,8 @@ func DefaultConfig() *Config {
 			DefaultSessionPathSuggestion: "~/Projects/{session}",
 			DisplayModes:                 []string{"sesh", "agents", "inbox"},
 			LogLevel:                     "info",
+			LogMaxBytes:                  logging.DefaultRotationPolicy().MaxBytes,
+			LogBackups:                   logging.DefaultRotationPolicy().BackupCount,
 			ShortcutStyle:                "none",
 			SessionKeyAction:             "focus",
 		},

@@ -22,8 +22,14 @@
 # Enabled popup modes, in cycle order. Use one entry to lock to one mode.
 # display_modes = ["sesh", "agents", "inbox"]
 
-# Logging level (debug, info, warn, error, disabled).
+# Logging level (trace, debug, info, warn, error, disabled).
 # log_level = "info"
+
+# Size in bytes at which the log file is rotated.
+# log_max_bytes = 104857600
+
+# Rotated log files kept. 0 truncates the log in place instead.
+# log_backups = 3
 
 # Shortcut display style in the popup: "none" (default), "indent" (session keys left of each
 # row, and agent keys in a focused session), or "right".

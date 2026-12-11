@@ -48,11 +48,15 @@ type FilterOptions struct {
 	InvertGrep        bool
 }
 
+// ReadOptions selects retained records. Without HasBackupCount, the default number of rotated
+// backups is read.
 type ReadOptions struct {
-	Lines  int
-	All    bool
-	Filter FilterOptions
-	Follow bool
+	Lines          int
+	All            bool
+	Filter         FilterOptions
+	Follow         bool
+	BackupCount    int
+	HasBackupCount bool
 }
 
 type ringBuffer struct {
@@ -98,8 +102,15 @@ func (b *boundedBuffer) Bytes() []byte {
 }
 
 func RetainedPaths(path string) []string {
-	paths := make([]string, 0, defaultLogBackupCount+1)
-	for index := defaultLogBackupCount; index >= 1; index-- {
+	return RetainedPathsWithBackups(path, defaultLogBackupCount)
+}
+
+// RetainedPathsWithBackups returns the rotated backups of path, oldest first, followed by path.
+func RetainedPathsWithBackups(path string, backupCount int) []string {
+	backupCount = max(backupCount, 0)
+
+	paths := make([]string, 0, backupCount+1)
+	for index := backupCount; index >= 1; index-- {
 		paths = append(paths, rotationPath(path, index))
 	}
 
@@ -128,6 +139,8 @@ func OpenReader(path string) (*os.File, error) {
 	return file, nil
 }
 
+// Truncate empties the log at path and removes every numbered backup next to it, whatever backup
+// count produced them.
 func Truncate(ctx context.Context, path string) (retErr error) {
 	if err := ctx.Err(); err != nil {
 		return wrapErr(err, "log_truncate_failed", "truncate active log canceled")
@@ -205,7 +218,12 @@ func StreamLogs(ctx context.Context, path string, opts ReadOptions, out io.Write
 		return wrapErr(err, "log_read_failed", "read initial log records")
 	}
 
-	paths := RetainedPaths(path)
+	backupCount := defaultLogBackupCount
+	if opts.HasBackupCount {
+		backupCount = opts.BackupCount
+	}
+
+	paths := RetainedPathsWithBackups(path, backupCount)
 
 	if opts.All {
 		return streamAllLogs(ctx, paths, path, opts, out)
@@ -218,7 +236,11 @@ func StreamLogs(ctx context.Context, path string, opts ReadOptions, out io.Write
 	return streamBoundedLogs(ctx, paths, path, opts, out)
 }
 
-func truncateInParent(ctx context.Context, parentFile *os.File, baseName string) (retErr error) {
+func truncateInParent(
+	ctx context.Context,
+	parentFile *os.File,
+	baseName string,
+) (retErr error) {
 	parentFd := int(parentFile.Fd())
 
 	hasLog, hasLock, inspectErr := inspectLogFilesToClear(parentFd, baseName)
@@ -264,9 +286,13 @@ func truncateInParent(ctx context.Context, parentFile *os.File, baseName string)
 }
 
 func performTruncateDeletes(parentFd int, parentFile *os.File, baseName string) error {
-	for index := defaultLogBackupCount; index >= 1; index-- {
-		backupName := rotationBackupName(baseName, index)
-		if err := removeRegularRotationFile(parentFile, backupName); err != nil {
+	backups, err := listRotationBackups(parentFd, baseName)
+	if err != nil {
+		return err
+	}
+
+	for _, backup := range backups {
+		if err := removeRegularRotationFile(parentFile, backup); err != nil {
 			return err
 		}
 	}
@@ -330,26 +356,18 @@ func inspectLogFilesToClear(parentFd int, baseName string) (bool, bool, error) {
 		return false, false, wrapErr(err, "log_truncate_failed", "inspect active log file")
 	}
 
-	for index := defaultLogBackupCount; index >= 1; index-- {
-		backupName := rotationBackupName(baseName, index)
+	backups, err := listRotationBackups(parentFd, baseName)
+	if err != nil {
+		return false, false, err
+	}
 
-		backupErr := unix.Fstatat(parentFd, backupName, &stat, unix.AT_SYMLINK_NOFOLLOW)
-		if backupErr == nil {
-			hasLock, lockErr := checkLockFileStat(parentFd, baseName)
-			if lockErr != nil {
-				return false, false, lockErr
-			}
-
-			return true, hasLock, nil
+	if len(backups) > 0 {
+		hasLock, lockErr := checkLockFileStat(parentFd, baseName)
+		if lockErr != nil {
+			return false, false, lockErr
 		}
 
-		if !errors.Is(backupErr, unix.ENOENT) {
-			return false, false, wrapErr(
-				backupErr,
-				"log_truncate_failed",
-				"inspect rotation backup file",
-			)
-		}
+		return true, hasLock, nil
 	}
 
 	tempName := baseName + ".rotate.tmp"
@@ -378,6 +396,49 @@ func inspectLogFilesToClear(parentFd int, baseName string) (bool, bool, error) {
 	}
 
 	return false, hasLock, nil
+}
+
+// listRotationBackups returns the names of baseName's numbered backups in the directory parentFd.
+// It reads through its own descriptor so the shared parent descriptor keeps no directory offset.
+func listRotationBackups(parentFd int, baseName string) ([]string, error) {
+	dirFd, err := unix.Openat(parentFd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, wrapErr(err, "log_truncate_failed", "open log directory for listing")
+	}
+
+	dir := os.NewFile(uintptr(dirFd), baseName+" directory")
+	names, readErr := dir.Readdirnames(-1)
+	closeErr := dir.Close()
+
+	if err := errors.Join(readErr, closeErr); err != nil {
+		return nil, wrapErr(err, "log_truncate_failed", "list log directory")
+	}
+
+	backups := make([]string, 0, len(names))
+	for _, name := range names {
+		if isRotationBackupName(name, baseName) {
+			backups = append(backups, name)
+		}
+	}
+
+	return backups, nil
+}
+
+// isRotationBackupName reports whether name is baseName followed by a dot and a positive decimal
+// index without leading zeros, as rotation names backups.
+func isRotationBackupName(name string, baseName string) bool {
+	index, ok := strings.CutPrefix(name, baseName+".")
+	if !ok || index == "" || index[0] == '0' {
+		return false
+	}
+
+	for _, digit := range index {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+
+	return true
 }
 
 func checkLockFileStat(parentFd int, baseName string) (bool, error) {
@@ -767,7 +828,7 @@ func streamAllLogs(
 	opts ReadOptions,
 	out io.Writer,
 ) error {
-	state, err := readInitialLogs(ctx, paths, opts.Filter, out)
+	state, err := readInitialLogs(ctx, paths, opts, out)
 	if err != nil {
 		if opts.Follow && isCleanCancellation(ctx, err) {
 			return nil
@@ -788,7 +849,7 @@ func streamBoundedLogs(
 ) error {
 	ring := newRingBuffer(opts.Lines, MaxRetainedLogBytes)
 
-	state, err := readInitialLogs(ctx, paths, opts.Filter, ring)
+	state, err := readInitialLogs(ctx, paths, opts, ring)
 	if err != nil {
 		if opts.Follow && isCleanCancellation(ctx, err) {
 			return nil
@@ -841,10 +902,12 @@ func handleDrainError(ctx context.Context, err error, opts ReadOptions, state *f
 	return errors.Join(err, closeErr)
 }
 
+// readInitialLogs reads paths in order. Without Follow, a valid record left unterminated at the end
+// of a file is written too, since nothing will complete it during this read.
 func readInitialLogs(
 	ctx context.Context,
 	paths []string,
-	opts FilterOptions,
+	opts ReadOptions,
 	out io.Writer,
 ) (*followState, error) {
 	state := &followState{file: nil, reader: nil, partial: nil, lastSize: 0}
@@ -864,8 +927,14 @@ func readInitialLogs(
 		}
 
 		state.file, state.reader = file, bufio.NewReader(file)
-		if err := state.drain(ctx, opts, out); err != nil {
+		if err := state.drain(ctx, opts.Filter, out); err != nil {
 			return nil, errors.Join(err, state.close())
+		}
+
+		if !opts.Follow {
+			if err := state.flushPartial(opts.Filter, out); err != nil {
+				return nil, errors.Join(err, state.close())
+			}
 		}
 
 		if index == len(paths)-1 {
@@ -1037,6 +1106,25 @@ func (s *followState) drain(ctx context.Context, opts FilterOptions, out io.Writ
 	s.lastSize = position
 
 	return nil
+}
+
+func (s *followState) flushPartial(opts FilterOptions, out io.Writer) error {
+	partial := s.partial
+	s.partial = nil
+
+	if !isJSONLogObject(partial) || !LineMatchesFilter(partial, opts) {
+		return nil
+	}
+
+	if len(partial) >= maxLogRecordBytes {
+		return wrapErr(
+			ErrLogRecordTooLong,
+			"log_read_failed",
+			"log record exceeds maximum line length",
+		)
+	}
+
+	return writeLogRecord(out, append(partial, '\n'))
 }
 
 func (s *followState) step(

@@ -68,6 +68,10 @@ type Options struct {
 	HasUntil          bool
 	Grep              *regexp.Regexp
 	InvertGrep        bool
+	// BackupCount is the number of rotated log files read before the active one. Without
+	// HasBackupCount, the logging package's default is used.
+	BackupCount    int
+	HasBackupCount bool
 }
 
 type Styles struct {
@@ -129,10 +133,12 @@ func DisplayRetainedLogs(
 	opts Options,
 ) error {
 	readOpts := logging.ReadOptions{
-		Lines:  opts.Lines,
-		All:    opts.All,
-		Follow: opts.Watch,
-		Filter: opts.toLoggingFilter(),
+		Lines:          opts.Lines,
+		All:            opts.All,
+		Follow:         opts.Watch,
+		Filter:         opts.toLoggingFilter(),
+		BackupCount:    opts.BackupCount,
+		HasBackupCount: opts.HasBackupCount,
 	}
 
 	if !opts.Watch && !opts.All && opts.Lines > 0 && !opts.Relative && !opts.Raw {
@@ -174,66 +180,12 @@ func NewLogStreamWriter(
 }
 
 func RenderLogLine(line []byte, styles Styles) (string, error) {
-	record := map[string]any{}
-
-	trimmed := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\r'})
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.UseNumber()
-
-	if err := decoder.Decode(&record); err != nil {
-		return "", oops.In("tui").With("operation", "decode_json").Wrap(err)
+	record, err := decodeLogRecord(line)
+	if err != nil {
+		return "", err
 	}
 
-	if record == nil || !json.Valid(trimmed) {
-		return "", oops.In("tui").With("operation", "decode_json").Wrap(errMalformedLogRecord)
-	}
-
-	timestamp := formatLogTimestamp(logString(record, "time"), styles)
-
-	timestampWidth := 19
-	if styles.relative {
-		timestampWidth = 10
-	} else if styles.shortTime {
-		timestampWidth = 8
-	}
-
-	padding := max(timestampWidth-lipgloss.Width(timestamp), 0)
-	paddedTimestamp := timestamp + strings.Repeat(" ", padding)
-
-	level := strings.ToUpper(safeLogText(logString(record, "level")))
-	component := safeLogText(logString(record, "component"))
-	message := safeLogText(logString(record, "message"))
-
-	if level == "" {
-		level = "INFO"
-	}
-
-	if component == "" {
-		component = "unknown"
-	}
-
-	paddedLevel := padShortLogLevel(level)
-
-	levelStyle := logLevelStyle(styles, level)
-	styledLevel := levelStyle.Render(paddedLevel)
-	styledComponent := styles.component.Render(component + ":")
-
-	fields := renderLogFields(record, styles)
-
-	prefix := styles.timestamp.Render(paddedTimestamp) + " " + styledLevel + " "
-
-	content := prefix + styledComponent + " " + message
-	if len(fields) > 0 {
-		content += " " + strings.Join(fields, " ")
-	}
-
-	if styles.width <= 0 || lipgloss.Width(content) <= styles.width {
-		return content, nil
-	}
-
-	tokens := append([]string{styledComponent}, strings.Fields(message)...)
-
-	return wrapLogLine(prefix, append(tokens, fields...), styles.width), nil
+	return renderLogRecord(record, styles), nil
 }
 
 func NewLogStyles(color bool, extra ...any) Styles {
@@ -330,6 +282,73 @@ func NewLogStyles(color bool, extra ...any) Styles {
 	}
 }
 
+func decodeLogRecord(line []byte) (map[string]any, error) {
+	var record map[string]any
+
+	trimmed := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\r'})
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+
+	if err := decoder.Decode(&record); err != nil {
+		return nil, oops.In("tui").With("operation", "decode_json").Wrap(err)
+	}
+
+	if _, err := decoder.Token(); record == nil || !errors.Is(err, io.EOF) {
+		return nil, oops.In("tui").With("operation", "decode_json").Wrap(errMalformedLogRecord)
+	}
+
+	return record, nil
+}
+
+func renderLogRecord(record map[string]any, styles Styles) string {
+	timestamp := formatLogTimestamp(logString(record, "time"), styles)
+
+	timestampWidth := 19
+	if styles.relative {
+		timestampWidth = 10
+	} else if styles.shortTime {
+		timestampWidth = 8
+	}
+
+	padding := max(timestampWidth-lipgloss.Width(timestamp), 0)
+	paddedTimestamp := timestamp + strings.Repeat(" ", padding)
+
+	level := strings.ToUpper(safeLogText(logString(record, "level")))
+	component := safeLogText(logString(record, "component"))
+	message := safeLogText(logString(record, "message"))
+
+	if level == "" {
+		level = "INFO"
+	}
+
+	if component == "" {
+		component = "unknown"
+	}
+
+	paddedLevel := padShortLogLevel(level)
+
+	levelStyle := logLevelStyle(styles, level)
+	styledLevel := levelStyle.Render(paddedLevel)
+	styledComponent := styles.component.Render(component + ":")
+
+	fields := renderLogFields(record, styles)
+
+	prefix := styles.timestamp.Render(paddedTimestamp) + " " + styledLevel + " "
+
+	content := prefix + styledComponent + " " + message
+	if len(fields) > 0 {
+		content += " " + strings.Join(fields, " ")
+	}
+
+	if styles.width <= 0 || lipgloss.Width(content) <= styles.width {
+		return content
+	}
+
+	tokens := append([]string{styledComponent}, strings.Fields(message)...)
+
+	return wrapLogLine(prefix, append(tokens, fields...), styles.width)
+}
+
 func displayBoundedRetainedLogs(
 	ctx context.Context,
 	output io.Writer, diagnostics io.Writer,
@@ -342,27 +361,34 @@ func displayBoundedRetainedLogs(
 		return oops.In("tui").With("operation", "read_logs").Wrap(err)
 	}
 
-	records := splitLogRecords(buf.Bytes())
+	lines := splitLogRecords(buf.Bytes())
 
 	styles := NewLogStyles(options.Color, options)
-	if !styles.relative && shouldElideSameDayDate(records, styles.now, styles.displayLocation()) {
-		styles.shortTime = true
+	if !styles.relative {
+		elide, err := shouldElideSameDayDate(ctx, lines, styles.now, styles.displayLocation())
+		if err != nil {
+			return err
+		}
+
+		styles.shortTime = elide
 	}
 
-	for i, line := range records {
+	for i, line := range lines {
 		if err := ctx.Err(); err != nil {
 			return oops.In("tui").With("operation", "read_logs").Wrap(err)
 		}
 
-		if err := writeLogLine(
-			output,
-			diagnostics,
-			line,
-			options.Raw,
-			options.Pretty,
-			styles,
-			i+1,
-		); err != nil {
+		record, err := decodeLogRecord(line)
+		if err != nil {
+			if err := writeSkippedLogRecord(diagnostics, i+1, "malformed"); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		rendered := renderLogRecord(record, styles)
+		if err := writeLogOutput(output, []byte(rendered+"\n")); err != nil {
 			return err
 		}
 	}
@@ -380,6 +406,8 @@ func splitLogRecords(raw []byte) [][]byte {
 	for len(raw) > 0 {
 		end := bytes.IndexByte(raw, '\n')
 		if end < 0 {
+			records = append(records, raw)
+
 			break
 		}
 
@@ -450,6 +478,10 @@ func writeRawLogLine(output io.Writer, line []byte, pretty bool) error {
 }
 
 func writeSkippedLogRecord(output io.Writer, lineNumber int, reason string) error {
+	if output == nil {
+		return nil
+	}
+
 	notice := fmt.Sprintf("warning: omitted %s diagnostic log record %d\n", reason, lineNumber)
 
 	return writeLogOutput(output, []byte(notice))
@@ -810,7 +842,7 @@ func renderLogFieldValue(value any) (string, error) {
 		return "", oops.In("tui").With("operation", "encode_field_value").Wrap(err)
 	}
 
-	return string(encoded), nil
+	return escapeNonGraphic(string(encoded)), nil
 }
 
 func logString(record map[string]any, key string) string {
@@ -828,9 +860,39 @@ func safeLogText(value string) string {
 	return quoted[1 : len(quoted)-1]
 }
 
-func shouldElideSameDayDate(records [][]byte, now time.Time, loc *time.Location) bool {
-	if len(records) == 0 {
-		return false
+// escapeNonGraphic escapes runes a terminal could act on, such as C1 controls and bidirectional
+// overrides, and keeps the quotes and backslashes of JSON text as they are.
+func escapeNonGraphic(value string) string {
+	if !strings.ContainsFunc(value, func(r rune) bool { return !strconv.IsGraphic(r) }) {
+		return value
+	}
+
+	var builder strings.Builder
+
+	for _, r := range value {
+		if strconv.IsGraphic(r) {
+			builder.WriteRune(r)
+
+			continue
+		}
+
+		quoted := strconv.QuoteRuneToGraphic(r)
+		builder.WriteString(quoted[1 : len(quoted)-1])
+	}
+
+	return builder.String()
+}
+
+// shouldElideSameDayDate reports whether every line with a usable time is from the day of now. It
+// decodes only the time of each line, so the records are never all decoded at once.
+func shouldElideSameDayDate(
+	ctx context.Context,
+	lines [][]byte,
+	now time.Time,
+	loc *time.Location,
+) (bool, error) {
+	if len(lines) == 0 {
+		return false, nil
 	}
 
 	if now.IsZero() {
@@ -844,40 +906,40 @@ func shouldElideSameDayDate(records [][]byte, now time.Time, loc *time.Location)
 	nowY, nowM, nowD := now.In(loc).Date()
 	foundAny := false
 
-	for _, rec := range records {
-		matches, ok := recordMatchesDate(rec, nowY, nowM, nowD, loc)
+	for _, line := range lines {
+		if err := ctx.Err(); err != nil {
+			return false, oops.In("tui").With("operation", "read_logs").Wrap(err)
+		}
+
+		matches, ok := lineMatchesDate(line, nowY, nowM, nowD, loc)
 		if !ok {
 			continue
 		}
 
 		if !matches {
-			return false
+			return false, nil
 		}
 
 		foundAny = true
 	}
 
-	return foundAny
+	return foundAny, nil
 }
 
-func recordMatchesDate(line []byte, y int, m time.Month, d int, loc *time.Location) (bool, bool) {
-	if len(line) == 0 {
+func lineMatchesDate(
+	line []byte,
+	y int, m time.Month, d int,
+	loc *time.Location,
+) (bool, bool) {
+	var record struct {
+		Time string `json:"time"`
+	}
+
+	if err := json.Unmarshal(line, &record); err != nil || record.Time == "" {
 		return false, false
 	}
 
-	record := map[string]any{}
-
-	trimmed := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\r'})
-	if err := json.Unmarshal(trimmed, &record); err != nil {
-		return false, false
-	}
-
-	timeStr, _ := record["time"].(string)
-	if timeStr == "" {
-		return false, false
-	}
-
-	t, err := parseRecordTime(timeStr)
+	t, err := parseRecordTime(record.Time)
 	if err != nil {
 		return false, false
 	}

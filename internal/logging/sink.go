@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -24,6 +26,8 @@ import (
 const (
 	parentDirectoryMode fs.FileMode = 0o700
 	logFileMode         fs.FileMode = 0o600
+
+	failureNoticeInterval = time.Minute
 )
 
 type sinkFile interface {
@@ -31,9 +35,13 @@ type sinkFile interface {
 	io.Closer
 }
 
+// Sink writes records to the log file. Its loggers check the sink's level on every record, so
+// SetLevel also reaches loggers derived before the change.
 type Sink struct {
 	//exhaustruct:optional
 	mu sync.Mutex
+	//exhaustruct:optional
+	level levelGate
 
 	path      string
 	baseName  string
@@ -42,9 +50,28 @@ type Sink struct {
 	lockFile  *os.File
 	rotation  *rotationState
 	logger    zerolog.Logger
-	writeErr  error
+	failures  writeFailures
 	closeErr  error
 	closed    bool
+}
+
+// writeFailures keeps the first and last write failure since the last Close and a count, so a sink
+// that keeps failing holds bounded memory. Failure and recovery notices go to fallback at most once
+// per failureNoticeInterval.
+type writeFailures struct {
+	first          error
+	last           error
+	count          uint64
+	dropped        uint64
+	failing        bool
+	lastNoticeTime time.Time
+	fallback       io.Writer
+}
+
+// levelGate holds a zerolog level that loggers check through their sampler before building an
+// event, and that the writer checks again before writing it.
+type levelGate struct {
+	value atomic.Int32
 }
 
 type timestampHook struct{}
@@ -54,6 +81,12 @@ func (timestampHook) Run(event *zerolog.Event, _ zerolog.Level, _ string) {
 }
 
 func Open(path string) (*Sink, error) {
+	return OpenWithPolicy(path, DefaultRotationPolicy())
+}
+
+// OpenWithPolicy opens the log file at path. A policy with MaxBytes <= 0 never rotates; one with
+// BackupCount <= 0 replaces the file with a new empty one instead of keeping backups.
+func OpenWithPolicy(path string, policy RotationPolicy) (*Sink, error) {
 	cleanPath, err := validateInitialPath(path)
 	if err != nil {
 		return nil, err
@@ -71,7 +104,7 @@ func Open(path string) (*Sink, error) {
 		return nil, errors.Join(err, closeErr)
 	}
 
-	sink, err := setupSinkFiles(parentFile, lockFile, cleanPath, baseName)
+	sink, err := setupSinkFiles(parentFile, lockFile, cleanPath, baseName, policy)
 	if err != nil {
 		unlockErr := setLogFileLock(lockFile, unix.LOCK_UN)
 		closeLockErr := lockFile.Close()
@@ -95,6 +128,7 @@ func setupSinkFiles(
 	lockFile *os.File,
 	cleanPath string,
 	baseName string,
+	policy RotationPolicy,
 ) (*Sink, error) {
 	if err := cleanStaleRotationTemp(parentFile, baseName); err != nil {
 		return nil, err
@@ -111,7 +145,7 @@ func setupSinkFiles(
 		return nil, errors.Join(err, closeErr)
 	}
 
-	sink := newRotatingSink(file, cleanPath, baseName, parentFile, defaultRotationPolicy())
+	sink := newRotatingSink(file, cleanPath, baseName, parentFile, policy)
 	sink.lockFile = lockFile
 
 	return sink, nil
@@ -485,29 +519,52 @@ func newSink(file sinkFile) *Sink {
 		lockFile:  nil,
 		rotation:  nil,
 		logger:    zerolog.Logger{},
-		writeErr:  nil,
-		closeErr:  nil,
-		closed:    false,
+		failures: writeFailures{
+			first:          nil,
+			last:           nil,
+			count:          0,
+			dropped:        0,
+			failing:        false,
+			lastNoticeTime: time.Time{},
+			fallback:       os.Stderr,
+		},
+		closeErr: nil,
+		closed:   false,
 	}
-	sink.logger = zerolog.New(sink).
-		Level(zerolog.InfoLevel).
-		Hook(timestampHook{})
+	sink.level.set(zerolog.InfoLevel)
+	sink.logger = newGatedLogger(sink, &sink.level)
 
 	return sink
 }
 
-func (s *Sink) Logger() zerolog.Logger {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func newGatedLogger(writer zerolog.LevelWriter, gate *levelGate) zerolog.Logger {
+	return zerolog.New(writer).
+		Level(zerolog.TraceLevel).
+		Sample(gate).
+		Hook(timestampHook{})
+}
 
+func (s *Sink) Logger() zerolog.Logger {
 	return s.logger
 }
 
+// SetLevel changes the level for every logger obtained from the sink, including ones derived
+// before the call.
 func (s *Sink) SetLevel(level zerolog.Level) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.level.set(level)
+}
 
-	s.logger = s.logger.Level(level)
+func (s *Sink) Level() zerolog.Level {
+	return s.level.get()
+}
+
+// WriteLevel drops records below the sink's current level, then writes them like Write.
+func (s *Sink) WriteLevel(level zerolog.Level, p []byte) (int, error) {
+	if !s.level.allows(level) {
+		return len(p), nil
+	}
+
+	return s.Write(p)
 }
 
 func (s *Sink) Write(p []byte) (int, error) {
@@ -515,7 +572,7 @@ func (s *Sink) Write(p []byte) (int, error) {
 		err := wrapErr(ErrLogInvalidRecord, "log_write_failed", "invalid or partial JSON log event")
 
 		s.mu.Lock()
-		s.writeErr = errors.Join(s.writeErr, err)
+		s.failures.record(err)
 		s.mu.Unlock()
 
 		return 0, err
@@ -525,36 +582,26 @@ func (s *Sink) Write(p []byte) (int, error) {
 	defer s.mu.Unlock()
 
 	if s.closed {
-		err := wrapErr(os.ErrClosed, "log_write_failed", "write to closed log sink")
-		s.writeErr = errors.Join(s.writeErr, err)
+		s.failures.record(wrapErr(os.ErrClosed, "log_write_failed", "write to closed log sink"))
 
 		return len(p), nil
 	}
 
-	n, err := s.writeEvent(p)
+	written, err := s.writeEvent(p)
 	if err != nil {
-		s.writeErr = errors.Join(s.writeErr, wrapErr(err, "log_write_failed", "write log event"))
-	} else if n != len(p) {
-		s.writeErr = errors.Join(
-			s.writeErr,
-			wrapErr(io.ErrShortWrite, "log_write_failed", "write log event"),
-		)
+		err = wrapErr(err, "log_write_failed", "write log event")
+		s.failures.record(err)
 	}
+
+	if !written {
+		s.failures.noteDropped(s.displayPath(), err)
+
+		return len(p), nil
+	}
+
+	s.failures.noteRecovered(s.displayPath())
 
 	return len(p), nil
-}
-
-func validJSONEvent(p []byte) bool {
-	if len(p) < 3 || p[len(p)-1] != '\n' {
-		return false
-	}
-
-	trimmed := bytes.TrimSpace(p)
-	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
-		return false
-	}
-
-	return json.Valid(trimmed)
 }
 
 func (s *Sink) Close() error {
@@ -562,7 +609,11 @@ func (s *Sink) Close() error {
 	defer s.mu.Unlock()
 
 	if s.closed {
-		return errors.Join(s.closeErr, s.writeErr)
+		if s.failures.count > 0 {
+			return errors.Join(s.closeErr, s.failures.err())
+		}
+
+		return s.closeErr
 	}
 
 	s.closed = true
@@ -591,7 +642,127 @@ func (s *Sink) Close() error {
 		}
 	}
 
-	s.closeErr = errors.Join(s.writeErr, fileCloseErr, lockCloseErr, parentCloseErr)
+	s.closeErr = errors.Join(s.failures.err(), fileCloseErr, lockCloseErr, parentCloseErr)
+	s.failures.reset()
 
 	return s.closeErr
+}
+
+func (s *Sink) displayPath() string {
+	if s.path != "" {
+		return s.path
+	}
+
+	return "log sink"
+}
+
+func (g *levelGate) Sample(level zerolog.Level) bool {
+	return g.allows(level)
+}
+
+func (g *levelGate) allows(level zerolog.Level) bool {
+	current := g.get()
+
+	return current != zerolog.Disabled && level >= current
+}
+
+func (g *levelGate) set(level zerolog.Level) {
+	g.value.Store(int32(level))
+}
+
+func (g *levelGate) get() zerolog.Level {
+	//nolint:gosec // G115: the value was stored from a zerolog.Level, so it fits in int8.
+	return zerolog.Level(g.value.Load())
+}
+
+func (f *writeFailures) record(err error) {
+	if f.first == nil {
+		f.first = err
+	}
+
+	f.last = err
+	f.count++
+}
+
+// noteDropped tells the fallback writer that the log file stopped taking records, so a daemon whose
+// log file is broken still reports it, for example to the journal.
+func (f *writeFailures) noteDropped(path string, err error) {
+	f.dropped++
+	f.failing = true
+
+	if !f.noticeDue() {
+		return
+	}
+
+	f.notify(fmt.Sprintf(
+		"sesh: writing %s failed, %d log records dropped: %v\n",
+		path,
+		f.dropped,
+		err,
+	))
+}
+
+// noteRecovered reports recovery under the same interval as failures, so writes that alternate
+// between failing and succeeding do not print a notice pair each time.
+func (f *writeFailures) noteRecovered(path string) {
+	if !f.failing || !f.noticeDue() {
+		return
+	}
+
+	f.notify(fmt.Sprintf(
+		"sesh: writing %s recovered after dropping %d log records\n",
+		path,
+		f.dropped,
+	))
+
+	f.failing = false
+	f.dropped = 0
+}
+
+func (f *writeFailures) noticeDue() bool {
+	now := time.Now()
+	if !f.lastNoticeTime.IsZero() && now.Sub(f.lastNoticeTime) < failureNoticeInterval {
+		return false
+	}
+
+	f.lastNoticeTime = now
+
+	return true
+}
+
+func (f *writeFailures) notify(message string) {
+	if f.fallback == nil {
+		return
+	}
+
+	// The fallback is the last place a log failure can be reported; a failure to write it has
+	// nowhere else to go.
+	_, _ = io.WriteString(f.fallback, message)
+}
+
+func (f *writeFailures) reset() {
+	f.first = nil
+	f.last = nil
+	f.count = 0
+}
+
+func (f *writeFailures) err() error {
+	if f.count <= 1 {
+		return f.first
+	}
+
+	return errors.Join(f.first, f.last)
+}
+
+func validJSONEvent(p []byte) bool {
+	if len(p) < 3 || p[len(p)-1] != '\n' {
+		return false
+	}
+
+	trimmed := bytes.TrimSpace(p)
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return false
+	}
+
+	return json.Valid(trimmed)
 }

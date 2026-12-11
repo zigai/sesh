@@ -4,13 +4,16 @@ package logging
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -27,7 +30,7 @@ func TestSinkRotatesCompleteJSONLinesIntoBoundedBackups(t *testing.T) {
 	sink := openTestRotatingSink(
 		t,
 		path,
-		rotationPolicy{maxBytes: rotationTestMaxBytes, backupCount: 2},
+		RotationPolicy{MaxBytes: rotationTestMaxBytes, BackupCount: 2},
 	)
 	logger := sink.Logger()
 
@@ -71,7 +74,7 @@ func TestSinkRotationFailureIsRetainedWithoutCorruptingActiveLog(t *testing.T) {
 
 	root := t.TempDir()
 	path := filepath.Join(root, "sesh.log")
-	sink := openTestRotatingSink(t, path, rotationPolicy{maxBytes: 1, backupCount: 2})
+	sink := openTestRotatingSink(t, path, RotationPolicy{MaxBytes: 1, BackupCount: 2})
 	logger := sink.Logger()
 	logger.Info().Int("sequence", 1).Msg("before failed rotation")
 
@@ -109,12 +112,128 @@ func TestSinkRotationFailureIsRetainedWithoutCorruptingActiveLog(t *testing.T) {
 	}
 }
 
+func TestSinkRotationFailureWithWrittenRecordIsNotReportedAsDropped(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	path := filepath.Join(root, "sesh.log")
+	sink := openTestRotatingSink(t, path, RotationPolicy{MaxBytes: 1, BackupCount: 2})
+
+	var notices bytes.Buffer
+
+	sink.failures.fallback = &notices
+	logger := sink.Logger()
+	logger.Info().Msg("before failed rotation")
+
+	target := filepath.Join(root, "private-target")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	if err := os.Symlink(target, rotationPath(path, 2)); err != nil {
+		t.Skipf("Symlink() unavailable: %v", err)
+	}
+
+	logger.Info().Msg("after failed rotation")
+
+	if err := sink.Close(); !errors.Is(err, ErrRotationPathNotRegular) {
+		t.Fatalf("Close() error = %v, want %v", err, ErrRotationPathNotRegular)
+	}
+
+	if notices.Len() != 0 {
+		t.Fatalf("notices = %q, want none for a record that was written", notices.String())
+	}
+
+	if _, records := readJSONLines(t, path); len(records) != 2 {
+		t.Fatalf("active record count = %d, want 2", len(records))
+	}
+}
+
+func TestSinkWithoutBackupsRotatesToANewFileThatFollowersRead(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "sesh.log")
+	sink := openTestRotatingSink(t, path, RotationPolicy{MaxBytes: 1024, BackupCount: 0})
+	logger := sink.Logger()
+	logger.Info().Msg("ready")
+
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat() error = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var output syncBuffer
+
+	done := make(chan error, 1)
+	go func() {
+		done <- StreamLogs(ctx, path, ReadOptions{All: true, Follow: true}, &output)
+	}()
+
+	waitForStreamOutput(t, &output, `"ready"`)
+
+	// Ten records cross MaxBytes once, and the new file grows past the size the follower last saw.
+	const sequences = 10
+	for sequence := range sequences {
+		logger.Info().Int("sequence", sequence).Str("pad", strings.Repeat("x", 40)).Msg("rotating")
+	}
+
+	logger.Info().Msg("done")
+	waitForStreamOutput(t, &output, `"done"`)
+	cancel()
+
+	if err := <-done; err != nil {
+		t.Fatalf("StreamLogs() error = %v", err)
+	}
+
+	if err := sink.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat() error = %v", err)
+	}
+
+	if os.SameFile(before, after) {
+		t.Fatal("active log kept its inode across rotation, want a new file")
+	}
+
+	assertRotationArtifactsBounded(t, path, 0)
+
+	records := decodeJSONLines(t, output.Bytes())
+	if len(records) != sequences+2 {
+		t.Fatalf("followed records = %d, want %d: %q", len(records), sequences+2, output.String())
+	}
+
+	for index, record := range records[1 : sequences+1] {
+		if got := record["sequence"]; got != float64(index) {
+			t.Fatalf("followed record %d sequence = %v, want %d", index+1, got, index)
+		}
+	}
+}
+
+func waitForStreamOutput(t *testing.T, output *syncBuffer, want string) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(output.String(), want) {
+		if time.Now().After(deadline) {
+			t.Fatalf("stream output = %q, want it to contain %s", output.String(), want)
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestSinkRotationRejectsSymlinkTempFile(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	path := filepath.Join(root, "sesh.log")
-	sink := openTestRotatingSink(t, path, rotationPolicy{maxBytes: 1, backupCount: 2})
+	sink := openTestRotatingSink(t, path, RotationPolicy{MaxBytes: 1, BackupCount: 2})
 	logger := sink.Logger()
 	logger.Info().Int("sequence", 1).Msg("initial")
 
@@ -148,7 +267,7 @@ func TestSinkConcurrentGoroutineAppendAndRotation(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "concurrent_rotate.log")
-	sink := openTestRotatingSink(t, path, rotationPolicy{maxBytes: 1024, backupCount: 3})
+	sink := openTestRotatingSink(t, path, RotationPolicy{MaxBytes: 1024, BackupCount: 3})
 	logger := sink.Logger()
 
 	const (
@@ -186,15 +305,15 @@ func TestSinkConcurrentGoroutineAppendAndRotation(t *testing.T) {
 	assertRotationArtifactsBounded(t, path, 3)
 }
 
-func openTestRotatingSink(t *testing.T, path string, policy rotationPolicy) *Sink {
+func openTestRotatingSink(t *testing.T, path string, policy RotationPolicy) *Sink {
 	t.Helper()
 
-	sink, err := Open(path)
+	sink, err := OpenWithPolicy(path, policy)
 	if err != nil {
-		t.Fatalf("Open() error = %v", err)
+		t.Fatalf("OpenWithPolicy() error = %v", err)
 	}
 
-	sink.rotation.policy = policy
+	sink.failures.fallback = io.Discard
 
 	return sink
 }
@@ -455,9 +574,9 @@ func TestRotateLogFailsWhenNewActiveCannotBeCreated(t *testing.T) {
 	state := &rotationState{
 		path:     path,
 		baseName: baseName,
-		policy: rotationPolicy{
-			maxBytes:    50,
-			backupCount: 2,
+		policy: RotationPolicy{
+			MaxBytes:    50,
+			BackupCount: 2,
 		},
 		preOpenHook: func(parentDir *os.File, name string) {
 			_ = unix.Symlinkat("/dev/null", int(parentDir.Fd()), name)

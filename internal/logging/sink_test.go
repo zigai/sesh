@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -127,6 +128,97 @@ func TestSinkSetLevel(t *testing.T) {
 			t.Errorf("record %d message = %q, want %q", index, got, wantMessages[index])
 		}
 	}
+}
+
+func TestSinkSetLevelReachesLoggersDerivedBeforeTheChange(t *testing.T) {
+	t.Parallel()
+
+	writer := &stubWriteCloser{}
+	sink := newSink(writer)
+	derived := sink.Logger().With().Str("scope", "derived").Logger()
+	ctx := derived.WithContext(t.Context())
+
+	derived.Debug().Msg("debug at info")
+	sink.SetLevel(zerolog.DebugLevel)
+	zerolog.Ctx(ctx).Debug().Msg("debug after raise")
+	sink.SetLevel(zerolog.WarnLevel)
+	derived.Info().Msg("info after lower")
+	derived.Warn().Msg("warn after lower")
+	sink.SetLevel(zerolog.Disabled)
+	derived.Error().Msg("error while disabled")
+
+	if err := sink.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	records := decodeJSONLines(t, writer.data.Bytes())
+
+	messages := make([]string, 0, len(records))
+	for _, record := range records {
+		messages = append(messages, recordString(t, record, "message"))
+	}
+
+	want := []string{"debug after raise", "warn after lower"}
+	if !slices.Equal(messages, want) {
+		t.Fatalf("messages = %q, want %q", messages, want)
+	}
+}
+
+func TestSinkReportsFailureAndRecoveryNoticesAtMostOncePerInterval(t *testing.T) {
+	t.Parallel()
+
+	failing := true
+	writer := &stubWriteCloser{}
+	writer.writeFunc = func(p []byte) (int, error) {
+		if failing {
+			return 0, errTestSinkWrite
+		}
+
+		return writer.data.Write(p)
+	}
+
+	sink := newSink(writer)
+
+	var notices bytes.Buffer
+
+	sink.failures.fallback = &notices
+	logger := sink.Logger()
+
+	for range 5 {
+		logger.Info().Msg("dropped")
+	}
+
+	if got := strings.Count(notices.String(), "\n"); got != 1 {
+		t.Fatalf("notices while failing = %q, want exactly one", notices.String())
+	}
+
+	for _, fail := range []bool{false, true, false} {
+		failing = fail
+
+		logger.Info().Msg("alternating")
+	}
+
+	if got := strings.Count(notices.String(), "\n"); got != 1 {
+		t.Fatalf(
+			"notices while alternating = %q, want no notice before the interval",
+			notices.String(),
+		)
+	}
+
+	sink.failures.lastNoticeTime = time.Now().Add(-failureNoticeInterval)
+
+	logger.Info().Msg("kept after the interval")
+
+	if !strings.Contains(notices.String(), "recovered after dropping 6 log records") {
+		t.Fatalf("notices = %q, want recovery reporting 6 dropped records", notices.String())
+	}
+
+	closeErr := sink.Close()
+	if got := strings.Count(closeErr.Error(), errTestSinkWrite.Error()); got != 2 {
+		t.Fatalf("Close() error = %v, want only the first and last of 6 write failures", closeErr)
+	}
+
+	assertJSONLines(t, writer.data.Bytes(), 3)
 }
 
 func TestSinkMakesOneUnderlyingWritePerEvent(t *testing.T) {
@@ -582,6 +674,7 @@ func TestSinkRollsBackPartialFileWrites(t *testing.T) {
 				writeErr: tt.writeErr,
 			}
 			sink := newSink(writer)
+			sink.failures.fallback = io.Discard
 
 			logger := sink.Logger()
 			logger.Info().Msg("discarded partial event")
@@ -635,12 +728,20 @@ func TestSinkRetainsWriteFailuresWithoutZerologStderrFallback(t *testing.T) {
 			}
 			sink := newSink(writer)
 
+			var notices bytes.Buffer
+
+			sink.failures.fallback = &notices
+
 			stderr := captureStderr(t, func() {
 				logger := sink.Logger()
 				logger.Info().Msg("retained failure")
 			})
 			if len(stderr) != 0 {
 				t.Fatalf("zerolog wrote fallback stderr: %q", stderr)
+			}
+
+			if !strings.Contains(notices.String(), "1 log records dropped") {
+				t.Errorf("failure notice = %q, want one dropped record reported", notices.String())
 			}
 
 			firstErr := sink.Close()
@@ -930,6 +1031,7 @@ func TestZerologContextEventsRetainFailuresWithoutStderrLeak(t *testing.T) {
 		closeErr: errTestSinkClose,
 	}
 	sink := newSink(writer)
+	sink.failures.fallback = io.Discard
 
 	logger := sink.Logger()
 	ctx := logger.WithContext(t.Context())

@@ -694,6 +694,102 @@ func TestDisplayRetainedLogsWithLineLimitReportsMalformedRecordAndKeepsRendering
 	}
 }
 
+func TestDisplayRetainedLogsSkipsMalformedRecordWithoutDiagnosticsWriter(t *testing.T) {
+	content := boundedLogRecord("2001-02-03T04:05:06Z", "before") +
+		"not json\n" +
+		boundedLogRecord("2001-02-03T04:05:08Z", "after")
+	path := writeLogsTestFile(t, content)
+
+	for _, opts := range []Options{{Lines: 10, UTC: true}, {All: true, UTC: true}} {
+		var output bytes.Buffer
+
+		if err := DisplayRetainedLogs(t.Context(), &output, nil, path, opts); err != nil {
+			t.Fatalf("DisplayRetainedLogs(%+v) error = %v", opts, err)
+		}
+
+		want := "2001-02-03 04:05:06 INFO  probe: before\n" +
+			"2001-02-03 04:05:08 INFO  probe: after\n"
+		if output.String() != want {
+			t.Fatalf("DisplayRetainedLogs(%+v) output = %q, want %q", opts, output.String(), want)
+		}
+	}
+}
+
+func TestLogRendererEscapesTerminalControlsInStructuredFields(t *testing.T) {
+	record := []byte(`{"level":"error","component":"probe","message":"failed",` +
+		`"error_context":{"path":"a\u009b2Jb\u202ec"}}` + "\n")
+
+	rendered, err := RenderLogLine(record, Styles{})
+	if err != nil {
+		t.Fatalf("RenderLogLine() error = %v", err)
+	}
+
+	if strings.ContainsAny(rendered, "\u009b\u202e") {
+		t.Fatalf("rendered = %q, want no raw C1 control or bidirectional override", rendered)
+	}
+
+	if !strings.Contains(rendered, `error_context={"path":"a\u009b2Jb\u202ec"}`) {
+		t.Fatalf("rendered = %q, want the structured value with visible escapes", rendered)
+	}
+}
+
+func TestSplitLogRecordsKeepsAFinalRecordWithoutNewline(t *testing.T) {
+	got := splitLogRecords([]byte("{\"a\":1}\n{\"b\":2}"))
+	if len(got) != 2 || string(got[1]) != `{"b":2}` {
+		t.Fatalf("splitLogRecords() = %q, want the unterminated record kept", got)
+	}
+}
+
+func TestDisplayRetainedLogsShowsAFinalRecordWithoutNewline(t *testing.T) {
+	last := boundedLogRecord("2001-02-03T04:05:08Z", "last")
+	path := writeLogsTestFile(
+		t,
+		boundedLogRecord("2001-02-03T04:05:06Z", "first")+strings.TrimSuffix(last, "\n"),
+	)
+
+	tests := []struct {
+		opts Options
+		want string
+	}{
+		{
+			opts: Options{Lines: 10, UTC: true},
+			want: "2001-02-03 04:05:06 INFO  probe: first\n2001-02-03 04:05:08 INFO  probe: last\n",
+		},
+		{
+			opts: Options{All: true, UTC: true},
+			want: "2001-02-03 04:05:06 INFO  probe: first\n2001-02-03 04:05:08 INFO  probe: last\n",
+		},
+		{
+			opts: Options{Lines: 1, Raw: true},
+			want: last,
+		},
+	}
+
+	for _, tt := range tests {
+		var output, diagnostics bytes.Buffer
+
+		if err := DisplayRetainedLogs(
+			t.Context(),
+			&output,
+			&diagnostics,
+			path,
+			tt.opts,
+		); err != nil {
+			t.Fatalf("DisplayRetainedLogs(%+v) error = %v", tt.opts, err)
+		}
+
+		if output.String() != tt.want || diagnostics.Len() != 0 {
+			t.Fatalf(
+				"DisplayRetainedLogs(%+v) output = %q, diagnostics = %q, want %q",
+				tt.opts,
+				output.String(),
+				diagnostics.String(),
+				tt.want,
+			)
+		}
+	}
+}
+
 func TestDisplayRetainedLogsWithLineLimitShowsOnlyTheLastRecords(t *testing.T) {
 	content := boundedLogRecord("2001-02-03T04:05:01Z", "one") +
 		boundedLogRecord("2001-02-03T04:05:02Z", "two") +

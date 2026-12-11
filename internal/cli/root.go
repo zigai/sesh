@@ -179,6 +179,8 @@ func newBaseRootCommand() *cobra.Command {
 	rootCommand.PersistentFlags().
 		Bool("no-config", false, "Use built-in settings without reading configuration files")
 	rootCommand.PersistentFlags().
+		String(logLevelFlag, "", "Override logging level (trace, debug, info, warn, error, disabled)")
+	rootCommand.PersistentFlags().
 		Bool(setup.BindingFlag, false, "Report through tmux messages, as a key binding run by run-shell")
 	_ = rootCommand.PersistentFlags().MarkHidden(setup.BindingFlag)
 
@@ -257,6 +259,10 @@ func newHooksListCommand(use string, short string, validate bool) *cobra.Command
 			ctx := clibase.CommandContext(cmd)
 			return runHooksList(ctx, cmd, validate)
 		},
+	}
+
+	if validate {
+		cmd.Annotations = map[string]string{clibase.AnnotationOperation: "validate_hooks"}
 	}
 
 	clibase.AddJSONFlag(cmd)

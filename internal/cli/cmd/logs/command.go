@@ -75,6 +75,7 @@ var (
 		"cli",
 		"daemon",
 		"hooks",
+		"logging",
 		"picker",
 		"remote",
 		"remote_bridge",
@@ -338,6 +339,8 @@ func parseLogsOptions(cmd *cobra.Command) (logview.Options, error) {
 		HasUntil:          false,
 		Grep:              nil,
 		InvertGrep:        getBoolFlag(cmd, "invert-match"),
+		BackupCount:       0,
+		HasBackupCount:    false,
 	}
 
 	if err := parseLogsLinesOptions(cmd, &opts); err != nil {
@@ -599,6 +602,9 @@ func runLogs(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return oops.In("cli").With("operation", "resolve_log_file").Wrap(err)
 	}
+
+	opts.BackupCount = cfg.Settings.LogBackups
+	opts.HasBackupCount = true
 
 	if err := logview.DisplayRetainedLogs(
 		ctx,

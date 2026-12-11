@@ -795,6 +795,7 @@ func TestLogLevelValidation(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty defaults to info", level: ""},
+		{name: "trace valid", level: "trace"},
 		{name: "debug valid", level: "debug"},
 		{name: "info valid", level: "info"},
 		{name: "warn valid", level: "warn"},
@@ -831,6 +832,68 @@ func TestLogLevelValidation(t *testing.T) {
 
 			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
 				t.Fatalf("Load() with log_level %q error = %v, want %q", tt.level, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLogRotationValidation(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings string
+		wantErr  string
+	}{
+		{name: "no backups valid", settings: "log_backups = 0"},
+		{name: "maximum backups valid", settings: "log_backups = 100"},
+		{name: "small size valid", settings: "log_max_bytes = 1"},
+		{
+			name:     "negative backups",
+			settings: "log_backups = -1",
+			wantErr:  "invalid settings.log_backups",
+		},
+		{
+			name:     "too many backups",
+			settings: "log_backups = 101",
+			wantErr:  "invalid settings.log_backups",
+		},
+		{
+			name:     "zero size",
+			settings: "log_max_bytes = 0",
+			wantErr:  "invalid settings.log_max_bytes",
+		},
+		{
+			name:     "negative size",
+			settings: "log_max_bytes = -1",
+			wantErr:  "invalid settings.log_max_bytes",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configHome := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", configHome)
+
+			configDir := filepath.Join(configHome, "sesh")
+			if err := os.MkdirAll(configDir, 0o755); err != nil {
+				t.Fatalf("creating config directory: %v", err)
+			}
+
+			content := "[settings]\n" + tt.settings + "\n"
+			if err := os.WriteFile(
+				filepath.Join(configDir, "config.toml"),
+				[]byte(content),
+				0o600,
+			); err != nil {
+				t.Fatalf("writing config: %v", err)
+			}
+
+			_, err := config.Load()
+			if tt.wantErr == "" && err != nil {
+				t.Fatalf("Load() with %s unexpected error = %v", tt.settings, err)
+			}
+
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("Load() with %s error = %v, want %q", tt.settings, err, tt.wantErr)
 			}
 		})
 	}

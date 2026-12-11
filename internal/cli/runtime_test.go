@@ -13,7 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 
 	"github.com/zigai/sesh/internal/action"
@@ -265,6 +267,234 @@ func TestApplicationDisabledLogging(t *testing.T) {
 	)
 	if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("disabled log exists: %v", err)
+	}
+}
+
+func TestApplicationLogLevelComesFromFlagOrConfig(t *testing.T) {
+	tests := []struct {
+		name        string
+		configLevel string
+		flag        []string
+		wantLines   int
+	}{
+		{name: "empty config level means info", configLevel: "", wantLines: 2},
+		{
+			name:        "flag lowers the configured level",
+			configLevel: "error",
+			flag:        []string{"--log-level", "info"},
+			wantLines:   2,
+		},
+		{
+			name:        "flag raises the configured level",
+			configLevel: "info",
+			flag:        []string{"--log-level", "ERROR"},
+			wantLines:   1,
+		},
+		{
+			name:        "flag disables logging",
+			configLevel: "info",
+			flag:        []string{"--log-level", "disabled"},
+			wantLines:   0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, logPath := runtimeConfig(t, tt.configLevel)
+			args := append([]string{
+				snapshotCmd,
+				"history",
+				testRepositoryFlag,
+				filepath.Join(t.TempDir(), "missing"),
+				testConfigFlag,
+				cfg,
+				testJSONFlag,
+			}, tt.flag...)
+
+			var stdout, stderr bytes.Buffer
+
+			err := ExecuteApplication(t.Context(), args, nil, &stdout, &stderr)
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected outcome: %v", err)
+			}
+
+			data, err := os.ReadFile(logPath)
+			if errors.Is(err, os.ErrNotExist) {
+				data = nil
+			} else if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := bytes.Count(data, []byte("\n")); got != tt.wantLines {
+				t.Fatalf("log records = %d, want %d: %s", got, tt.wantLines, data)
+			}
+		})
+	}
+}
+
+func TestApplicationRejectsInvalidLogLevelFlag(t *testing.T) {
+	cfg, logPath := runtimeConfig(t, "info")
+
+	var stdout, stderr bytes.Buffer
+
+	err := ExecuteApplication(
+		t.Context(),
+		[]string{snapshotCmd, "history", "--log-level", "verbose", testConfigFlag, cfg},
+		nil,
+		&stdout,
+		&stderr,
+	)
+	if ExitCode(err) != exitCodeUsage {
+		t.Fatalf("unexpected outcome: %v", err)
+	}
+
+	if !strings.Contains(stderr.String(), "invalid --log-level") {
+		t.Fatalf("stderr = %q, want the flag named", stderr.String())
+	}
+
+	if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("usage touched log: %v", err)
+	}
+}
+
+func TestReloadedLogLevelReachesTheRunningCommandUnlessTheFlagSetIt(t *testing.T) {
+	for _, flagged := range []bool{false, true} {
+		t.Run("flag="+strconv.FormatBool(flagged), func(t *testing.T) {
+			cfg, logPath := runtimeConfig(t, "info")
+			root := newRootCommand()
+
+			cmd, _, err := root.Find([]string{"daemon", "agent-window-status"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+				if err := clibase.SetLogLevel(cmd.Context(), "debug"); err != nil {
+					return err
+				}
+
+				zerolog.Ctx(cmd.Context()).Debug().Msg("debug after reload")
+
+				return nil
+			}
+
+			args := []string{"daemon", "agent-window-status", testConfigFlag, cfg}
+			if flagged {
+				args = append(args, "--log-level", "info")
+			}
+
+			root.SetArgs(args)
+
+			runtime := commandRuntime{cmd: root}
+			root.PersistentPreRunE = runtime.prepare
+
+			_, runErr := root.ExecuteContextC(t.Context())
+			if err := errors.Join(runErr, runtime.finish(runErr)); err != nil {
+				t.Fatal(err)
+			}
+
+			data, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := bytes.Contains(data, []byte("debug after reload")); got == flagged {
+				t.Fatalf("debug record written = %t with flag = %t: %s", got, flagged, data)
+			}
+		})
+	}
+}
+
+func TestReloadEnablesLoggingThatStartedDisabled(t *testing.T) {
+	cfg, logPath := runtimeConfig(t, "disabled")
+	root := newRootCommand()
+
+	cmd, _, err := root.Find([]string{"daemon", "agent-window-status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		logger := zerolog.Ctx(cmd.Context())
+		logger.Error().Msg("error while disabled")
+
+		if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("disabled logging touched the log file: %v", err)
+		}
+
+		if err := clibase.SetLogLevel(cmd.Context(), "info"); err != nil {
+			return err
+		}
+
+		logger.Debug().Msg("debug after reload")
+		logger.Info().Msg("info after reload")
+
+		return nil
+	}
+
+	root.SetArgs([]string{"daemon", "agent-window-status", testConfigFlag, cfg})
+
+	runtime := commandRuntime{cmd: root}
+	root.PersistentPreRunE = runtime.prepare
+
+	_, runErr := root.ExecuteContextC(t.Context())
+	if err := errors.Join(runErr, runtime.finish(runErr)); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Contains(data, []byte("info after reload")) ||
+		bytes.Contains(data, []byte("debug after reload")) ||
+		bytes.Contains(data, []byte("error while disabled")) {
+		t.Fatalf("log after reload = %s", data)
+	}
+}
+
+func TestPanicIsLoggedAndFlushedBeforeItContinues(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "sesh.log")
+	runtime := commandRuntime{
+		cmd:         nil,
+		sink:        logging.OpenBackground(logPath),
+		operation:   "history",
+		output:      nil,
+		diagnostics: nil,
+		started:     time.Time{},
+	}
+
+	var recovered any
+
+	func() {
+		defer func() { recovered = recover() }()
+		defer runtime.recoverPanic()
+
+		panic("command broke")
+	}()
+
+	if recovered != "command broke" {
+		t.Fatalf("recovered = %v, want the original panic", recovered)
+	}
+
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var record map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(data), &record); err != nil {
+		t.Fatalf("log = %s: %v", data, err)
+	}
+
+	if record["reason"] != "panic" || record["panic_type"] != "string" ||
+		!strings.Contains(fmt.Sprint(record["stack"]), "recoverPanic") {
+		t.Fatalf("panic record = %s", data)
+	}
+
+	if bytes.Contains(data, []byte("command broke")) {
+		t.Fatalf("panic record leaked the panic payload: %s", data)
 	}
 }
 
@@ -604,6 +834,7 @@ var runtimePlainLogFields = []string{
 	"error_domain",
 	"error_step",
 	"generation",
+	"attempt",
 	"restore_id",
 	"restart_panes",
 	"resume_panes",

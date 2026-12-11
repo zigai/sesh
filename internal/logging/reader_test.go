@@ -99,6 +99,159 @@ func TestTruncateClearsActiveAndRemovesRotatedBackups(t *testing.T) {
 	}
 }
 
+func TestTruncateRemovesNumberedBackupsAfterGapsAndKeepsOtherNames(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	path := filepath.Join(root, "sesh.log")
+	backups := []string{rotationPath(path, 3), rotationPath(path, 12)}
+	unrelated := []string{
+		path + ".03",
+		path + ".1x",
+		path + ".0",
+		path + ".bak",
+		filepath.Join(root, "other.log.1"),
+	}
+
+	for _, name := range slices.Concat([]string{path}, backups, unrelated) {
+		if err := os.WriteFile(name, []byte("entry\n"), 0o600); err != nil {
+			t.Fatalf("WriteFile(%s) error = %v", name, err)
+		}
+	}
+
+	if err := Truncate(t.Context(), path); err != nil {
+		t.Fatalf("Truncate() error = %v", err)
+	}
+
+	for _, backup := range backups {
+		if _, err := os.Lstat(backup); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("backup %s error = %v, want not exist", backup, err)
+		}
+	}
+
+	for _, name := range unrelated {
+		if _, err := os.Lstat(name); err != nil {
+			t.Fatalf("unrelated file %s error = %v, want it kept", name, err)
+		}
+	}
+}
+
+func TestTruncateRemovesLeftoverBackupWithoutActiveLogOrLock(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "sesh.log")
+	leftover := rotationPath(path, 4)
+
+	if err := os.WriteFile(leftover, []byte("entry\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	if err := Truncate(t.Context(), path); err != nil {
+		t.Fatalf("Truncate() error = %v", err)
+	}
+
+	if _, err := os.Lstat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("leftover backup error = %v, want not exist", err)
+	}
+}
+
+func TestStreamLogsReadsOnlyTheConfiguredBackups(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	path := filepath.Join(root, "sesh.log")
+	files := map[string]string{
+		rotationPath(path, 2): `{"level":"info","message":"second backup"}` + "\n",
+		rotationPath(path, 1): `{"level":"info","message":"first backup"}` + "\n",
+		path:                  `{"level":"info","message":"active"}` + "\n",
+	}
+
+	for filePath, data := range files {
+		if err := os.WriteFile(filePath, []byte(data), 0o600); err != nil {
+			t.Fatalf("WriteFile(%s) error = %v", filePath, err)
+		}
+	}
+
+	tests := []struct {
+		name string
+		opts ReadOptions
+		want string
+	}{
+		{
+			name: "no backups",
+			opts: ReadOptions{All: true, BackupCount: 0, HasBackupCount: true},
+			want: files[path],
+		},
+		{
+			name: "one backup",
+			opts: ReadOptions{All: true, BackupCount: 1, HasBackupCount: true},
+			want: files[rotationPath(path, 1)] + files[path],
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			if err := StreamLogs(t.Context(), path, tt.opts, &buf); err != nil {
+				t.Fatalf("StreamLogs() error = %v", err)
+			}
+
+			if got := buf.String(); got != tt.want {
+				t.Fatalf("StreamLogs() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamLogsWithoutFollowWritesAValidFinalRecordWithoutNewline(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name:    "valid record",
+			content: `{"a":1}` + "\n" + `{"b":2}`,
+			want:    `{"a":1}` + "\n" + `{"b":2}` + "\n",
+		},
+		{
+			name:    "torn record",
+			content: `{"a":1}` + "\n" + `{"b":`,
+			want:    `{"a":1}` + "\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "sesh.log")
+			if err := os.WriteFile(rotationPath(path, 1), []byte(tt.content), 0o600); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatalf("WriteFile() error = %v", err)
+			}
+
+			for _, opts := range []ReadOptions{{All: true}, {Lines: 10}} {
+				var buf bytes.Buffer
+				if err := StreamLogs(t.Context(), path, opts, &buf); err != nil {
+					t.Fatalf("StreamLogs(%+v) error = %v", opts, err)
+				}
+
+				if got := buf.String(); got != tt.want+tt.want {
+					t.Fatalf("StreamLogs(%+v) = %q, want %q", opts, got, tt.want+tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestTruncateRejectsSymlink(t *testing.T) {
 	t.Parallel()
 
@@ -429,7 +582,7 @@ func TestStreamLogsFollowAcrossCopyTruncate(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "follow_rotate.log")
-	sink := openTestRotatingSink(t, path, rotationPolicy{maxBytes: 256, backupCount: 2})
+	sink := openTestRotatingSink(t, path, RotationPolicy{MaxBytes: 256, BackupCount: 2})
 	logger := sink.Logger()
 	logger.Info().Msg("first-event")
 
@@ -617,7 +770,7 @@ func TestFollowDrainsBeforeRotation(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "follow_drain.log")
-	sink := openTestRotatingSink(t, path, rotationPolicy{maxBytes: 500, backupCount: 2})
+	sink := openTestRotatingSink(t, path, RotationPolicy{MaxBytes: 500, BackupCount: 2})
 	logger := sink.Logger()
 
 	ctx, cancel := context.WithCancel(t.Context())

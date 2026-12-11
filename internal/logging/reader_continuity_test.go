@@ -104,7 +104,7 @@ func TestFollowKeepsPartialLineAndDrainsBeforeRename(t *testing.T) {
 
 	var output bytes.Buffer
 
-	state, err := readInitialLogs(t.Context(), []string{path}, FilterOptions{}, &output)
+	state, err := readInitialLogs(t.Context(), []string{path}, ReadOptions{Follow: true}, &output)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestFollowTruncateClearsUnterminatedRecord(t *testing.T) {
 
 	var output bytes.Buffer
 
-	state, err := readInitialLogs(t.Context(), []string{path}, FilterOptions{}, &output)
+	state, err := readInitialLogs(t.Context(), []string{path}, ReadOptions{Follow: true}, &output)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,12 @@ func TestFollowPreservesOutputFailureAtRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	state, err := readInitialLogs(t.Context(), []string{path}, FilterOptions{}, io.Discard)
+	state, err := readInitialLogs(
+		t.Context(),
+		[]string{path},
+		ReadOptions{Follow: true},
+		io.Discard,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

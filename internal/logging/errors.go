@@ -20,6 +20,7 @@ var (
 	ErrLogRecordTooLong       = errors.New("log record exceeds maximum line length")
 	ErrLogReadLimit           = errors.New("retained log read exceeds resource bounds")
 	ErrLockTimeout            = errors.New("timeout acquiring log file lock")
+	ErrLogLevelInvalid        = errors.New("invalid log level")
 )
 
 func wrapErr(err error, code string, msg string) error {

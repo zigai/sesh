@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/zigai/sesh/internal/display"
+	"github.com/zigai/sesh/internal/logging"
 )
 
 const (
@@ -19,6 +20,7 @@ const (
 	maxRemoteIDBytes                    = 256
 	maxRemoteArgumentBytes              = 16 << 10
 	minimumSnapshotCount                = 5
+	maximumLogBackups                   = 100
 	maximumSnapshotRetentionDays        = math.MaxInt64 / int64(24*time.Hour)
 
 	MaxRemoteConnections               = 128
@@ -66,6 +68,8 @@ var (
 		"invalid agent_sessions.status_time_format",
 	)
 	errInvalidLogLevel         = errors.New("invalid settings.log_level")
+	errInvalidLogMaxBytes      = errors.New("invalid settings.log_max_bytes")
+	errInvalidLogBackups       = errors.New("invalid settings.log_backups")
 	errShortcutStyleInvalid    = errors.New("invalid settings.shortcut_style")
 	errSessionKeyActionInvalid = errors.New("invalid settings.session_key_action")
 	errSessionPrefixInvalid    = errors.New("invalid keys.session_prefix")
@@ -548,6 +552,7 @@ func validateConfig(cfg *Config) error {
 		func() error { return ValidateHookConfig(cfg.Hooks) },
 		func() error { return validateDisplayModes(cfg.Settings.DisplayModes) },
 		func() error { return validateLogLevel(cfg.Settings.LogLevel) },
+		func() error { return validateLogRotation(cfg.Settings) },
 		func() error { return validateShortcutStyle(cfg.Settings.ShortcutStyle) },
 		func() error { return validateSessionKeyAction(cfg.Settings.SessionKeyAction) },
 		func() error { return ValidateDisplayConfig(cfg.Display) },
@@ -856,16 +861,36 @@ func validateSessionKeyAction(sessionKeyAction string) error {
 }
 
 func validateLogLevel(level string) error {
-	switch strings.ToLower(strings.TrimSpace(level)) {
-	case "", "debug", "info", "warn", "error", "disabled":
-		return nil
-	default:
+	if _, err := logging.ParseLevel(level); err != nil {
 		return fmt.Errorf(
-			"%w %q: expected debug, info, warn, error, or disabled",
+			"%w %q: expected trace, debug, info, warn, error, or disabled",
 			errInvalidLogLevel,
 			level,
 		)
 	}
+
+	return nil
+}
+
+func validateLogRotation(settings SettingsConfig) error {
+	if settings.LogMaxBytes <= 0 {
+		return fmt.Errorf(
+			"%w %d: expected a positive byte count",
+			errInvalidLogMaxBytes,
+			settings.LogMaxBytes,
+		)
+	}
+
+	if settings.LogBackups < 0 || settings.LogBackups > maximumLogBackups {
+		return fmt.Errorf(
+			"%w %d: expected 0 to %d",
+			errInvalidLogBackups,
+			settings.LogBackups,
+			maximumLogBackups,
+		)
+	}
+
+	return nil
 }
 
 func validateHookTimeout(label string, value string) error {
