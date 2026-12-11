@@ -102,40 +102,44 @@ func runUVPopup(
 		return model, wrapPickerProgramError(err)
 	}
 
-	renderer := newUVPopupRenderer(opts.Output, opts.Env, opts.Profile, width, height)
+	sess := &uvSession{
+		model:      model,
+		opts:       opts,
+		renderer:   nil,
+		msgs:       make(chan tea.Msg, uvMsgQueueSize),
+		errCh:      make(chan error, 1),
+		resizes:    nil,
+		flushTimer: nil,
+		prevState:  prevState,
+		stopInput:  nil,
+	}
+	defer sess.restoreRaw()
+
+	sess.renderer = newUVPopupRenderer(opts.Output, opts.Env, opts.Profile, width, height)
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 
-	msgs := make(chan tea.Msg, uvMsgQueueSize)
-	errCh := make(chan error, 1)
-
-	stopInput, err := startUVInput(runCtx, opts.Input, envLookup(opts.Env, "TERM"), msgs, errCh)
+	sess.stopInput, err = startUVInput(
+		runCtx,
+		opts.Input,
+		envLookup(opts.Env, "TERM"),
+		sess.msgs,
+		sess.errCh,
+	)
 	if err != nil {
-		_ = term.Restore(opts.Input.Fd(), prevState)
-
 		return model, wrapPickerProgramError(err)
 	}
 
 	resizes, stopResizes := startUVResizeSource(opts.Output, opts.Resizes)
 	defer stopResizes()
 
-	flushTimer := time.NewTimer(time.Hour)
+	sess.resizes = resizes
 
-	flushTimer.Stop()
-	defer flushTimer.Stop()
+	sess.flushTimer = time.NewTimer(time.Hour)
 
-	sess := &uvSession{
-		model:      model,
-		opts:       opts,
-		renderer:   renderer,
-		msgs:       msgs,
-		errCh:      errCh,
-		resizes:    resizes,
-		flushTimer: flushTimer,
-		prevState:  prevState,
-		stopInput:  stopInput,
-	}
+	sess.flushTimer.Stop()
+	defer sess.flushTimer.Stop()
 	defer sess.cleanup()
 
 	return sess.run(ctx, runCtx)
@@ -147,17 +151,17 @@ func (s *uvSession) cleanup() {
 	}
 
 	s.renderer.close()
-	s.restoreRaw()
 }
 
 func (s *uvSession) restoreRaw() {
 	if s.prevState != nil {
 		_ = term.Restore(s.opts.Input.Fd(), s.prevState)
+		s.prevState = nil
 	}
 }
 
 func (s *uvSession) dispatchCmd(runCtx context.Context, cmd tea.Cmd) {
-	runUVCmd(runCtx, cmd, s.msgs)
+	runUVCmd(runCtx, cmd, s.msgs, s.errCh)
 }
 
 func (s *uvSession) updateModel(runCtx context.Context, msg tea.Msg) {
@@ -171,17 +175,29 @@ func (s *uvSession) updateModel(runCtx context.Context, msg tea.Msg) {
 }
 
 func (s *uvSession) run(ctx context.Context, runCtx context.Context) (*tui.Model, error) {
+	err := s.loop(ctx, runCtx)
+
+	return s.model, err
+}
+
+func (s *uvSession) loop(ctx context.Context, runCtx context.Context) (err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			err = recoveredPanic("run_picker_popup", value)
+		}
+	}()
+
 	//nolint:contextcheck // Bubble Tea Model.Init carries lifecycle context on the model.
 	s.dispatchCmd(runCtx, s.model.Init())
 
 	if err := s.renderer.render(s.model.View(), s.flushTimer); err != nil {
-		return s.model, wrapPickerProgramError(err)
+		return wrapPickerProgramError(err)
 	}
 
 	for {
 		done, err := s.step(ctx, runCtx)
 		if done || err != nil {
-			return s.model, err
+			return err
 		}
 	}
 }
@@ -258,9 +274,12 @@ func (s *uvSession) handleExec(runCtx context.Context, req tui.ExecRequestMsg) e
 
 	execErr := runUVExec(req.Cmd, s.opts.Input, s.opts.Output)
 
-	if nextState, rawErr := term.MakeRaw(s.opts.Input.Fd()); rawErr == nil {
-		s.prevState = nextState
+	nextState, rawErr := term.MakeRaw(s.opts.Input.Fd())
+	if rawErr != nil {
+		return wrapPickerProgramError(rawErr)
 	}
+
+	s.prevState = nextState
 
 	s.renderer.reenter()
 
@@ -468,6 +487,7 @@ func startUVInput(
 	go func() {
 		defer close(done)
 		defer close(rawEvents)
+		defer recoverUVPanic(inputCtx, "read_picker_input", errCh)
 
 		streamErr := drv.StreamEvents(inputCtx, rawEvents)
 		if streamErr == nil && inputCtx.Err() == nil {
@@ -570,12 +590,14 @@ func translateUVTerminalEvent(ev uv.Event) tea.Msg {
 	}
 }
 
-func runUVCmd(ctx context.Context, cmd tea.Cmd, msgs chan<- tea.Msg) {
+func runUVCmd(ctx context.Context, cmd tea.Cmd, msgs chan<- tea.Msg, errCh chan<- error) {
 	if cmd == nil {
 		return
 	}
 
 	go func() {
+		defer recoverUVPanic(ctx, "run_picker_command", errCh)
+
 		msg := cmd()
 		if msg == nil {
 			return
@@ -583,7 +605,7 @@ func runUVCmd(ctx context.Context, cmd tea.Cmd, msgs chan<- tea.Msg) {
 
 		if batch, ok := msg.(tea.BatchMsg); ok {
 			for _, sub := range batch {
-				runUVCmd(ctx, sub, msgs)
+				runUVCmd(ctx, sub, msgs, errCh)
 			}
 
 			return
@@ -594,6 +616,18 @@ func runUVCmd(ctx context.Context, cmd tea.Cmd, msgs chan<- tea.Msg) {
 		case <-ctx.Done():
 		}
 	}()
+}
+
+func recoverUVPanic(ctx context.Context, operation string, errCh chan<- error) {
+	value := recover()
+	if value == nil {
+		return
+	}
+
+	select {
+	case errCh <- recoveredPanic(operation, value):
+	case <-ctx.Done():
+	}
 }
 
 func startUVResizeSource(

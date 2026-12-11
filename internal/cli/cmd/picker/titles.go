@@ -15,12 +15,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/samber/oops"
 	"github.com/zigai/aht/v2/pkg/aht"
 	"github.com/zigai/aht/v2/pkg/registry"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/zigai/sesh/internal/agents"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/session"
 )
 
@@ -37,6 +40,12 @@ type titleCache struct {
 	//exhaustruct:optional
 	codexCache map[string]codexTitleEntry
 	inflight   singleflight.Group
+	//exhaustruct:optional
+	episodeMu sync.Mutex
+	//exhaustruct:optional
+	readEpisode logging.Episode
+	//exhaustruct:optional
+	saveEpisode logging.Episode
 }
 
 type codexTitleEntry struct {
@@ -80,14 +89,19 @@ func (c *titleCache) annotate(
 
 	titles := make([]string, len(lookups))
 	changed := make([]bool, len(lookups))
+	failures := make([]error, len(lookups))
 	codexIndexes, codexLookups := c.splitCodexLookups(lookups, titles, time.Now())
 
-	var readers errgroup.Group
+	var (
+		readers  errgroup.Group
+		codexErr error
+	)
+
 	readers.SetLimit(runtime.GOMAXPROCS(0))
 
 	if len(codexLookups) > 0 {
 		readers.Go(func() error {
-			c.fetchCodexTitles(ctx, codexLookups, codexIndexes, titles)
+			codexErr = c.fetchCodexTitles(ctx, codexLookups, codexIndexes, titles)
 
 			return nil
 		})
@@ -99,7 +113,7 @@ func (c *titleCache) annotate(
 		}
 
 		readers.Go(func() error {
-			titles[i], changed[i] = c.title(ctx, lookups[i])
+			titles[i], changed[i], failures[i] = c.title(ctx, lookups[i])
 
 			return nil
 		})
@@ -107,8 +121,10 @@ func (c *titleCache) annotate(
 
 	_ = readers.Wait()
 
+	c.observeReads(ctx, errors.Join(codexErr, errors.Join(failures...)))
+
 	if c.retain(lookups) || slices.Contains(changed, true) {
-		c.persist()
+		c.persist(ctx)
 	}
 
 	applyResolvedTitles(summaries, registryIDs, titles)
@@ -149,7 +165,7 @@ func (c *titleCache) fetchCodexTitles(
 	lookups []aht.Session,
 	indexes []int,
 	titles []string,
-) {
+) error {
 	found, err := aht.SessionTitles(ctx, lookups)
 	for idx := range found {
 		if idx < len(indexes) {
@@ -157,8 +173,12 @@ func (c *titleCache) fetchCodexTitles(
 		}
 	}
 
-	if err != nil || len(found) != len(lookups) {
-		return
+	if err != nil {
+		return oops.In("cli").With("operation", "read_session_titles").Wrap(err)
+	}
+
+	if len(found) != len(lookups) {
+		return nil
 	}
 
 	fetchedAt := time.Now()
@@ -176,6 +196,8 @@ func (c *titleCache) fetchCodexTitles(
 			fetchedAt: fetchedAt,
 		}
 	}
+
+	return nil
 }
 
 func applyResolvedTitles(
@@ -231,7 +253,7 @@ func (c *titleCache) restore() {
 	c.mu.Unlock()
 }
 
-func (c *titleCache) persist() {
+func (c *titleCache) persist(ctx context.Context) {
 	path := sessionTitlesPath()
 	if path == "" {
 		return
@@ -242,23 +264,61 @@ func (c *titleCache) persist() {
 	maps.Copy(snapshot, c.cache)
 	c.mu.Unlock()
 
-	_ = saveSessionTitles(path, snapshot)
+	err := saveSessionTitles(path, snapshot)
+
+	c.episodeMu.Lock()
+	changed := c.saveEpisode.Observe(err)
+	c.episodeMu.Unlock()
+
+	if changed && err != nil {
+		zerolog.Ctx(ctx).Warn().Str("component", "picker").
+			Str("operation", "save_session_titles").Str("status", "degraded").
+			Str("reason", "save_failed").
+			Func(logging.Cause(err)).Msg("session titles were not stored")
+	}
 }
 
-func (c *titleCache) title(ctx context.Context, lookup aht.Session) (string, bool) {
+func (c *titleCache) observeReads(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	c.episodeMu.Lock()
+	changed := c.readEpisode.Observe(err)
+	c.episodeMu.Unlock()
+
+	if !changed {
+		return
+	}
+
+	if err == nil {
+		zerolog.Ctx(ctx).Info().Str("component", "picker").
+			Str("operation", "read_session_titles").Str("status", "recovered").
+			Msg("session titles are read again")
+
+		return
+	}
+
+	zerolog.Ctx(ctx).Warn().Str("component", "picker").
+		Str("operation", "read_session_titles").Str("status", "degraded").
+		Str("reason", "read_failed").
+		Func(logging.Cause(err)).Msg("session titles were not read")
+}
+
+func (c *titleCache) title(ctx context.Context, lookup aht.Session) (string, bool, error) {
 	// Codex titles come from the Codex index and SQLite state DB rather than the transcript file,
 	// so transcript file stamps cannot detect renames.
 	if lookup.Harness == aht.HarnessCodex {
-		found, _ := aht.SessionTitles(ctx, []aht.Session{lookup})
+		title, err := readSessionTitle(ctx, lookup)
 
-		return found[0], false
+		return title, false, err
 	}
 
-	info, err := os.Lstat(lookup.SessionPath)
-	if err != nil || !info.Mode().IsRegular() {
-		found, _ := aht.SessionTitles(ctx, []aht.Session{lookup})
+	info, statErr := os.Lstat(lookup.SessionPath)
+	if statErr != nil || !info.Mode().IsRegular() {
+		title, err := readSessionTitle(ctx, lookup)
 
-		return found[0], false
+		return title, false, err
 	}
 
 	stamp := newSessionNameStamp(info)
@@ -269,31 +329,42 @@ func (c *titleCache) title(ctx context.Context, lookup aht.Session) (string, boo
 	c.mu.Unlock()
 
 	if ok && cached.stamp == stamp {
-		return cached.title, false
+		return cached.title, false, nil
 	}
 
 	updated := false
 
-	value, _, _ := c.inflight.Do(key, func() (any, error) {
-		found, err := aht.SessionTitles(ctx, []aht.Session{lookup})
-		if err == nil {
-			c.mu.Lock()
-			if c.cache == nil {
-				c.cache = make(map[string]titleState)
-			}
-
-			c.cache[key] = titleState{stamp: stamp, title: found[0]}
-			c.mu.Unlock()
-
-			updated = true
+	value, err, _ := c.inflight.Do(key, func() (any, error) {
+		title, err := readSessionTitle(ctx, lookup)
+		if err != nil {
+			return title, err
 		}
 
-		return found[0], nil
+		c.mu.Lock()
+		if c.cache == nil {
+			c.cache = make(map[string]titleState)
+		}
+
+		c.cache[key] = titleState{stamp: stamp, title: title}
+		c.mu.Unlock()
+
+		updated = true
+
+		return title, nil
 	})
 
 	title, _ := value.(string)
 
-	return title, updated
+	return title, updated, err
+}
+
+func readSessionTitle(ctx context.Context, lookup aht.Session) (string, error) {
+	found, err := aht.SessionTitles(ctx, []aht.Session{lookup})
+	if err != nil {
+		return found[0], oops.In("cli").With("operation", "read_session_titles").Wrap(err)
+	}
+
+	return found[0], nil
 }
 
 func (c *titleCache) retain(lookups []aht.Session) bool {

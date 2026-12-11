@@ -8,10 +8,12 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/rs/zerolog"
 	"github.com/sahilm/fuzzy"
 	"github.com/samber/oops"
 
 	"github.com/zigai/sesh/internal/config"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/tui"
 )
 
@@ -238,7 +240,18 @@ func (m *Model) loadKeysCommand() tea.Cmd {
 			}
 		}
 
-		bindings, err := m.source.ListKeyBindings(m.lifecycle, m.queryTable)
+		ctx := m.lifecycle.operationContext()
+
+		bindings, err := m.source.ListKeyBindings(ctx, m.queryTable)
+		if err != nil && m.lifecycle.Err() == nil {
+			zerolog.Ctx(ctx).Error().
+				Str("component", "tui").
+				Str("operation", "list_key_bindings").
+				Str("status", "failed").
+				Str("reason", "list_failed").
+				Func(logging.Cause(err)).
+				Msg("keys picker could not load tmux key bindings")
+		}
 
 		return keyLoadMsg{bindings: bindings, err: err}
 	}

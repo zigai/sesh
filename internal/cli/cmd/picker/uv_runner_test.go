@@ -5,11 +5,14 @@ package picker
 import (
 	"bytes"
 	"context"
+	"io"
 	"sync"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/muesli/cancelreader"
 
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/config"
@@ -61,6 +64,48 @@ func (uvStubServices) TmuxPaneLocations(
 	context.Context,
 ) ([]tui.PaneLocation, error) {
 	return nil, nil
+}
+
+func TestUVCommandPanicEndsPopupWithError(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]tea.Cmd{
+		"command": func() tea.Msg { panic("command exploded") },
+		"batched command": tea.Batch(
+			func() tea.Msg { return nil },
+			func() tea.Msg { panic("batched command exploded") },
+		),
+	}
+
+	for name, cmd := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			msgs := make(chan tea.Msg, 1)
+			errCh := make(chan error, 1)
+
+			runUVCmd(t.Context(), cmd, msgs, errCh)
+
+			select {
+			case err := <-errCh:
+				if !panicked(err) {
+					t.Fatalf("popup error = %v, want a recovered panic", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("panicking command did not end the popup")
+			}
+		})
+	}
+}
+
+func TestUVInputPanicCarryingAShutdownErrorStillEndsThePopupWithError(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []error{io.EOF, cancelreader.ErrCanceled} {
+		if err := filterUVInputError(recoveredPanic("read_picker_input", value)); !panicked(err) {
+			t.Errorf("input panic with %v = %v, want a recovered panic error", value, err)
+		}
+	}
 }
 
 func TestUVPopupRendersImmediatelyAndClosesQuicklyOnEscape(t *testing.T) {

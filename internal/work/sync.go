@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -31,6 +32,15 @@ var (
 	errPRMismatch = errors.New("gh reported another pull request")
 )
 
+// PRLookupLog logs when pull request refreshes through gh start failing, fail for another reason,
+// or recover. A missing gh is recorded once as skipped.
+type PRLookupLog struct {
+	//exhaustruct:optional
+	mu sync.Mutex
+	//exhaustruct:optional
+	episode logging.Episode
+}
+
 type refresh struct {
 	directory string
 	branch    string
@@ -50,6 +60,11 @@ type ghPR struct {
 	ClosedAt  time.Time `json:"closedAt"`
 }
 
+type prLookups struct {
+	ran bool
+	err error
+}
+
 type cachedPRResult struct {
 	pr  PRLink
 	err error
@@ -62,33 +77,13 @@ type prFinder struct {
 	viewedPRs       map[string]cachedPRResult
 }
 
-func Sync(ctx context.Context, store Store) (bool, error) {
-	state, err := store.Load(ctx)
-	if err != nil {
-		return false, err
+// Sync refreshes the work store once and reports the pull request lookups to prLog, which keeps
+// their failures out of the returned error.
+func Sync(ctx context.Context, store Store, prLog *PRLookupLog) (bool, error) {
+	changed, lookups, err := syncOnce(ctx, store)
+	if lookups.ran {
+		prLog.Observe(ctx, "work", lookups.err)
 	}
-
-	finder := newPRFinder()
-	refreshed := refreshItems(ctx, state.Items, finder.find)
-
-	now := time.Now()
-	probe := State{Version: state.Version, LastID: state.LastID, Items: slices.Clone(state.Items)}
-	wouldChange := probe.apply(refreshed, now)
-	wouldChange = probe.Prune(now.Add(-finishedRetention)) || wouldChange
-
-	if !wouldChange {
-		return false, nil
-	}
-
-	changed := false
-
-	_, err = store.Update(ctx, func(state *State) error {
-		now := time.Now()
-		changed = state.apply(refreshed, now)
-		changed = state.Prune(now.Add(-finishedRetention)) || changed
-
-		return nil
-	})
 
 	return changed, err
 }
@@ -123,15 +118,78 @@ func ViewPR(ctx context.Context, dir string, number int) (PRLink, error) {
 	return viewed.link(), nil
 }
 
+// Observe records the outcome of one round of pull request lookups.
+func (l *PRLookupLog) Observe(ctx context.Context, component string, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	l.mu.Lock()
+	changed := l.episode.Observe(err)
+	l.mu.Unlock()
+
+	if !changed {
+		return
+	}
+
+	logger := zerolog.Ctx(ctx)
+
+	switch {
+	case err == nil:
+		logger.Info().Str("component", component).Str("operation", "refresh_prs").
+			Str("status", "recovered").Msg("pull request refresh recovered")
+	case errors.Is(err, exec.ErrNotFound):
+		logger.Info().Str("component", component).Str("operation", "refresh_prs").
+			Str("status", "skipped").Str("reason", "gh_missing").
+			Msg("gh is not installed, pull requests are not refreshed")
+	default:
+		logger.Warn().Str("component", component).Str("operation", "refresh_prs").
+			Str("status", "degraded").Str("reason", "pr_refresh_failed").
+			Func(logging.Cause(err)).Msg("pull request refresh through gh failed")
+	}
+}
+
+func syncOnce(ctx context.Context, store Store) (bool, prLookups, error) {
+	state, err := store.Load(ctx)
+	if err != nil {
+		return false, prLookups{ran: false, err: nil}, err
+	}
+
+	finder := newPRFinder()
+	refreshed, lookups := refreshItems(ctx, state.Items, finder.find)
+
+	now := time.Now()
+	probe := State{Version: state.Version, LastID: state.LastID, Items: slices.Clone(state.Items)}
+	wouldChange := probe.apply(refreshed, now)
+	wouldChange = probe.Prune(now.Add(-finishedRetention)) || wouldChange
+
+	if !wouldChange {
+		return false, lookups, nil
+	}
+
+	changed := false
+
+	_, err = store.Update(ctx, func(state *State) error {
+		now := time.Now()
+		changed = state.apply(refreshed, now)
+		changed = state.Prune(now.Add(-finishedRetention)) || changed
+
+		return nil
+	})
+
+	return changed, lookups, err
+}
+
 func refreshItems(
 	ctx context.Context,
 	items []Item,
 	find func(context.Context, Item, string) ([]PRLink, error),
-) map[string]refresh {
+) (map[string]refresh, prLookups) {
 	refreshed := make(map[string]refresh, len(items))
 	dirGone := make(map[string]bool)
 	dirBranch := make(map[string]string)
 	ghWorks := true
+	lookups := prLookups{ran: false, err: nil}
 
 	for _, item := range items {
 		if ctx.Err() != nil {
@@ -172,16 +230,24 @@ func refreshItems(
 
 			update.found, err = find(ctx, item, update.branch)
 			ghWorks = !errors.Is(err, exec.ErrNotFound) && ctx.Err() == nil
+
+			lookups.ran = true
+			if lookups.err == nil {
+				lookups.err = err
+			}
 		}
 
 		refreshed[item.ID] = update
 	}
 
-	return refreshed
+	return refreshed, lookups
 }
 
 func syncOnTicks(ctx context.Context, store Store, ticks <-chan time.Time) {
-	var episode logging.Episode
+	var (
+		episode logging.Episode
+		prLog   PRLookupLog
+	)
 
 	for {
 		select {
@@ -190,9 +256,13 @@ func syncOnTicks(ctx context.Context, store Store, ticks <-chan time.Time) {
 		case <-ticks:
 		}
 
-		_, err := Sync(ctx, store)
+		_, lookups, err := syncOnce(ctx, store)
 		if ctx.Err() != nil {
 			return
+		}
+
+		if lookups.ran {
+			prLog.Observe(ctx, "work", lookups.err)
 		}
 
 		switch {

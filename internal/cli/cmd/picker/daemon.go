@@ -5,6 +5,7 @@ package picker
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -37,17 +38,20 @@ import (
 )
 
 const (
-	ipcSocketFlag            = "ipc-socket"
-	popupCwdEnvironment      = "SESH_POPUP_CWD"
-	popupTTYEnvironment      = "SESH_POPUP_TTY"
-	daemonHandshakeTimeout   = 2 * time.Second
-	daemonDialProbeTimeout   = 100 * time.Millisecond
-	daemonSocketPermissions  = 0o600
-	daemonResizeQueueSize    = 1
-	daemonShutdownGraceDelay = 5 * time.Second
-	taskPopupPruneInterval   = 30 * time.Second
-	taskPopupPruneTimeout    = 5 * time.Second
-	daemonCommandPrefixArgs  = 2
+	ipcSocketFlag             = "ipc-socket"
+	popupCwdEnvironment       = "SESH_POPUP_CWD"
+	popupTTYEnvironment       = "SESH_POPUP_TTY"
+	daemonHandshakeTimeout    = 2 * time.Second
+	daemonDialProbeTimeout    = 100 * time.Millisecond
+	daemonSocketPermissions   = 0o600
+	daemonResizeQueueSize     = 1
+	daemonShutdownGraceDelay  = 5 * time.Second
+	daemonAcceptBackoffMin    = 50 * time.Millisecond
+	daemonAcceptBackoffMax    = time.Second
+	daemonAcceptBackoffFactor = 2
+	taskPopupPruneInterval    = 30 * time.Second
+	taskPopupPruneTimeout     = 5 * time.Second
+	daemonCommandPrefixArgs   = 2
 )
 
 var (
@@ -115,6 +119,8 @@ type pickerDaemon struct {
 	pruneMu sync.Mutex
 	//exhaustruct:optional
 	lastPrune time.Time
+	//exhaustruct:optional
+	pruneEpisode logging.Episode
 
 	//exhaustruct:optional
 	wg sync.WaitGroup
@@ -131,9 +137,8 @@ func NewDaemonCommand(remote ...RemoteFactory) *cobra.Command {
 		Short: "Serve warm picker popups over a local Unix socket",
 		Args:  clibase.UsageArgs(cobra.NoArgs),
 		Annotations: map[string]string{
-			clibase.AnnotationBackgroundLog: annotationEnabled,
-			clibase.AnnotationLiveIO:        annotationEnabled,
-			clibase.AnnotationOperation:     "daemon_picker",
+			clibase.AnnotationLiveIO:    annotationEnabled,
+			clibase.AnnotationOperation: "daemon_picker",
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPickerDaemon(clibase.CommandContext(cmd), cmd, remoteFactory)
@@ -186,7 +191,10 @@ func runPickerDaemon(
 		return err
 	}
 
-	defer func() { _ = daemon.close() }()
+	defer func() {
+		logPickerDegraded(ctx, "close_picker_daemon", "repository_close_failed",
+			"picker daemon repository did not close cleanly", daemon.close())
+	}()
 
 	return daemon.serve(ctx)
 }
@@ -282,41 +290,96 @@ func (d *pickerDaemon) serve(ctx context.Context) error {
 		_ = listener.Close()
 	}()
 
-	zerolog.Ctx(ctx).Info().
+	logger := zerolog.Ctx(ctx)
+	logger.Info().
 		Str("component", "picker").
 		Str("operation", "daemon_picker").
+		Str("status", "started").
 		Str("ipc_socket", d.ipcSocket).
-		Str("tmux_socket", d.workspace.Socket).
 		Msg("picker daemon listening")
 
-	for {
-		conn, acceptErr := listener.AcceptUnix()
-		if acceptErr != nil {
-			if ctx.Err() != nil || errors.Is(acceptErr, net.ErrClosed) {
-				break
-			}
-
-			zerolog.Ctx(ctx).Warn().
-				Str("component", "picker").
-				Str("operation", "accept_picker_ipc").
-				Func(logging.Cause(acceptErr)).
-				Msg("accept failed on picker daemon socket")
-
-			continue
-		}
-
-		d.wg.Go(func() {
-			d.handleConn(ctx, conn)
-		})
-	}
+	d.acceptConns(ctx, listener)
 
 	stopWatch()
-	d.waitShutdown()
+	d.waitShutdown(ctx)
+
+	logger.Info().
+		Str("component", "picker").
+		Str("operation", "daemon_picker").
+		Str("status", "stopped").
+		Msg("picker daemon stopped")
 
 	return nil
 }
 
-func (d *pickerDaemon) waitShutdown() {
+func (d *pickerDaemon) acceptConns(ctx context.Context, listener *net.UnixListener) {
+	var (
+		episode logging.Episode
+		backoff time.Duration
+	)
+
+	for {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+
+			if episode.Observe(err) {
+				zerolog.Ctx(ctx).Warn().
+					Str("component", "picker").
+					Str("operation", "accept_picker_ipc").
+					Str("status", "degraded").
+					Str("reason", "accept_failed").
+					Func(logging.Cause(err)).
+					Msg("accept failed on picker daemon socket")
+			}
+
+			backoff = nextAcceptBackoff(backoff)
+			if !waitAcceptBackoff(ctx, backoff) {
+				return
+			}
+
+			continue
+		}
+
+		if episode.Observe(nil) {
+			zerolog.Ctx(ctx).Info().
+				Str("component", "picker").
+				Str("operation", "accept_picker_ipc").
+				Str("status", "recovered").
+				Msg("picker daemon socket accepts connections again")
+		}
+
+		backoff = 0
+
+		d.goRecovered(ctx, "handle_picker_conn", func() {
+			d.handleConn(ctx, conn)
+		})
+	}
+}
+
+func (d *pickerDaemon) goRecovered(ctx context.Context, operation string, run func()) {
+	d.wg.Go(func() {
+		defer func() {
+			if value := recover(); value != nil {
+				err := recoveredPanic(operation, value)
+				zerolog.Ctx(ctx).Error().
+					Str("component", "picker").
+					Str("operation", operation).
+					Str("status", "failed").
+					Str("reason", "panic").
+					Func(logging.Cause(err)).
+					Func(panicFields(err)).
+					Msg("picker daemon recovered from a panic")
+			}
+		}()
+
+		run()
+	})
+}
+
+func (d *pickerDaemon) waitShutdown(ctx context.Context) {
 	done := make(chan struct{})
 
 	go func() {
@@ -325,9 +388,19 @@ func (d *pickerDaemon) waitShutdown() {
 		d.wg.Wait()
 	}()
 
+	timer := time.NewTimer(daemonShutdownGraceDelay)
+	defer timer.Stop()
+
 	select {
 	case <-done:
-	case <-time.After(daemonShutdownGraceDelay):
+	case <-timer.C:
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "picker").
+			Str("operation", "daemon_picker").
+			Str("status", "degraded").
+			Str("reason", "shutdown_timeout").
+			Dur("grace", daemonShutdownGraceDelay).
+			Msg("picker daemon stopped before its popups finished")
 	}
 }
 
@@ -342,6 +415,8 @@ func (d *pickerDaemon) handleConn(ctx context.Context, conn *net.UnixConn) {
 
 	hello, inFile, outFile, err := pickeripc.ReadHello(conn)
 	if err != nil {
+		logHelloFailure(ctx, err)
+
 		return
 	}
 
@@ -350,9 +425,9 @@ func (d *pickerDaemon) handleConn(ctx context.Context, conn *net.UnixConn) {
 	defer func() { _ = inFile.Close() }()
 	defer func() { _ = outFile.Close() }()
 
-	parsed, ok := d.acceptHello(hello)
+	parsed, ok := d.acceptHello(ctx, hello)
 	if !ok {
-		_ = pickeripc.WriteFrame(conn, pickeripc.FrameFallback, nil)
+		writeDaemonFrame(ctx, conn, pickeripc.FrameFallback, nil)
 
 		return
 	}
@@ -365,7 +440,7 @@ func (d *pickerDaemon) handleConn(ctx context.Context, conn *net.UnixConn) {
 
 	clientName := envLookup(hello.Env, clientEnvironment)
 	if clientName != "" && !d.acquireClient(clientName) {
-		_ = pickeripc.WriteFrame(conn, pickeripc.FrameExit, pickeripc.EncodeExit(0))
+		writeDaemonFrame(ctx, conn, pickeripc.FrameExit, pickeripc.EncodeExit(0))
 
 		return
 	}
@@ -374,13 +449,13 @@ func (d *pickerDaemon) handleConn(ctx context.Context, conn *net.UnixConn) {
 		defer d.releaseClient(clientName)
 	}
 
-	if err := pickeripc.WriteFrame(conn, pickeripc.FrameReady, nil); err != nil {
+	if !writeDaemonFrame(ctx, conn, pickeripc.FrameReady, nil) {
 		return
 	}
 
 	exitCode, exitSent := d.runPopupSession(ctx, conn, hello, parsed, inFile, outFile, clientName)
 	if !exitSent {
-		_ = pickeripc.WriteFrame(conn, pickeripc.FrameExit, pickeripc.EncodeExit(exitCode))
+		writeDaemonFrame(ctx, conn, pickeripc.FrameExit, pickeripc.EncodeExit(exitCode))
 	}
 }
 
@@ -390,20 +465,16 @@ func (d *pickerDaemon) handleTaskPopup(
 	hello pickeripc.Hello,
 	inFile *os.File,
 ) {
-	cfg, err := d.cache.loadConfig()
+	cfg, err := d.cache.loadConfig(ctx)
 	if err != nil {
-		zerolog.Ctx(ctx).Warn().
-			Str("component", "picker").
-			Str("operation", "daemon_task_popup_config").
-			Func(logging.Cause(err)).
-			Msg("failed to load config for daemon task popup; falling back")
-
-		_ = pickeripc.WriteFrame(conn, pickeripc.FrameFallback, nil)
+		logPickerDegraded(ctx, "daemon_task_popup_config", "config_load_failed",
+			"failed to load config for daemon task popup; falling back", err)
+		writeDaemonFrame(ctx, conn, pickeripc.FrameFallback, nil)
 
 		return
 	}
 
-	server := d.resolveServer(hello.Env)
+	server := d.resolveServer(ctx, hello.Env)
 	tmuxEnv := envLookup(hello.Env, "TMUX")
 
 	local := app.NewLocal(app.LocalOptions{
@@ -450,14 +521,11 @@ func (d *pickerDaemon) handleTaskPopup(
 		// Fall back silently when the popup tmux server is not running yet so the
 		// display-popup child starts it outside the picker daemon's service cgroup.
 		if !errors.Is(err, gotmux.ErrNoServer) {
-			zerolog.Ctx(ctx).Warn().
-				Str("component", "picker").
-				Str("operation", "daemon_task_popup").
-				Func(logging.Cause(err)).
-				Msg("failed to prepare daemon task popup; falling back")
+			logPickerDegraded(ctx, "daemon_task_popup", "prepare_failed",
+				"failed to prepare daemon task popup; falling back", err)
 		}
 
-		_ = pickeripc.WriteFrame(conn, pickeripc.FrameFallback, nil)
+		writeDaemonFrame(ctx, conn, pickeripc.FrameFallback, nil)
 
 		return
 	}
@@ -467,12 +535,14 @@ func (d *pickerDaemon) handleTaskPopup(
 		Env:  plan.Env,
 	})
 	if err != nil {
-		_ = pickeripc.WriteFrame(conn, pickeripc.FrameFallback, nil)
+		logPickerDegraded(ctx, "encode_task_popup_exec", "encode_failed",
+			"failed to encode daemon task popup plan; falling back", err)
+		writeDaemonFrame(ctx, conn, pickeripc.FrameFallback, nil)
 
 		return
 	}
 
-	_ = pickeripc.WriteFrame(conn, pickeripc.FrameExec, payload)
+	writeDaemonFrame(ctx, conn, pickeripc.FrameExec, payload)
 
 	d.maybePruneTaskPopups(ctx, local, tmuxEnv)
 }
@@ -495,21 +565,68 @@ func (d *pickerDaemon) maybePruneTaskPopups(
 	d.lastPrune = now
 	d.pruneMu.Unlock()
 
-	d.wg.Go(func() {
+	d.goRecovered(ctx, "prune_task_popups", func() {
 		pruneCtx, cancel := context.WithTimeout(ctx, taskPopupPruneTimeout)
 		defer cancel()
 
-		_ = local.PruneOrphanedPopups(pruneCtx, tmuxEnv)
+		err := local.PruneOrphanedPopups(pruneCtx, tmuxEnv)
+
+		if ctx.Err() != nil {
+			return
+		}
+
+		// A popup server that is not running has no orphaned popups to prune.
+		if errors.Is(err, gotmux.ErrNoServer) {
+			err = nil
+		}
+
+		d.observePrune(ctx, err)
 	})
 }
 
-func (d *pickerDaemon) acceptHello(hello pickeripc.Hello) (daemonPopupArgs, bool) {
+func (d *pickerDaemon) observePrune(ctx context.Context, err error) {
+	d.pruneMu.Lock()
+	changed := d.pruneEpisode.Observe(err)
+	d.pruneMu.Unlock()
+
+	if !changed {
+		return
+	}
+
+	if err == nil {
+		zerolog.Ctx(ctx).Info().
+			Str("component", "picker").
+			Str("operation", "prune_task_popups").
+			Str("status", "recovered").
+			Msg("orphaned task popups are pruned again")
+
+		return
+	}
+
+	logPickerDegraded(ctx, "prune_task_popups", "prune_failed",
+		"orphaned task popups were not pruned", err)
+}
+
+func (d *pickerDaemon) acceptHello(
+	ctx context.Context,
+	hello pickeripc.Hello,
+) (daemonPopupArgs, bool) {
 	if hello.BuildID != "" && d.buildID != "" && hello.BuildID != d.buildID {
+		logHelloFallback(ctx, "build_id_mismatch")
+
 		return daemonPopupArgs{}, false
 	}
 
 	parsed, ok := parseDaemonPopupArgs(hello.Args)
-	if !ok || !d.matchesWorkspace(parsed, hello.Env) {
+	if !ok {
+		logHelloFallback(ctx, "unsupported_arguments")
+
+		return daemonPopupArgs{}, false
+	}
+
+	if !d.matchesWorkspace(parsed, hello.Env) {
+		logHelloFallback(ctx, "workspace_mismatch")
+
 		return daemonPopupArgs{}, false
 	}
 
@@ -570,29 +687,25 @@ func (d *pickerDaemon) runPopupSession(
 	popupCtx, cancelPopup := context.WithCancel(ctx)
 	defer cancelPopup()
 
-	workspace, state, err := d.preparePopupState(parsed.mode)
+	fields := popupFields(clientName, parsed.mode)
+
+	workspace, state, err := d.preparePopupState(ctx, parsed.mode)
 	if err != nil {
-		zerolog.Ctx(ctx).Error().
-			Str("component", "picker").
-			Str("operation", "daemon_popup_state").
-			Func(logging.Cause(err)).
-			Msg("failed to prepare daemon popup state")
+		logPopupFailure(ctx, "daemon_popup_state", "state_load_failed",
+			"failed to prepare daemon popup state", fields, err)
 
 		return 1, false
 	}
 
 	remote, err := d.resolveRemote(ctx, workspace.Config)
 	if err != nil {
-		zerolog.Ctx(ctx).Error().
-			Str("component", "picker").
-			Str("operation", "configure_remote_picker").
-			Func(logging.Cause(err)).
-			Msg("failed to refresh daemon remote configuration")
+		logPopupFailure(ctx, "configure_remote_picker", "remote_config_failed",
+			"failed to refresh daemon remote configuration", fields, err)
 
 		return 1, false
 	}
 
-	server := d.resolveServer(hello.Env)
+	server := d.resolveServer(ctx, hello.Env)
 
 	cwd := envLookup(hello.Env, popupCwdEnvironment)
 	if cwd == "" {
@@ -627,6 +740,8 @@ func (d *pickerDaemon) runPopupSession(
 		svc.TUIServices(),
 	)
 	if err != nil {
+		logPopupFailure(ctx, "build_picker_model", "model_build_failed",
+			"failed to build daemon picker model", fields, err)
 		svc.initialReads.finish()
 
 		return 1, false
@@ -642,7 +757,7 @@ func (d *pickerDaemon) runPopupSession(
 	model.SetGitCache(d.cache.gitCache)
 
 	resizes := make(chan tea.WindowSizeMsg, daemonResizeQueueSize)
-	go readIPCControlFrames(conn, resizes, cancelPopup)
+	go readIPCControlFrames(ctx, conn, resizes, cancelPopup)
 
 	profile, hasProfile := colorProfile(hello.Env)
 	if !hasProfile {
@@ -658,6 +773,10 @@ func (d *pickerDaemon) runPopupSession(
 		Profile: profile,
 		Resizes: resizes,
 	})
+	if runErr != nil {
+		logPopupFailure(ctx, "run_picker_popup", "popup_failed",
+			"daemon picker popup failed", fields, runErr)
+	}
 
 	stopWorkers()
 
@@ -695,30 +814,19 @@ func (d *pickerDaemon) finishDaemonPopup(
 	remoteAttach = completed && remoteAttach
 
 	if !parsed.popupChild || remoteAttach {
-		var deferredErr error
-		if completed {
-			// Remote sessions and non-popup selections run directly in the popup's terminal.
-			deferredErr = runPickerDeferred(ctx, inFile, outFile, outFile, finalModel, svc)
-		}
+		code := finishDirectPopup(
+			ctx,
+			inFile,
+			outFile,
+			finalModel,
+			svc,
+			state,
+			popupFields(clientName, parsed.mode),
+			completed,
+			runErr,
+		)
 
-		_ = inFile.Close()
-		_ = outFile.Close()
-
-		finalModel.Close(ctx)
-
-		if svc.initialReads != nil {
-			svc.initialReads.finish()
-		}
-
-		views := svc.takeDeferredAgentViews()
-		heights := changedPopupHeights(state, finalModel.FittingPopupHeights())
-		_ = svc.recordPickerState(ctx, "", views, heights)
-
-		if runErr != nil || deferredErr != nil {
-			return 1, false
-		}
-
-		return 0, false
+		return code, false
 	}
 
 	// Release the client's PTY descriptors before closing or notifying the C shim so tmux sees
@@ -791,12 +899,17 @@ func (d *pickerDaemon) finishDaemonSwitch(
 		code = 1
 	}
 
-	_ = pickeripc.WriteFrame(conn, pickeripc.FrameExit, pickeripc.EncodeExit(code))
+	writeDaemonFrame(ctx, conn, pickeripc.FrameExit, pickeripc.EncodeExit(code))
+
+	if switchErr != nil {
+		logPopupFailure(ctx, "switch_popup_client", "switch_failed",
+			"daemon picker switch failed", popupFields(clientName, parsed.mode), switchErr)
+	}
 
 	views := svc.takeDeferredAgentViews()
 	heights := changedPopupHeights(state, finalModel.FittingPopupHeights())
 
-	d.wg.Go(func() {
+	d.goRecovered(ctx, "finish_picker_popup", func() {
 		d.finishPopupBookkeeping(
 			ctx,
 			finalModel,
@@ -853,12 +966,18 @@ func (d *pickerDaemon) finishDaemonNonSwitch(
 		code = 1
 	}
 
-	_ = pickeripc.WriteFrame(conn, pickeripc.FrameExit, pickeripc.EncodeExit(code))
+	writeDaemonFrame(ctx, conn, pickeripc.FrameExit, pickeripc.EncodeExit(code))
+
+	if detachErr != nil {
+		logPopupFailure(ctx, "detach_picker_client", "detach_failed",
+			"daemon picker could not detach the invoking client",
+			popupFields(clientName, parsed.mode), detachErr)
+	}
 
 	views := svc.takeDeferredAgentViews()
 	heights := changedPopupHeights(state, finalModel.FittingPopupHeights())
 
-	d.wg.Go(func() {
+	d.goRecovered(ctx, "finish_picker_popup", func() {
 		d.finishNonSwitchBookkeeping(
 			ctx,
 			finalModel,
@@ -897,15 +1016,17 @@ func (d *pickerDaemon) finishNonSwitchBookkeeping(
 	}
 
 	if completed && project != "" {
-		_ = openHandoffTaskMenu(ctx, d.cmd, workspace.Config, project, popupRequest{
+		err := openHandoffTaskMenu(ctx, d.cmd, workspace.Config, project, popupRequest{
 			socket: workspace.Socket,
 			client: clientName,
 			pane:   svc.currentPane,
 			mode:   mode,
 		}, d.remoteFactory)
+		logPickerDegraded(ctx, "open_task_menu", "task_menu_failed",
+			"task menu was not opened after the picker", err)
 	}
 
-	_ = svc.recordPickerState(ctx, "", views, heights)
+	logPickerStateFailure(ctx, svc.recordPickerState(ctx, "", views, heights))
 
 	var emptyClient gotmux.ClientInfo
 	d.refreshPopupCommandIfNeeded(
@@ -939,7 +1060,8 @@ func (d *pickerDaemon) finishPopupBookkeeping(
 	defer finalModel.Close(ctx)
 	defer func() {
 		if navLock != nil {
-			_ = navLock.Release(ctx)
+			logPickerDegraded(ctx, "release_navigation_lock", "lock_release_failed",
+				"agent navigation lock was not released", navLock.Release(ctx))
 		}
 	}()
 
@@ -953,7 +1075,7 @@ func (d *pickerDaemon) finishPopupBookkeeping(
 			switchedName = res.Outcome.SessionName
 		}
 
-		_ = svc.recordPickerState(ctx, switchedName, views, heights)
+		logPickerStateFailure(ctx, svc.recordPickerState(ctx, switchedName, views, heights))
 
 		return
 	}
@@ -968,10 +1090,12 @@ func (d *pickerDaemon) finishPopupBookkeeping(
 	}
 
 	if paneID != "" {
-		_ = svc.recordFocusedAgentPaneLocked(ctx, navLock, navLockErr, target, paneID, res)
+		err := svc.recordFocusedAgentPaneLocked(ctx, navLock, navLockErr, target, paneID, res)
+		logPickerDegraded(ctx, "focus_picker_pane", "focus_failed",
+			"selected agent pane was not focused", err)
 	}
 
-	_ = svc.recordPickerState(ctx, res.Outcome.SessionName, views, heights)
+	logPickerStateFailure(ctx, svc.recordPickerState(ctx, res.Outcome.SessionName, views, heights))
 
 	d.refreshPopupCommandIfNeeded(
 		ctx,
@@ -1009,12 +1133,17 @@ func (d *pickerDaemon) refreshPopupCommandIfNeeded(
 	}
 
 	if haveClient {
-		_ = refreshPopupCommand(ctx, d.cmd, server, workspace, mode, client)
+		err := refreshPopupCommand(ctx, d.cmd, server, workspace, mode, client)
+		logPickerDegraded(ctx, "refresh_popup_command", "refresh_failed",
+			"picker popup command was not refreshed", err)
 	}
 }
 
-func (d *pickerDaemon) preparePopupState(mode string) (app.Workspace, *session.State, error) {
-	cfg, err := d.cache.loadConfig()
+func (d *pickerDaemon) preparePopupState(
+	ctx context.Context,
+	mode string,
+) (app.Workspace, *session.State, error) {
+	cfg, err := d.cache.loadConfig(ctx)
 	if err != nil {
 		return app.Workspace{}, nil, err
 	}
@@ -1034,7 +1163,7 @@ func (d *pickerDaemon) preparePopupState(mode string) (app.Workspace, *session.S
 	return workspace, state, nil
 }
 
-func (d *pickerDaemon) resolveServer(env []string) *gotmux.Server {
+func (d *pickerDaemon) resolveServer(ctx context.Context, env []string) *gotmux.Server {
 	tmuxEnv := envLookup(env, "TMUX")
 
 	d.serverMu.RLock()
@@ -1048,6 +1177,9 @@ func (d *pickerDaemon) resolveServer(env []string) *gotmux.Server {
 
 	resolved, err := tmuxserver.OpenWithEnv(d.workspace.Socket, tmuxEnv)
 	if err != nil {
+		logPickerDegraded(ctx, "open_tmux", "client_tmux_unavailable",
+			"popup client tmux server could not be opened; using the daemon's", err)
+
 		return server
 	}
 
@@ -1220,6 +1352,7 @@ func removeStalePickerIPCSocket(ctx context.Context, socketPath string) error {
 }
 
 func readIPCControlFrames(
+	ctx context.Context,
 	conn *net.UnixConn,
 	resizes chan tea.WindowSizeMsg,
 	cancel context.CancelFunc,
@@ -1229,14 +1362,226 @@ func readIPCControlFrames(
 	for {
 		kind, payload, err := pickeripc.ReadFrame(conn)
 		if err != nil {
+			if !clientDisconnected(err) {
+				logPickerDegraded(ctx, "read_picker_frame", "read_failed",
+					"picker daemon stopped reading popup control frames", err)
+			}
+
 			return
 		}
 
-		if kind == pickeripc.FrameResize {
-			if w, h, decErr := pickeripc.DecodeResize(payload); decErr == nil && w > 0 && h > 0 {
-				coalesceResize(resizes, tea.WindowSizeMsg{Width: int(w), Height: int(h)})
-			}
+		if kind != pickeripc.FrameResize {
+			continue
 		}
+
+		w, h, err := pickeripc.DecodeResize(payload)
+		if err != nil {
+			logPickerDegraded(ctx, "read_picker_frame", "invalid_resize",
+				"picker daemon ignored an invalid resize frame", err)
+
+			continue
+		}
+
+		if w > 0 && h > 0 {
+			coalesceResize(resizes, tea.WindowSizeMsg{Width: int(w), Height: int(h)})
+		}
+	}
+}
+
+func finishDirectPopup(
+	ctx context.Context,
+	inFile *os.File,
+	outFile *os.File,
+	finalModel *tui.Model,
+	svc *services,
+	state *session.State,
+	fields func(*zerolog.Event),
+	completed bool,
+	runErr error,
+) byte {
+	var deferredErr error
+	if completed {
+		// Remote sessions and non-popup selections run directly in the popup's terminal.
+		deferredErr = runPickerDeferred(ctx, inFile, outFile, outFile, finalModel, svc)
+		if deferredErr != nil {
+			logPopupFailure(ctx, "run_picker_deferred", "deferred_action_failed",
+				"daemon picker selection failed", fields, deferredErr)
+		}
+	}
+
+	_ = inFile.Close()
+	_ = outFile.Close()
+
+	finalModel.Close(ctx)
+
+	if svc.initialReads != nil {
+		svc.initialReads.finish()
+	}
+
+	views := svc.takeDeferredAgentViews()
+	heights := changedPopupHeights(state, finalModel.FittingPopupHeights())
+	logPickerStateFailure(ctx, svc.recordPickerState(ctx, "", views, heights))
+
+	if runErr != nil || deferredErr != nil {
+		return 1
+	}
+
+	return 0
+}
+
+func clientDisconnected(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNRESET)
+}
+
+func writeDaemonFrame(ctx context.Context, conn *net.UnixConn, kind byte, payload []byte) bool {
+	err := pickeripc.WriteFrame(conn, kind, payload)
+	if err == nil {
+		return true
+	}
+
+	if clientDisconnected(err) {
+		zerolog.Ctx(ctx).Debug().
+			Str("component", "picker").
+			Str("operation", "write_picker_frame").
+			Str("status", "skipped").
+			Str("reason", "client_disconnected").
+			Int("frame", int(kind)).
+			Func(logging.Cause(err)).
+			Msg("popup client left before the picker daemon replied")
+
+		return false
+	}
+
+	zerolog.Ctx(ctx).Warn().
+		Str("component", "picker").
+		Str("operation", "write_picker_frame").
+		Str("status", "degraded").
+		Str("reason", "write_failed").
+		Int("frame", int(kind)).
+		Func(logging.Cause(err)).
+		Msg("picker daemon could not reply to the popup client")
+
+	return false
+}
+
+func logHelloFailure(ctx context.Context, err error) {
+	if errors.Is(err, io.EOF) {
+		// Socket probes, such as a second daemon checking for a live one, close without a hello.
+		zerolog.Ctx(ctx).Debug().
+			Str("component", "picker").
+			Str("operation", "read_picker_hello").
+			Str("status", "skipped").
+			Str("reason", "closed_before_hello").
+			Msg("picker daemon connection closed before its hello")
+
+		return
+	}
+
+	logPickerDegraded(ctx, "read_picker_hello", "invalid_hello",
+		"picker daemon rejected a popup connection", err)
+}
+
+func logHelloFallback(ctx context.Context, reason string) {
+	zerolog.Ctx(ctx).Debug().
+		Str("component", "picker").
+		Str("operation", "accept_picker_hello").
+		Str("status", "skipped").
+		Str("reason", reason).
+		Msg("picker daemon returned the popup to the standalone picker")
+}
+
+func logPickerDegraded(
+	ctx context.Context,
+	operation string,
+	reason string,
+	message string,
+	err error,
+) {
+	if err == nil {
+		return
+	}
+
+	zerolog.Ctx(ctx).Warn().
+		Str("component", "picker").
+		Str("operation", operation).
+		Str("status", "degraded").
+		Str("reason", reason).
+		Func(logging.Cause(err)).
+		Msg(message)
+}
+
+func logPickerStateFailure(ctx context.Context, err error) {
+	logPickerDegraded(ctx, "record_picker_state", "history_update_failed",
+		"picker history was not recorded", err)
+}
+
+func popupFields(client string, mode string) func(*zerolog.Event) {
+	return func(event *zerolog.Event) {
+		if client != "" {
+			event.Str("client", client)
+		}
+
+		if mode != "" {
+			event.Str("mode", mode)
+		}
+	}
+}
+
+func logPopupFailure(
+	ctx context.Context,
+	operation string,
+	reason string,
+	message string,
+	fields func(*zerolog.Event),
+	err error,
+) {
+	logger := zerolog.Ctx(ctx)
+
+	if errors.Is(err, context.Canceled) && !panicked(err) {
+		logger.Info().
+			Str("component", "picker").
+			Str("operation", operation).
+			Str("status", "canceled").
+			Func(fields).
+			Msg("daemon picker popup was canceled")
+
+		return
+	}
+
+	if panicked(err) {
+		reason = "panic"
+	}
+
+	logger.Error().
+		Str("component", "picker").
+		Str("operation", operation).
+		Str("status", "failed").
+		Str("reason", reason).
+		Func(fields).
+		Func(logging.Cause(err)).
+		Func(panicFields(err)).
+		Msg(message)
+}
+
+func nextAcceptBackoff(previous time.Duration) time.Duration {
+	if previous <= 0 {
+		return daemonAcceptBackoffMin
+	}
+
+	return min(previous*daemonAcceptBackoffFactor, daemonAcceptBackoffMax)
+}
+
+func waitAcceptBackoff(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

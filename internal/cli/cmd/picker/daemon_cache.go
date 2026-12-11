@@ -4,19 +4,23 @@ package picker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/zigai/aht/v2/pkg/aht"
 	gotmux "github.com/zigai/gotmux/tmux"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/zigai/sesh/internal/agents"
 	"github.com/zigai/sesh/internal/app"
+	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/inbox"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/tui"
 	"github.com/zigai/sesh/internal/work"
@@ -62,6 +66,8 @@ type daemonCache struct {
 	//exhaustruct:optional
 	workSyncMu   sync.Mutex
 	lastWorkSync time.Time
+	//exhaustruct:optional
+	prLookups work.PRLookupLog
 
 	//exhaustruct:optional
 	inboxMu    sync.Mutex
@@ -141,12 +147,20 @@ func newDaemonCache(
 }
 
 func (c *daemonCache) warm(ctx context.Context) {
-	_, _ = c.loadHistory()
-	_, _ = c.loadWork(ctx)
-	_, _ = c.loadInbox(ctx)
+	_, err := c.loadHistory()
+	logWarmFailure(ctx, "history", err)
+
+	_, err = c.loadWork(ctx)
+	logWarmFailure(ctx, "work", err)
+
+	_, err = c.loadInbox(ctx)
+	logWarmFailure(ctx, "inbox", err)
 
 	if c.agentStore != nil {
-		if observed, err := agents.LoadLiveAgents(ctx, c.agentStore); err == nil {
+		observed, err := agents.LoadLiveAgents(ctx, c.agentStore)
+		if err != nil {
+			logWarmFailure(ctx, "agents", err)
+		} else {
 			c.setAgents(observed)
 		}
 	}
@@ -157,10 +171,21 @@ func (c *daemonCache) watchAgents(ctx context.Context) {
 		return
 	}
 
-	var filter aht.Filter
+	var (
+		filter  aht.Filter
+		episode logging.Episode
+	)
 
 	for ctx.Err() == nil {
 		err := c.agentStore.Watch(ctx, filter, func(snapshot aht.StateSnapshot) error {
+			if episode.Observe(nil) {
+				zerolog.Ctx(ctx).Info().
+					Str("component", "picker").
+					Str("operation", "watch_agents").
+					Str("status", "recovered").
+					Msg("picker daemon agent watch recovered")
+			}
+
 			observed := agents.ObservedAgentSessions(snapshot.Sessions)
 			c.setAgentsWithRev(snapshot.Revision, observed)
 
@@ -172,6 +197,16 @@ func (c *daemonCache) watchAgents(ctx context.Context) {
 
 		if err != nil {
 			c.clearAgentsLoaded()
+
+			if episode.Observe(err) {
+				zerolog.Ctx(ctx).Warn().
+					Str("component", "picker").
+					Str("operation", "watch_agents").
+					Str("status", "degraded").
+					Str("reason", "watch_failed").
+					Func(logging.Cause(err)).
+					Msg("picker daemon lost its agent watch; retrying")
+			}
 		}
 
 		timer := time.NewTimer(daemonAgentWatchRetry)
@@ -386,7 +421,7 @@ func (c *daemonCache) cachedAgents() ([]agents.AgentSession, bool) {
 	return slices.Clone(c.liveAgents), true
 }
 
-func (c *daemonCache) loadConfig() (*config.Config, error) {
+func (c *daemonCache) loadConfig(ctx context.Context) (*config.Config, error) {
 	c.cfgMu.Lock()
 	defer c.cfgMu.Unlock()
 
@@ -415,6 +450,16 @@ func (c *daemonCache) loadConfig() (*config.Config, error) {
 	c.cfgStamp = stamp
 	c.cfgHas = exists
 	c.cfgGen++
+
+	if err := clibase.SetLogLevel(ctx, loaded.Settings.LogLevel); err != nil {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "picker").
+			Str("operation", "reload_config").
+			Str("status", "degraded").
+			Str("reason", "log_level_update_failed").
+			Func(logging.Cause(err)).
+			Msg("picker daemon log level update failed")
+	}
 
 	return c.cfg.Clone(), nil
 }
@@ -496,6 +541,21 @@ func (c *daemonCache) loadInbox(ctx context.Context) (inbox.State, error) {
 	c.inboxHas = exists
 
 	return cloneInboxState(loaded), nil
+}
+
+func logWarmFailure(ctx context.Context, source string, err error) {
+	if err == nil || ctx.Err() != nil || errors.Is(err, os.ErrNotExist) {
+		return
+	}
+
+	zerolog.Ctx(ctx).Warn().
+		Str("component", "picker").
+		Str("operation", "warm_picker_cache").
+		Str("status", "degraded").
+		Str("reason", "load_failed").
+		Str("source", source).
+		Func(logging.Cause(err)).
+		Msg("picker daemon cache was not warmed")
 }
 
 func fileStamp(path string) (sessionNameStamp, bool) {

@@ -307,7 +307,7 @@ func TestSyncDropsItemsFinishedLongerThanTheRetentionAgo(t *testing.T) {
 		t.Fatalf("Update() error = %v", err)
 	}
 
-	changed, err := Sync(t.Context(), store)
+	changed, err := Sync(t.Context(), store, &PRLookupLog{})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -342,7 +342,7 @@ func TestSyncKeepsAnUnfinishedItemWhoseDirectoryIsMissing(t *testing.T) {
 		t.Fatalf("Update() error = %v", err)
 	}
 
-	if _, err := Sync(t.Context(), store); err != nil {
+	if _, err := Sync(t.Context(), store, &PRLookupLog{}); err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
 
@@ -502,7 +502,7 @@ printf '%s' '[{"number":9,"state":"OPEN","url":"https://example.test/pull/9","is
 		t.Fatalf("Update() error = %v", err)
 	}
 
-	if _, err := Sync(t.Context(), store); err != nil {
+	if _, err := Sync(t.Context(), store, &PRLookupLog{}); err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
 
@@ -547,5 +547,48 @@ func TestAMissingGHStopsPullRequestLookupsForLaterItems(t *testing.T) {
 
 	if lookups != 1 {
 		t.Errorf("pull request lookups = %d, want 1 when gh is not installed", lookups)
+	}
+}
+
+func TestSyncReportsPullRequestLookupFailuresToItsLog(t *testing.T) {
+	item := linkedItem()
+	item.Directory = repoWithoutRemote(t, "hosted")
+	addTestRemote(t, item.Directory)
+
+	store := NewStore(filepath.Join(t.TempDir(), "state", "work.json"))
+	if _, err := store.Update(t.Context(), func(state *State) error {
+		state.Items = []Item{item}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+
+	var (
+		logs  bytes.Buffer
+		prLog PRLookupLog
+	)
+
+	ctx := zerolog.New(&logs).WithContext(t.Context())
+
+	sync := func() {
+		t.Helper()
+
+		if _, err := Sync(ctx, store, &prLog); err != nil {
+			t.Fatalf("Sync() error = %v, want pull request failures kept out of it", err)
+		}
+	}
+
+	installGH(t, "echo 'gh exploded' >&2; exit 1\n")
+	sync()
+	sync()
+	installGH(t, "printf '[]'\n")
+	sync()
+
+	records := logRecords(t, &logs)
+	if len(records) != 2 ||
+		records[0]["reason"] != "pr_refresh_failed" ||
+		records[1]["status"] != "recovered" {
+		t.Errorf("records = %#v, want one pr_refresh_failed record then one recovery", records)
 	}
 }

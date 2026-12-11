@@ -13,6 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	"github.com/spf13/cobra"
 	gotmux "github.com/zigai/gotmux/tmux"
@@ -24,6 +25,7 @@ import (
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/git"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/task"
 	"github.com/zigai/sesh/internal/tui"
@@ -501,6 +503,8 @@ func pickTask(
 			started, err := action.Run(ctx, router, action.TaskNew, picked.at, emptyCaller(), input)
 			picked.session = started.Session
 
+			logTaskStartFailure(ctx, action.TaskNew.ID, picked.at, err)
+
 			return err
 		case choice.Tab:
 			_, err := action.Run(
@@ -511,6 +515,8 @@ func pickTask(
 				caller,
 				action.OpenTab{},
 			)
+
+			logTaskStartFailure(ctx, action.TaskTab.ID, action.Local(), err)
 
 			return err
 		default:
@@ -523,6 +529,8 @@ func pickTask(
 				input,
 			)
 			picked.started = started.ID
+
+			logTaskStartFailure(ctx, action.TaskNew.ID, action.Local(), err)
 
 			return err
 		}
@@ -793,6 +801,26 @@ func emptyChoice() taskpicker.Choice {
 	}
 }
 
+func logTaskStartFailure(ctx context.Context, id action.ID, at action.Location, err error) {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+
+	zerolog.Ctx(ctx).Error().
+		Str("component", "picker").
+		Str("operation", "start_task").
+		Str("status", "failed").
+		Str("reason", "start_failed").
+		Str("action", string(id)).
+		Func(func(event *zerolog.Event) {
+			if at.Kind == action.LocationPeer {
+				event.Str("connection_id", at.Connection)
+			}
+		}).
+		Func(logging.Cause(err)).
+		Msg("task picker could not start the task")
+}
+
 func emptyCaller() action.Caller {
 	return action.Caller{Client: "", Pane: "", Session: "", Width: "", Height: ""}
 }
@@ -881,6 +909,16 @@ func (choices *taskChoices) useMachine(
 		choices.options = taskPickerOptions(project, emptyTaskOffered())
 		choices.options.Problem = "not on " + machines[index].Name
 	case err != nil:
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "picker").
+			Str("operation", "offer_remote_task").
+			Str("status", "degraded").
+			Str("reason", "offer_failed").
+			Str("action", string(action.TaskOffer.ID)).
+			Str("connection_id", choices.machines[index].Connection).
+			Func(logging.Cause(err)).
+			Msg("remote machine could not offer a task")
+
 		choices.options = taskPickerOptions(project, emptyTaskOffered())
 		choices.options.Problem = machines[index].Name + " unavailable"
 	default:

@@ -9,11 +9,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/zigai/aht/v2/pkg/aht"
 	"github.com/zigai/aht/v2/pkg/history"
 	"github.com/zigai/aht/v2/pkg/registry"
 
 	"github.com/zigai/sesh/internal/agents"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/task"
 )
 
@@ -33,6 +35,7 @@ type Recorder struct {
 	known              State
 	taskByConversation map[string]string
 	historyTried       map[string]transcriptStamp
+	catalogEpisode     logging.Episode
 }
 
 type Panes func(context.Context) (task.PaneTasks, error)
@@ -45,6 +48,7 @@ func NewRecorder(store Store, panes Panes) *Recorder {
 		known:              emptyState(),
 		taskByConversation: map[string]string{},
 		historyTried:       map[string]transcriptStamp{},
+		catalogEpisode:     logging.Episode{},
 	}
 }
 
@@ -158,7 +162,7 @@ func (r *Recorder) enrichSightingHistory(
 		return
 	}
 
-	conversation, ok := lookupTranscriptConversation(ctx, seen.Harness, seen.SessionPath)
+	conversation, ok := r.lookupTranscriptConversation(ctx, seen.Harness, seen.SessionPath)
 	if !ok {
 		if haveStamp {
 			r.historyTried[key] = stamp
@@ -177,7 +181,7 @@ func (r *Recorder) enrichSightingHistory(
 	}
 }
 
-func lookupTranscriptConversation(
+func (r *Recorder) lookupTranscriptConversation(
 	ctx context.Context,
 	harness string,
 	sessionPath string,
@@ -195,11 +199,38 @@ func lookupTranscriptConversation(
 	query.Limit = 1
 
 	listed, err := catalog.List(ctx, query)
+	r.observeCatalog(ctx, harness, err)
+
 	if err != nil || len(listed.Matches) == 0 {
 		return history.Conversation{}, false
 	}
 
 	return listed.Matches[0].Conversation, true
+}
+
+func (r *Recorder) observeCatalog(ctx context.Context, harness string, err error) {
+	if ctx.Err() != nil || !r.catalogEpisode.Observe(err) {
+		return
+	}
+
+	if err != nil {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "work").
+			Str("operation", "read_transcript").
+			Str("status", "degraded").
+			Str("reason", "transcript_catalog_failed").
+			Str("harness", harness).
+			Func(logging.Cause(err)).
+			Msg("agent transcript could not be read for a conversation title")
+
+		return
+	}
+
+	zerolog.Ctx(ctx).Info().
+		Str("component", "work").
+		Str("operation", "read_transcript").
+		Str("status", "recovered").
+		Msg("agent transcript reads recovered")
 }
 
 func statTranscript(path string) (transcriptStamp, bool) {

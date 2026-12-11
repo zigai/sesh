@@ -79,7 +79,7 @@ func TestSyncKeepsPinnedItemsFinishedLongerThanTheRetentionAgo(t *testing.T) {
 		t.Fatalf("Update() error = %v", err)
 	}
 
-	changed, err := work.Sync(t.Context(), store)
+	changed, err := work.Sync(t.Context(), store, &work.PRLookupLog{})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}

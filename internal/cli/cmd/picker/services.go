@@ -76,6 +76,12 @@ type services struct {
 	//exhaustruct:optional
 	viewsMu       sync.Mutex
 	deferredViews []tui.AgentView
+	//exhaustruct:optional
+	panesEpisodeMu sync.Mutex
+	//exhaustruct:optional
+	panesEpisode logging.Episode
+	//exhaustruct:optional
+	prLookups work.PRLookupLog
 }
 
 type unreadableSnapshots struct {
@@ -187,11 +193,17 @@ func (s *services) LoadWork(ctx context.Context) ([]work.Item, error) {
 }
 
 func (s *services) SyncWork(ctx context.Context) (bool, error) {
-	if s.daemonCache != nil && !s.daemonCache.shouldSyncWork(time.Now()) {
-		return false, nil
+	prLog := &s.prLookups
+
+	if s.daemonCache != nil {
+		if !s.daemonCache.shouldSyncWork(time.Now()) {
+			return false, nil
+		}
+
+		prLog = &s.daemonCache.prLookups
 	}
 
-	changed, err := work.Sync(ctx, work.NewStore(s.workspace.Work))
+	changed, err := work.Sync(ctx, work.NewStore(s.workspace.Work), prLog)
 	if err != nil {
 		return changed, oops.In("cli").With("operation", "sync_work").Wrap(err)
 	}
@@ -1017,12 +1029,43 @@ func (s *services) agentSnapshot(
 
 	observer.Wait()
 
+	if len(observed) > 0 {
+		s.recordPaneOutcome(ctx, panesErr)
+	}
+
 	return tui.AgentSnapshot{
 		Summaries:     summaries,
 		Panes:         panes,
 		PanesObserved: len(observed) > 0 && panesErr == nil,
 		Timing:        timing,
 	}
+}
+
+func (s *services) recordPaneOutcome(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	s.panesEpisodeMu.Lock()
+	changed := s.panesEpisode.Observe(err)
+	s.panesEpisodeMu.Unlock()
+
+	if !changed {
+		return
+	}
+
+	if err == nil {
+		zerolog.Ctx(ctx).Info().Str("component", "picker").Str("operation", "observe_picker_panes").
+			Str("status", "recovered").
+			Msg("agent pane locations are observed again")
+
+		return
+	}
+
+	zerolog.Ctx(ctx).Warn().Str("component", "picker").Str("operation", "observe_picker_panes").
+		Str("status", "degraded").
+		Str("reason", "observe_failed").Func(logging.Cause(err)).
+		Msg("agent pane locations were not observed")
 }
 
 func (s *services) takeDeferredAgentViews() []tui.AgentView {

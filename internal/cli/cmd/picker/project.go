@@ -212,7 +212,7 @@ func runProjectChoice(
 func runProjectPickerUI(cmd *cobra.Command, _ []string) error {
 	ctx := clibase.CommandContext(cmd)
 
-	cfg, err := clibase.LoadCommandConfig(cmd.Context(), cmd)
+	cfg, err := clibase.LoadCommandConfig(ctx, cmd)
 	if err != nil {
 		return err
 	}

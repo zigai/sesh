@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 const defaultShutdownTimeout = 2 * time.Second
@@ -12,6 +14,7 @@ type lifecycle struct {
 	done        chan struct{}
 	deadline    time.Time
 	hasDeadline bool
+	logger      zerolog.Logger
 	//exhaustruct:optional
 	mu         sync.RWMutex
 	err        error
@@ -31,6 +34,7 @@ func newLifecycle(parent context.Context) *lifecycle {
 		done:        done,
 		deadline:    deadline,
 		hasDeadline: hasDeadline,
+		logger:      *zerolog.Ctx(parent),
 		err:         nil,
 		stopParent:  nil,
 		closed:      false,
@@ -64,9 +68,19 @@ func (l *lifecycle) Close() {
 		close(joined)
 	}()
 
+	timer := time.NewTimer(defaultShutdownTimeout)
+	defer timer.Stop()
+
 	select {
 	case <-joined:
-	case <-time.After(defaultShutdownTimeout):
+	case <-timer.C:
+		l.logger.Warn().
+			Str("component", "tui").
+			Str("operation", "close_keys_picker").
+			Str("status", "degraded").
+			Str("reason", "shutdown_timeout").
+			Dur("grace", defaultShutdownTimeout).
+			Msg("keys picker closed before its workers finished")
 	}
 }
 
@@ -121,4 +135,8 @@ func (l *lifecycle) closeWithError(err error) {
 		l.mu.Unlock()
 		close(l.done)
 	})
+}
+
+func (l *lifecycle) operationContext() context.Context {
+	return l.logger.WithContext(l)
 }
