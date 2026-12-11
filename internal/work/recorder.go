@@ -4,6 +4,7 @@ package work
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -140,8 +141,33 @@ func (r *Recorder) withHistory(ctx context.Context, sightings []Sighting, known 
 		r.historyTried = make(map[string]transcriptStamp)
 	}
 
+	var (
+		attempted    bool
+		firstHarness string
+		firstKey     string
+		firstErr     error
+	)
+
 	for index := range sightings {
-		r.enrichSightingHistory(ctx, &sightings[index], complete)
+		seen := &sightings[index]
+
+		lookedUp, err := r.enrichSightingHistory(ctx, seen, complete)
+		if !lookedUp {
+			continue
+		}
+
+		attempted = true
+
+		key := seen.Harness + "\x00" + seen.Conversation
+		if err != nil && (firstErr == nil || key < firstKey) {
+			firstErr = err
+			firstHarness = seen.Harness
+			firstKey = key
+		}
+	}
+
+	if attempted {
+		r.observeCatalog(ctx, firstHarness, firstErr)
 	}
 
 	return sightings
@@ -151,24 +177,24 @@ func (r *Recorder) enrichSightingHistory(
 	ctx context.Context,
 	seen *Sighting,
 	complete map[string]bool,
-) {
+) (bool, error) {
 	key := seen.Harness + "\x00" + seen.Conversation
 	if complete[key] || seen.SessionPath == "" {
-		return
+		return false, nil
 	}
 
 	stamp, haveStamp := statTranscript(seen.SessionPath)
 	if haveStamp && r.historyTried[key] == stamp {
-		return
+		return false, nil
 	}
 
-	conversation, ok := r.lookupTranscriptConversation(ctx, seen.Harness, seen.SessionPath)
+	conversation, ok, err := r.lookupTranscriptConversation(ctx, seen.Harness, seen.SessionPath)
 	if !ok {
 		if haveStamp {
 			r.historyTried[key] = stamp
 		}
 
-		return
+		return true, err
 	}
 
 	seen.Title = conversationTitle(conversation)
@@ -179,13 +205,15 @@ func (r *Recorder) enrichSightingHistory(
 	if haveStamp && (seen.Title == "" || seen.Project == "") {
 		r.historyTried[key] = stamp
 	}
+
+	return true, nil
 }
 
 func (r *Recorder) lookupTranscriptConversation(
 	ctx context.Context,
 	harness string,
 	sessionPath string,
-) (history.Conversation, bool) {
+) (history.Conversation, bool, error) {
 	catalog := history.Catalog{
 		Sources: []history.Source{
 			{Harness: registry.Harness(harness), Path: sessionPath},
@@ -199,13 +227,15 @@ func (r *Recorder) lookupTranscriptConversation(
 	query.Limit = 1
 
 	listed, err := catalog.List(ctx, query)
-	r.observeCatalog(ctx, harness, err)
-
-	if err != nil || len(listed.Matches) == 0 {
-		return history.Conversation{}, false
+	if err != nil {
+		return history.Conversation{}, false, fmt.Errorf("read transcript catalog: %w", err)
 	}
 
-	return listed.Matches[0].Conversation, true
+	if len(listed.Matches) == 0 {
+		return history.Conversation{}, false, nil
+	}
+
+	return listed.Matches[0].Conversation, true, nil
 }
 
 func (r *Recorder) observeCatalog(ctx context.Context, harness string, err error) {
