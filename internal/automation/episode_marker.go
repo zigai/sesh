@@ -20,6 +20,8 @@ const ServerLossMarkerName = "server-loss.json"
 
 const RestorePendingMarkerName = "restore-pending.json"
 
+const UnsavedShutdownMarkerName = "unsaved-shutdown.json"
+
 const maxEpisodeMarkerBytes = 4096
 
 type episodeMarker struct {
@@ -32,6 +34,10 @@ func ServerLossMarkerPath(historyPath string) string {
 
 func RestorePendingMarkerPath(historyPath string) string {
 	return filepath.Join(filepath.Dir(historyPath), RestorePendingMarkerName)
+}
+
+func UnsavedShutdownMarkerPath(historyPath string) string {
+	return filepath.Join(filepath.Dir(historyPath), UnsavedShutdownMarkerName)
 }
 
 func EpisodeUnreported(path string, stamp int64) (bool, error) {

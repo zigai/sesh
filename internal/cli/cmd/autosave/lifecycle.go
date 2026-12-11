@@ -225,6 +225,9 @@ func renderDeferredStartupRestore(
 	repo *store.Repository,
 	lock *automation.SaveLock,
 ) error {
+	// awaitDesktopKeyring already logged the deferral.
+	cmd.Annotations[clibase.AnnotationSuccessOwned] = "true"
+
 	outcome := newOutcome(statusSkipped, reasonAwaitingLogin)
 	outcome.generation = admission.Generation
 	outcome.repository = repositoryFromState(state)

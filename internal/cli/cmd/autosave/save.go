@@ -168,6 +168,8 @@ func finishAutosave(
 		lockErr := lock.Release()
 
 		// The engine logs the race; the interval stays due, so the next run retries.
+		cmd.Annotations[clibase.AnnotationSuccessOwned] = "true"
+
 		skipped := newOutcome(statusSkipped, reasonCaptureChanged)
 		skipped.attempt = result.Attempt
 		skipped.history = historyState(env)
@@ -578,7 +580,11 @@ func finalSaveLockFailure(
 		outcome.status = statusSkipped
 		outcome.reason = reasonLockBusy
 
-		return outcome, status, errors.Join(errAutosaveSaveSkippedLockBusy, closeErr)
+		return outcome, status, errors.Join(
+			errAutosaveSaveSkippedLockBusy,
+			oops.In("cli").With("operation", "acquire_autosave_lock").Wrap(err),
+			closeErr,
+		)
 	}
 
 	return finalSaveFailure(

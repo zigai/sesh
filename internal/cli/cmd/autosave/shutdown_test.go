@@ -44,11 +44,12 @@ func TestStartupWarnsWhenThePreviousBootEndedWithoutAFinalSaveOrCannotBeChecked(
 			t.Parallel()
 
 			statusPath := finalSaveStatusFixture(t, tc.status, tc.finalSave)
+			markerPath := filepath.Join(t.TempDir(), "state", "unsaved-shutdown.json")
 
 			var logs bytes.Buffer
 
 			ctx := zerolog.New(&logs).WithContext(t.Context())
-			reportUnsavedShutdown(ctx, statusPath, tc.lastSaved, boot)
+			reportUnsavedShutdown(ctx, statusPath, markerPath, tc.lastSaved, boot)
 
 			if tc.wantWarn == "" {
 				if logs.Len() != 0 {
@@ -69,6 +70,87 @@ func TestStartupWarnsWhenThePreviousBootEndedWithoutAFinalSaveOrCannotBeChecked(
 
 			assertUnsavedShutdownRecord(t, logs.Bytes(), boot-tc.lastSaved)
 		})
+	}
+}
+
+func TestUnsavedShutdownIsReportedOncePerBoot(t *testing.T) {
+	t.Parallel()
+
+	const boot = int64(1_000_000)
+
+	statusPath := finalSaveStatusFixture(t, "missing", 0)
+	markerPath := filepath.Join(t.TempDir(), "state", "unsaved-shutdown.json")
+
+	report := func(bootUnix int64) []byte {
+		var logs bytes.Buffer
+
+		ctx := zerolog.New(&logs).WithContext(t.Context())
+		reportUnsavedShutdown(ctx, statusPath, markerPath, boot-600, bootUnix)
+
+		return logs.Bytes()
+	}
+
+	assertUnsavedShutdownRecord(t, report(boot), 600)
+
+	if again := report(boot); len(again) != 0 {
+		t.Fatalf("a retried startup restore in the same boot must stay silent: %s", again)
+	}
+
+	assertUnsavedShutdownRecord(t, report(boot+3600), 4200)
+}
+
+func TestFilteredUnsavedShutdownWarningLeavesTheBootUnreported(t *testing.T) {
+	t.Parallel()
+
+	const boot = int64(1_000_000)
+
+	statusPath := finalSaveStatusFixture(t, "missing", 0)
+	markerPath := filepath.Join(t.TempDir(), "state", "unsaved-shutdown.json")
+
+	report := func(level zerolog.Level) []byte {
+		var logs bytes.Buffer
+
+		ctx := zerolog.New(&logs).Level(level).WithContext(t.Context())
+		reportUnsavedShutdown(ctx, statusPath, markerPath, boot-600, boot)
+
+		return logs.Bytes()
+	}
+
+	if filtered := report(zerolog.ErrorLevel); len(filtered) != 0 {
+		t.Fatalf("an error-level run must not write the warning: %s", filtered)
+	}
+
+	assertUnsavedShutdownRecord(t, report(zerolog.InfoLevel), 600)
+}
+
+func TestUnreadableUnsavedShutdownMarkerStillWarnsAndIsReplaced(t *testing.T) {
+	t.Parallel()
+
+	const boot = int64(1_000_000)
+
+	statusPath := finalSaveStatusFixture(t, "missing", 0)
+	markerPath := filepath.Join(t.TempDir(), "unsaved-shutdown.json")
+
+	if err := os.WriteFile(markerPath, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+
+	ctx := zerolog.New(&logs).WithContext(t.Context())
+	reportUnsavedShutdown(ctx, statusPath, markerPath, boot-600, boot)
+
+	if !bytes.Contains(logs.Bytes(), []byte(`"reason":"episode_marker_failed"`)) ||
+		!bytes.Contains(logs.Bytes(), []byte(`"reason":"final_save_missing"`)) {
+		t.Fatalf("an unreadable marker must be reported along with the missing final save: %s",
+			logs.Bytes())
+	}
+
+	logs.Reset()
+	reportUnsavedShutdown(ctx, statusPath, markerPath, boot-600, boot)
+
+	if logs.Len() != 0 {
+		t.Fatalf("the replaced marker must hold the episode: %s", logs.Bytes())
 	}
 }
 

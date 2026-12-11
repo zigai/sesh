@@ -243,19 +243,23 @@ func logAutosaveSkip(ctx context.Context, cmd *cobra.Command, outcome outcome) {
 		return
 	}
 
+	// A pending restore holds every timer run until it is resolved; the episode's first run
+	// already reported it as a warning.
+	level := zerolog.InfoLevel
+
+	if outcome.reason == reasonRestorePending {
+		level = zerolog.DebugLevel
+	}
+
+	zerolog.Ctx(ctx).WithLevel(level).Str("component", "snapshot").
+		Str("operation", cmd.Annotations[clibase.AnnotationOperation]).Str("status", statusSkipped).
+		Str("reason", outcome.reason).Msg("automatic snapshot operation skipped")
+
 	if cmd.Annotations == nil {
 		cmd.Annotations = make(map[string]string)
 	}
 
 	cmd.Annotations[clibase.AnnotationSuccessOwned] = "true"
-
-	if outcome.reason == reasonRestorePending {
-		return
-	}
-
-	zerolog.Ctx(ctx).Info().Str("component", "snapshot").
-		Str("operation", cmd.Annotations[clibase.AnnotationOperation]).Str("status", statusSkipped).
-		Str("reason", outcome.reason).Msg("automatic snapshot operation skipped")
 }
 
 func payload(env Env, outcome outcome) resultJSON {
@@ -290,12 +294,17 @@ func renderAutosaveDegraded(
 	outcome outcome,
 	err error,
 ) error {
+	if err == nil {
+		return renderAutosaveResult(ctx, cmd, env, outcome)
+	}
+
+	// The runtime logs the failure, so no skip record is written here.
 	if clibase.JSONOutputEnabled(ctx, cmd) {
 		return clibase.WriteJSONResultError(cmd, payload(env, outcome), err)
 	}
 
-	if renderErr := renderAutosaveResult(ctx, cmd, env, outcome); renderErr != nil {
-		return errors.Join(renderErr, err)
+	if writeErr := clibase.WriteOutput(cmd, "%s", summary(env, outcome)); writeErr != nil {
+		return errors.Join(writeErr, err)
 	}
 
 	return err

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"sync"
 
@@ -158,18 +159,34 @@ func startLoginRestoreWatcher(ctx context.Context, env Env) *loginRestoreWatcher
 
 	go func() {
 		defer close(watcher.done)
+		// A panic ends only the watcher, so the coordinator keeps its logind delay locks and
+		// final saves.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				logLoginRestoreWatcherPanic(ctx, recovered)
+			}
+		}()
+
+		logger := zerolog.Ctx(ctx)
+		logger.Debug().Str("component", "daemon").Str("operation", "watch_user_logins").
+			Str("status", "started").Msg("deferred login restore watcher started")
 
 		err := lifecycle.WatchUserLogins(watchCtx, os.Getuid(), func(loginCtx context.Context) {
 			watcher.runRestore(loginCtx, env)
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
-			zerolog.Ctx(ctx).Warn().
+			logger.Warn().
 				Str("component", "daemon").
 				Str("operation", "watch_user_logins").
 				Str("status", statusDegraded).
 				Func(logging.Cause(err)).
 				Msg("deferred login restore watcher stopped")
+
+			return
 		}
+
+		logger.Debug().Str("component", "daemon").Str("operation", "watch_user_logins").
+			Str("status", "ok").Msg("deferred login restore watcher stopped")
 	}()
 
 	return watcher
@@ -222,36 +239,58 @@ func runCoordinatorDeferredRestore(ctx context.Context, env Env) {
 
 	server, err := env.workspace.OpenTmux()
 	if err != nil {
+		logDeferredRestoreDegraded(ctx, "open_tmux", err)
+
 		return
 	}
 
 	repo, err := env.workspace.OpenExistingRepository(ctx)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			logDeferredRestoreDegraded(ctx, "open_repository", err)
+		}
+
 		return
 	}
 
 	if !hasPendingStartupRestore(ctx, server, repo) {
-		_ = repo.Close()
+		closeDeferredRestoreRepository(ctx, repo)
 
 		return
 	}
 
 	lock, err := automation.TryAcquireSaveLock(ctx, automation.SaveLockPath())
 	if err != nil {
-		_ = repo.Close()
+		if !errors.Is(err, automation.ErrSaveLockBusy) {
+			logDeferredRestoreDegraded(ctx, "acquire_save_lock", err)
+		}
+
+		closeDeferredRestoreRepository(ctx, repo)
 
 		return
 	}
 
 	defer func() {
-		_ = repo.Close()
-		_ = lock.Release()
+		closeDeferredRestoreRepository(ctx, repo)
+
+		if err := lock.Release(); err != nil {
+			logDeferredRestoreDegraded(ctx, "release_save_lock", err)
+		}
 	}()
 
 	if !hasPendingStartupRestore(ctx, server, repo) {
 		return
 	}
 
+	executeCoordinatorDeferredRestore(ctx, env, server, repo)
+}
+
+func executeCoordinatorDeferredRestore(
+	ctx context.Context,
+	env Env,
+	server *gotmux.Server,
+	repo *store.Repository,
+) {
 	settled, err := engine.SettleDeadRestores(ctx, repo)
 	if err != nil {
 		logDeferredRestoreDegraded(ctx, "settle_dead_restores", err)
@@ -272,6 +311,8 @@ func runCoordinatorDeferredRestore(ctx context.Context, env Env) {
 
 	admission := automation.EvaluateStartupRestore(state)
 	if !admission.Allowed {
+		logDeferredRestoreRefused(ctx, admission.Reason, state)
+
 		return
 	}
 
@@ -305,7 +346,13 @@ func hasPendingStartupRestore(
 	repo *store.Repository,
 ) bool {
 	targeted, err := engine.RestoreTargetedServer(ctx, repo, server)
-	if err != nil || targeted {
+	if err != nil {
+		logDeferredRestoreDegraded(ctx, "check_restore_target", err)
+
+		return false
+	}
+
+	if targeted {
 		return false
 	}
 
@@ -314,10 +361,37 @@ func hasPendingStartupRestore(
 	return len(unrestored.Sessions) > 0
 }
 
+func closeDeferredRestoreRepository(ctx context.Context, repo *store.Repository) {
+	if err := repo.Close(); err != nil {
+		logDeferredRestoreDegraded(ctx, "close_repository", err)
+	}
+}
+
 func logDeferredRestoreDegraded(ctx context.Context, operation string, err error) {
 	zerolog.Ctx(ctx).Warn().Str("component", "daemon").Str("operation", operation).
 		Str("status", statusDegraded).Func(logging.Cause(err)).
 		Msg("deferred login restore could not run")
+}
+
+func logLoginRestoreWatcherPanic(ctx context.Context, recovered any) {
+	zerolog.Ctx(ctx).Error().
+		Str("component", "daemon").
+		Str("operation", "watch_user_logins").
+		Str("status", statusFailed).
+		Str("reason", "panic").
+		Func(logging.PanicFields(recovered, debug.Stack())).
+		Msg("deferred login restore watcher panicked")
+}
+
+func logDeferredRestoreRefused(ctx context.Context, reason string, state automation.StartupState) {
+	if reason == automation.ReasonRestoreDisabled || reason == automation.ReasonRepositoryMissing {
+		return
+	}
+
+	zerolog.Ctx(ctx).Warn().Str("component", "daemon").Str("operation", "deferred_login_restore").
+		Str("status", statusSkipped).Str("reason", reason).
+		Func(logging.Cause(startupRefusalCause(reason, state))).
+		Msg("deferred login restore refused")
 }
 
 func coordinatorFinalSave(
@@ -325,7 +399,12 @@ func coordinatorFinalSave(
 	cmd *cobra.Command,
 	env Env,
 ) (daemon.FinalSaveOutcome, error) {
-	_, saveErr, statusErr := runFinalSave(ctx, cmd, env, true)
+	outcome, saveErr, statusErr := runFinalSave(ctx, cmd, env, true)
+	if saveErr == nil && outcome.status == statusSkipped {
+		zerolog.Ctx(ctx).Info().Str("component", "daemon").Str("operation", "run_lifecycle").
+			Str("status", statusSkipped).Str("reason", outcome.reason).
+			Msg("lifecycle final save skipped")
+	}
 
 	return daemon.FinalSaveOutcome{Recorded: statusErr == nil}, errors.Join(saveErr, statusErr)
 }
