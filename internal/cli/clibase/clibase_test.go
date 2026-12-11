@@ -18,6 +18,7 @@ import (
 
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/cli/clibase"
+	"github.com/zigai/sesh/internal/git"
 	"github.com/zigai/sesh/internal/session"
 )
 
@@ -286,6 +287,23 @@ func TestJSONHelpers(t *testing.T) {
 	msg := clibase.SafeCommandErrorMessage(session.ErrSessionNotFound)
 	if msg != "session not found" {
 		t.Fatalf("SafeCommandErrorMessage(ErrSessionNotFound) = %q, want 'session not found'", msg)
+	}
+}
+
+func TestGitDetailReachesOnlyTheHumanErrorMessage(t *testing.T) {
+	detail := "fatal: a branch named 'taken' already exists"
+	err := fmt.Errorf("create task worktree: %w", &git.CommandError{
+		Subcommand: "worktree",
+		ExitCode:   128,
+		Detail:     detail,
+	})
+
+	if got, want := clibase.HumanErrorMessage(err), "git worktree failed: "+detail; got != want {
+		t.Fatalf("HumanErrorMessage() = %q, want %q", got, want)
+	}
+
+	if got := clibase.SafeCommandErrorMessage(err); strings.Contains(got, detail) {
+		t.Fatalf("SafeCommandErrorMessage() = %q, want git's detail left out", got)
 	}
 }
 

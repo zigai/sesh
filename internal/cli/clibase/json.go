@@ -23,6 +23,7 @@ import (
 	"github.com/zigai/sesh/internal/automation"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/errorstep"
+	"github.com/zigai/sesh/internal/git"
 	"github.com/zigai/sesh/internal/integration/process"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
 	"github.com/zigai/sesh/internal/remote"
@@ -411,6 +412,10 @@ func HumanErrorMessage(err error) string {
 
 	if msg, ok := sentinelErrorMessage(err); ok {
 		return msg
+	}
+
+	if gitErr, ok := errors.AsType[*git.CommandError](err); ok && gitErr.Detail != "" {
+		return fmt.Sprintf("git %s failed: %s", gitErr.Subcommand, gitErr.Detail)
 	}
 
 	if msg := strings.TrimSpace(err.Error()); msg != "" {

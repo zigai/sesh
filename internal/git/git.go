@@ -42,16 +42,12 @@ type CommandError struct {
 	Subcommand string
 	ExitCode   int
 	// Detail is git's last fatal or error line, meant for the user who asked for the operation; it is
-	// never logged.
+	// never logged, so Error leaves it out.
 	Detail string
 }
 
 func (e *CommandError) Error() string {
-	if e.Detail == "" {
-		return fmt.Sprintf("git %s failed with exit code %d", e.Subcommand, e.ExitCode)
-	}
-
-	return fmt.Sprintf("git %s failed: %s", e.Subcommand, e.Detail)
+	return fmt.Sprintf("git %s failed with exit code %d", e.Subcommand, e.ExitCode)
 }
 
 // Output drops inherited GIT_ variables so a caller inside a git hook cannot redirect the command

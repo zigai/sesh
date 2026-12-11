@@ -41,6 +41,10 @@ func TestFailedCommandReportsGitsErrorLineAfterProgressOutput(t *testing.T) {
 	if want := "fatal: a branch named 'taken' already exists"; commandErr.Detail != want {
 		t.Fatalf("Detail = %q, want %q", commandErr.Detail, want)
 	}
+
+	if strings.Contains(err.Error(), commandErr.Detail) {
+		t.Fatalf("Error() = %q, want git's detail left out", err.Error())
+	}
 }
 
 func TestEachLineRefusesASingleLineLongerThanTheOutputLimit(t *testing.T) {
