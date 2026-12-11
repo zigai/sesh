@@ -5,6 +5,8 @@ package remote
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,7 +41,7 @@ func TestInvocationLookupRequestRoundTrip(t *testing.T) {
 }
 
 func TestExecutePeerLookupReadsReceiptWithoutRedispatch(t *testing.T) {
-	dir, _ := openTestReceiptDir(t)
+	dir, path := openTestReceiptDir(t)
 	admittedRequest := liveActionRequest(t)
 
 	invocation, admitted, err := AdmitInvocation(
@@ -58,10 +60,10 @@ func TestExecutePeerLookupReadsReceiptWithoutRedispatch(t *testing.T) {
 		InvocationID: admittedRequest.InvocationID,
 	}
 
-	pending := ExecutePeerLookup(dir, testPeerID, request)
-	if pending.OK || pending.Code != action.CodeUncertain ||
+	pending, err := ExecutePeerLookup(dir, testPeerID, request)
+	if err != nil || pending.OK || pending.Code != action.CodeUncertain ||
 		pending.Action != action.SessionKill.ID {
-		t.Fatalf("pending lookup = %#v, want unknown outcome", pending)
+		t.Fatalf("pending lookup = %#v, %v; want unknown outcome", pending, err)
 	}
 
 	output := jsontext.Value(`{"session":{"id":"$1"}}`)
@@ -76,21 +78,36 @@ func TestExecutePeerLookupReadsReceiptWithoutRedispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resolved := ExecutePeerLookup(dir, testPeerID, request)
-	if resolved.OK || resolved.Code != action.CodePartial ||
+	resolved, err := ExecutePeerLookup(dir, testPeerID, request)
+	if err != nil || resolved.OK || resolved.Code != action.CodePartial ||
 		string(resolved.Output) != string(output) {
-		t.Fatalf("resolved lookup = %#v, want retained partial receipt", resolved)
+		t.Fatalf("resolved lookup = %#v, %v; want retained partial receipt", resolved, err)
 	}
 
-	foreign := ExecutePeerLookup(dir, "different-peer", request)
-	if foreign.Code != action.CodeTargetChanged {
-		t.Fatalf("foreign lookup = %#v, want target changed", foreign)
+	foreign, err := ExecutePeerLookup(dir, "different-peer", request)
+	if foreign.Code != action.CodeTargetChanged || !errors.Is(err, ErrPeerMismatch) {
+		t.Fatalf("foreign lookup = %#v, %v; want target changed", foreign, err)
 	}
 
 	request.InvocationID = "fedcbafedcbafedcbafedcbafedcbafe"
 
-	absent := ExecutePeerLookup(dir, testPeerID, request)
-	if absent.Code != action.CodeNotFound {
-		t.Fatalf("absent lookup = %#v, want not found", absent)
+	absent, err := ExecutePeerLookup(dir, testPeerID, request)
+	if err != nil || absent.Code != action.CodeNotFound {
+		t.Fatalf("absent lookup = %#v, %v; want not found", absent, err)
+	}
+
+	if err := os.WriteFile(
+		filepath.Join(path, admittedRequest.InvocationID+".json"),
+		[]byte("{"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	request.InvocationID = admittedRequest.InvocationID
+
+	corrupt, err := ExecutePeerLookup(dir, testPeerID, request)
+	if err == nil || corrupt.Code != action.CodeUnavailable {
+		t.Fatalf("corrupt lookup = %#v, %v; want unavailable with the read error", corrupt, err)
 	}
 }

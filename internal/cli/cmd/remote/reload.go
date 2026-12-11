@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 
+	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/remote"
@@ -28,7 +29,7 @@ type monitorReloads struct {
 }
 
 func startRemoteMonitorReloads(ctx context.Context, cmd *cobra.Command) (*monitorReloads, error) {
-	path, load, enabled, err := monitorReloadSource(cmd)
+	path, load, enabled, err := monitorReloadSource(ctx, cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +61,7 @@ func startRemoteMonitorReloads(ctx context.Context, cmd *cobra.Command) (*monito
 }
 
 func monitorReloadSource(
+	ctx context.Context,
 	cmd *cobra.Command,
 ) (string, func([]byte) (config.RemoteConfig, error), bool, error) {
 	noConfig, err := cmd.Flags().GetBool("no-config")
@@ -76,8 +78,12 @@ func monitorReloadSource(
 		return "", nil, false, nil
 	}
 
+	load := func(content []byte) (config.RemoteConfig, error) {
+		return loadRemoteConfigBytes(ctx, content)
+	}
+
 	if configuredPath == "" {
-		return "", loadRemoteConfigBytes, true, nil
+		return "", load, true, nil
 	}
 
 	path, err := filepath.Abs(filepath.Clean(configuredPath))
@@ -85,16 +91,26 @@ func monitorReloadSource(
 		return "", nil, false, cliError("resolve_remote_config_path", err)
 	}
 
-	return path, loadRemoteConfigBytes, true, nil
+	return path, load, true, nil
 }
 
-func loadRemoteConfigBytes(content []byte) (config.RemoteConfig, error) {
+func loadRemoteConfigBytes(ctx context.Context, content []byte) (config.RemoteConfig, error) {
 	cfg, err := config.Load(
 		config.WithExplicitPath("-"),
 		config.WithInput(bytes.NewReader(content)),
 	)
 	if err != nil {
 		return config.RemoteConfig{}, cliError("reload_remote_config", err)
+	}
+
+	if err := clibase.SetLogLevel(ctx, cfg.Settings.LogLevel); err != nil {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "remote_monitor").
+			Str("operation", "reload_config").
+			Str("status", "degraded").
+			Str("reason", "log_level_update_failed").
+			Func(logging.Cause(err)).
+			Msg("remote monitor log level update failed")
 	}
 
 	return cfg.Remote, nil

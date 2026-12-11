@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,6 +120,215 @@ func TestAcceptFrameRejectsSecondHelloForStream(t *testing.T) {
 	) {
 		t.Fatalf("acceptFrame(foreign incarnation) error = %v, want %v", err, ErrInvalidFrame)
 	}
+}
+
+func TestMonitorLogsConnectionEpisodeOncePerCause(t *testing.T) {
+	var logs bytes.Buffer
+
+	ctx := zerolog.New(&logs).WithContext(t.Context())
+	state := newTestMonitorState(testConnectionID)
+
+	send := func(frame Frame, updateErr error) {
+		t.Helper()
+
+		result := make(chan error, 1)
+
+		state.handleUpdate(ctx, workerUpdate{
+			connectionID: testConnectionID,
+			generation:   1,
+			frame:        frame,
+			err:          updateErr,
+			result:       result,
+		})
+
+		if updateErr != nil {
+			return
+		}
+
+		if err := <-result; err != nil {
+			t.Fatalf("handleUpdate(%s) error = %v", frame.Type, err)
+		}
+	}
+
+	send(helloFrame(testPeerID, "first", 1), nil)
+	send(snapshotFrame(testPeerID, "first", 2, nil), nil)
+	send(emptyFrame, context.DeadlineExceeded)
+
+	for _, stream := range []string{"second", "third"} {
+		send(helloFrame(testPeerID, stream, 1), nil)
+
+		if state.catalog.Connections[testConnectionID].Connected {
+			t.Fatalf("connection is connected after hello on %q, want a snapshot first", stream)
+		}
+
+		send(emptyFrame, ErrFrameTooLarge)
+	}
+
+	send(helloFrame(testPeerID, "fourth", 1), nil)
+	send(snapshotFrame(testPeerID, "fourth", 2, nil), nil)
+
+	got := connectionLogOutcomes(t, logs.String(), "connection")
+	want := []string{
+		"info connected connection_available",
+		"warn degraded " + ConnectionErrorTimeout,
+		"warn degraded " + ConnectionErrorIncompatibleProtocol,
+		"info recovered connection_available",
+	}
+
+	if !slices.Equal(got, want) {
+		t.Fatalf("connection log outcomes = %q, want %q", got, want)
+	}
+}
+
+func TestMonitorLogsHiddenConnectionCauseChanges(t *testing.T) {
+	var logs bytes.Buffer
+
+	ctx := zerolog.New(&logs).WithContext(t.Context())
+	failedAt := time.Unix(100, 0).UTC()
+	hidden := ConnectionState{
+		ID:          testConnectionID,
+		LastError:   ConnectionErrorTimeout,
+		LastErrorAt: failedAt,
+		Snapshot:    Snapshot{Health: UnavailableHealth()},
+	}
+
+	state := newTestMonitorState(testConnectionID)
+	delete(state.catalog.Connections, testConnectionID)
+	state.hidden[testConnectionID] = hidden
+
+	for _, updateErr := range []error{
+		context.DeadlineExceeded,
+		context.DeadlineExceeded,
+		ErrPeerMismatch,
+		ErrPeerMismatch,
+	} {
+		state.handleUpdate(ctx, workerUpdate{
+			connectionID: testConnectionID,
+			generation:   1,
+			err:          updateErr,
+		})
+	}
+
+	got := connectionLogOutcomes(t, logs.String(), "connection")
+	want := []string{
+		"warn degraded " + ConnectionErrorTimeout,
+		"warn degraded " + ConnectionErrorPeerMismatch,
+	}
+
+	if !slices.Equal(got, want) {
+		t.Fatalf("connection log outcomes = %q, want %q", got, want)
+	}
+
+	if _, visible := state.catalog.Connections[testConnectionID]; visible {
+		t.Fatal("hidden connection became visible after a failure")
+	}
+}
+
+func TestMonitorReconcileLogsStaleSeparatelyFromHidden(t *testing.T) {
+	var logs bytes.Buffer
+
+	ctx := zerolog.New(&logs).WithContext(t.Context())
+	now := time.Unix(10_000, 0).UTC()
+
+	const (
+		staleID  = "stale"
+		hiddenID = "gone"
+	)
+
+	state := newTestMonitorState(staleID, hiddenID)
+	state.now = func() time.Time { return now }
+	state.staleAfter = time.Minute
+	state.hideAfter = time.Hour
+
+	connected := state.catalog.Connections[staleID]
+	connected.PeerID = testPeerID
+	connected.StreamInstance = "stream"
+	connected.Sequence = 2
+	connected.Connected = true
+	connected.LastSeen = now.Add(-2 * time.Minute)
+	state.catalog.Connections[staleID] = connected
+
+	failed := state.catalog.Connections[hiddenID]
+	failed.LastError = ConnectionErrorUnavailable
+	failed.LastErrorAt = now.Add(-2 * time.Hour)
+	state.catalog.Connections[hiddenID] = failed
+
+	state.reconcile(ctx)
+
+	result := make(chan error, 1)
+
+	state.handleUpdate(ctx, workerUpdate{
+		connectionID: staleID,
+		generation:   1,
+		frame:        snapshotFrame(testPeerID, "stream", 3, nil),
+		result:       result,
+	})
+
+	if err := <-result; err != nil {
+		t.Fatalf("accepting snapshot after stale: %v", err)
+	}
+
+	records := decodeLogRecords(t, logs.String())
+	got := make([]string, 0, len(records))
+
+	for _, record := range records {
+		got = append(got, fmt.Sprintf(
+			"%v %v stale=%v hidden=%v %v",
+			record["operation"], record["status"],
+			record["stale_count"], record["hidden_count"], record["connection_ids"],
+		))
+	}
+
+	want := []string{
+		"reconcile degraded stale=1 hidden=<nil> [stale]",
+		"reconcile degraded stale=<nil> hidden=1 [gone]",
+		"connection recovered stale=<nil> hidden=<nil> <nil>",
+	}
+
+	if !slices.Equal(got, want) {
+		t.Fatalf("log records = %q, want %q", got, want)
+	}
+}
+
+func newTestMonitorState(connectionIDs ...string) *monitorState {
+	catalog := EmptyCatalog()
+	configured := make(map[string]ConnectionState, len(connectionIDs))
+	generations := make(map[string]uint64, len(connectionIDs))
+
+	for _, id := range connectionIDs {
+		connection := config.RemoteConnectionConfig{ID: id, Host: id + ".example"}
+		current := newConnectionState(connection, ConnectionDigest(connection))
+		catalog.Connections[id] = current
+		configured[id] = current
+		generations[id] = 1
+	}
+
+	return &monitorState{
+		now:               time.Now,
+		catalog:           catalog,
+		configured:        configured,
+		hidden:            make(map[string]ConnectionState),
+		activeGenerations: generations,
+		staleAfter:        monitorDefaultStale,
+		hideAfter:         monitorDefaultHide,
+	}
+}
+
+func connectionLogOutcomes(t *testing.T, output string, operation string) []string {
+	t.Helper()
+
+	var outcomes []string
+
+	for _, record := range decodeLogRecords(t, output) {
+		if record["operation"] != operation || record["level"] == "debug" {
+			continue
+		}
+
+		outcomes = append(outcomes, fmt.Sprint(record["level"], " ", record["status"], " ",
+			record["reason"]))
+	}
+
+	return outcomes
 }
 
 func decodeLogRecords(t *testing.T, output string) []map[string]any {
@@ -331,10 +542,9 @@ func TestMonitorRejectsInvalidReloadThenRemovesObsoleteConnection(t *testing.T) 
 
 	initial := testRemoteConfig()
 	reloads := make(chan config.RemoteConfig, 2)
+	logs := &lockedBuffer{}
 
-	var logs bytes.Buffer
-
-	ctx, cancel := context.WithCancel(zerolog.New(&logs).WithContext(t.Context()))
+	ctx, cancel := context.WithCancel(zerolog.New(logs).WithContext(t.Context()))
 	done := make(chan error, 1)
 	command := scriptSSH(t, "exit 1")
 
@@ -386,9 +596,16 @@ func TestMonitorRejectsInvalidReloadThenRemovesObsoleteConnection(t *testing.T) 
 
 	records := decodeLogRecords(t, logs.String())
 	invalidRecords := 0
+	recoveredRecords := 0
 
 	for _, record := range records {
 		if record["operation"] != "reload_config" {
+			continue
+		}
+
+		if record["status"] == "recovered" {
+			recoveredRecords++
+
 			continue
 		}
 
@@ -401,8 +618,11 @@ func TestMonitorRejectsInvalidReloadThenRemovesObsoleteConnection(t *testing.T) 
 		}
 	}
 
-	if invalidRecords != 1 {
-		t.Fatalf("reload rejection records = %d, want one; records = %#v", invalidRecords, records)
+	if invalidRecords != 1 || recoveredRecords != 1 {
+		t.Fatalf(
+			"reload records = %d rejected, %d recovered, want one each; records = %#v",
+			invalidRecords, recoveredRecords, records,
+		)
 	}
 }
 
@@ -876,6 +1096,78 @@ func TestWatchRemoteConfigRejectsFIFOWithoutBlockingShutdownOrRecovery(t *testin
 	case <-time.After(time.Second):
 		t.Fatal("watcher did not stop after FIFO rejection")
 	}
+}
+
+func TestWatchRemoteConfigLogsUnwatchableDirectoryOnceUntilRecovered(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "missing")
+	logs := &lockedBuffer{}
+
+	ctx, cancel := context.WithCancel(zerolog.New(logs).WithContext(t.Context()))
+	defer cancel()
+
+	reloads, err := WatchRemoteConfig(
+		ctx,
+		filepath.Join(directory, "config.toml"),
+		configWatchMinInterval,
+		func(_ []byte) (config.RemoteConfig, error) {
+			return testRemoteConfig(), nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(4 * configWatchMinInterval)
+
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+
+	var got []string
+
+	for time.Now().Before(deadline) {
+		got = connectionLogOutcomes(t, logs.String(), "watch_config")
+		if len(got) == 2 {
+			break
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	want := []string{
+		"warn degraded watch_directory_failed",
+		"info recovered watch_directories_added",
+	}
+
+	if !slices.Equal(got, want) {
+		t.Fatalf("config watch log outcomes = %q, want %q", got, want)
+	}
+
+	cancel()
+
+	for range reloads {
+	}
+}
+
+type lockedBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buffer.Write(p) //nolint:wrapcheck // io.Writer passes the buffer's result through
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buffer.String()
 }
 
 func receiveConfigReload(

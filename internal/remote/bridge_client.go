@@ -44,7 +44,7 @@ func (client *BridgeClient) GetCatalog(ctx context.Context) (BridgeCatalog, erro
 	if response.Type != TypeCatalogResponse || !response.OK {
 		return BridgeCatalog{}, oops.In("remote").
 			With("operation", "get_catalog").
-			With("error", response.Error).
+			With("reason", response.Error).
 			Wrap(ErrBridgeInvalidFrame)
 	}
 
@@ -85,7 +85,7 @@ func (client *BridgeClient) RequestSwitch(
 	if response.Type != TypeSwitchResponse || !response.OK {
 		return oops.In("remote").
 			With("operation", "request_switch").
-			With("error", response.Error).
+			With("reason", response.Error).
 			Wrap(ErrBridgeSwitchRejected)
 	}
 
@@ -121,7 +121,7 @@ func (client *BridgeClient) RequestOpen(ctx context.Context, target OpenTarget) 
 	if response.Type != TypeOpenResponse || !response.OK {
 		return oops.In("remote").
 			With("operation", "request_open").
-			With("error", response.Error).
+			With("reason", response.Error).
 			Wrap(ErrBridgeOpenRejected)
 	}
 

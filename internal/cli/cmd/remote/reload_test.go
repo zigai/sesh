@@ -36,7 +36,7 @@ func TestRemoteMonitorReloadSourceDisablesRereadForStdinAndNoConfig(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			cmd := reloadTestCommand(t, test.args...)
 
-			path, load, enabled, err := monitorReloadSource(cmd)
+			path, load, enabled, err := monitorReloadSource(t.Context(), cmd)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -54,7 +54,7 @@ func TestRemoteMonitorReloadSourceParsesProvidedExplicitFileBytes(t *testing.T) 
 
 	cmd := reloadTestCommand(t, "--config", path)
 
-	resolved, load, enabled, err := monitorReloadSource(cmd)
+	resolved, load, enabled, err := monitorReloadSource(t.Context(), cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestRemoteMonitorReloadsSymlinkedDefaultConfig(t *testing.T) {
 		t.Fatalf("startup config = %#v, %v", initial, err)
 	}
 
-	path, load, enabled, err := monitorReloadSource(reloadTestCommand(t))
+	path, load, enabled, err := monitorReloadSource(t.Context(), reloadTestCommand(t))
 	if err != nil || !enabled {
 		t.Fatalf("reload source enabled = %t, error = %v", enabled, err)
 	}

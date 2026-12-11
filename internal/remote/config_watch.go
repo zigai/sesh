@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/rs/zerolog"
 
 	"github.com/zigai/sesh/internal/config"
+	"github.com/zigai/sesh/internal/logging"
 )
 
 const (
@@ -50,6 +52,8 @@ type configWatchRunner struct {
 	settleTimer *time.Timer
 	settleCh    <-chan time.Time
 	lastStamp   configFileStamp
+	addEpisode  logging.Episode
+	watchErrors logging.Episode
 }
 
 type configWatchState struct {
@@ -91,7 +95,7 @@ func runConfigWatch(
 ) {
 	defer close(reloads)
 
-	runner := newConfigWatchRunner(path, interval, load, reloads)
+	runner := newConfigWatchRunner(ctx, path, interval, load, reloads)
 	defer runner.close()
 
 	runner.deliver(ctx)
@@ -105,18 +109,29 @@ func runConfigWatch(
 			return
 		case _, ok := <-runner.eventsCh:
 			if !ok {
+				logConfigWatchDegraded(ctx, "watcher_closed", nil,
+					"remote config watcher closed; polling for changes")
 				runner.disableWatcher()
 				pollTicker.Reset(interval)
 
 				continue
 			}
 
+			if runner.watchErrors.Observe(nil) {
+				logConfigWatchRecovered(ctx, "watcher_events")
+			}
+
 			runner.armSettle()
-		case _, ok := <-runner.errorsCh:
+		case watchErr, ok := <-runner.errorsCh:
 			if !ok {
 				runner.errorsCh = nil
 
 				continue
+			}
+
+			if runner.watchErrors.Observe(watchErr) {
+				logConfigWatchDegraded(ctx, "watcher_error", watchErr,
+					"remote config watcher reported an error")
 			}
 
 			runner.armSettle()
@@ -130,6 +145,7 @@ func runConfigWatch(
 }
 
 func newConfigWatchRunner(
+	ctx context.Context,
 	path string,
 	interval time.Duration,
 	load func([]byte) (config.RemoteConfig, error),
@@ -159,12 +175,20 @@ func newConfigWatchRunner(
 		settleTimer: nil,
 		settleCh:    nil,
 		lastStamp:   statConfigPath(watchPath),
+		addEpisode:  logging.Episode{},
+		watchErrors: logging.Episode{},
 	}
 
-	if watcher, err := fsnotify.NewWatcher(); err == nil {
-		runner.watcher = watcher
-		runner.syncWatchedDirs()
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		logConfigWatchDegraded(ctx, "watcher_unavailable", err,
+			"remote config watcher unavailable; polling for changes")
+
+		return runner
 	}
+
+	runner.watcher = watcher
+	runner.syncWatchedDirs(ctx)
 
 	return runner
 }
@@ -180,6 +204,11 @@ func (r *configWatchRunner) close() {
 }
 
 func (r *configWatchRunner) disableWatcher() {
+	if r.watcher != nil {
+		_ = r.watcher.Close()
+		r.watcher = nil
+	}
+
 	r.eventsCh = nil
 	r.errorsCh = nil
 	r.watchedDirs = make(map[string]bool)
@@ -193,24 +222,39 @@ func (r *configWatchRunner) pollInterval() time.Duration {
 	return r.interval
 }
 
-func (r *configWatchRunner) syncWatchedDirs() bool {
+func (r *configWatchRunner) syncWatchedDirs(ctx context.Context) bool {
 	if r.watcher == nil {
 		return false
 	}
 
 	added := false
 
+	var (
+		addErr     error
+		failedDirs []string
+	)
+
 	for _, dir := range watchDirectoriesForPath(r.watchPath) {
 		if r.watchedDirs[dir] {
 			continue
 		}
 
-		if r.watcher.Add(dir) == nil {
-			r.watchedDirs[dir] = true
-			r.eventsCh = r.watcher.Events
-			r.errorsCh = r.watcher.Errors
-			added = true
+		if err := r.watcher.Add(dir); err != nil {
+			addErr = errors.Join(addErr, err)
+
+			failedDirs = append(failedDirs, dir)
+
+			continue
 		}
+
+		r.watchedDirs[dir] = true
+		r.eventsCh = r.watcher.Events
+		r.errorsCh = r.watcher.Errors
+		added = true
+	}
+
+	if r.addEpisode.Observe(addErr) {
+		logWatchDirectories(ctx, addErr, failedDirs)
 	}
 
 	return added
@@ -234,7 +278,7 @@ func (r *configWatchRunner) armSettle() {
 }
 
 func (r *configWatchRunner) deliver(ctx context.Context) {
-	r.syncWatchedDirs()
+	r.syncWatchedDirs(ctx)
 	r.lastStamp = statConfigPath(r.watchPath)
 
 	content, err := config.ReadSourceFile(r.path)
@@ -251,7 +295,7 @@ func (r *configWatchRunner) deliver(ctx context.Context) {
 
 func (r *configWatchRunner) onPollTick(ctx context.Context, pollTicker *time.Ticker) {
 	wasWatching := len(r.watchedDirs) > 0
-	if r.syncWatchedDirs() && !wasWatching {
+	if r.syncWatchedDirs(ctx) && !wasWatching {
 		pollTicker.Reset(configWatchSafetyInterval)
 		r.deliver(ctx)
 
@@ -261,6 +305,42 @@ func (r *configWatchRunner) onPollTick(ctx context.Context, pollTicker *time.Tic
 	if current := statConfigPath(r.watchPath); current != r.lastStamp || r.state.hasPending {
 		r.deliver(ctx)
 	}
+}
+
+func logConfigWatchDegraded(ctx context.Context, reason string, err error, message string) {
+	zerolog.Ctx(ctx).Warn().
+		Str("component", "remote_monitor").
+		Str("operation", "watch_config").
+		Str("status", "degraded").
+		Str("reason", reason).
+		Func(logging.Cause(err)).
+		Msg(message)
+}
+
+func logConfigWatchRecovered(ctx context.Context, reason string) {
+	zerolog.Ctx(ctx).Info().
+		Str("component", "remote_monitor").
+		Str("operation", "watch_config").
+		Str("status", "recovered").
+		Str("reason", reason).
+		Msg("remote config watcher recovered")
+}
+
+func logWatchDirectories(ctx context.Context, addErr error, failedDirs []string) {
+	if addErr == nil {
+		logConfigWatchRecovered(ctx, "watch_directories_added")
+
+		return
+	}
+
+	zerolog.Ctx(ctx).Warn().
+		Str("component", "remote_monitor").
+		Str("operation", "watch_config").
+		Str("status", "degraded").
+		Str("reason", "watch_directory_failed").
+		Strs("directories", failedDirs).
+		Func(logging.Cause(addErr)).
+		Msg("remote config watcher cannot watch directories; polling for changes")
 }
 
 func resolveWatchPath(path string) string {

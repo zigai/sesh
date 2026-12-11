@@ -193,7 +193,10 @@ func runStreamAttempt(
 
 	stdout, err := command.StdoutPipe()
 	if err != nil {
-		return ErrConnectionUnavailable, false
+		return errors.Join(
+			ErrConnectionUnavailable,
+			oops.In("remote").With("operation", "stream_attempt").Wrap(err),
+		), false
 	}
 
 	diagnostics := NewDiagnosticsBuffer(maxDiagnosticsBytes)
@@ -203,7 +206,10 @@ func runStreamAttempt(
 	if err := command.Start(); err != nil {
 		_ = stdout.Close()
 
-		return ErrConnectionUnavailable, false
+		return errors.Join(
+			ErrConnectionUnavailable,
+			oops.In("remote").With("operation", "stream_attempt").Wrap(err),
+		), false
 	}
 
 	helloAccepted := make(chan struct{})
@@ -231,7 +237,12 @@ func runStreamAttempt(
 
 	select {
 	case <-helloExpired:
-		return context.DeadlineExceeded, acceptedSnapshot
+		expiredErr := errors.Join(context.DeadlineExceeded, finishErr)
+		if !errors.Is(streamErr, context.Canceled) {
+			expiredErr = errors.Join(expiredErr, streamErr)
+		}
+
+		return expiredErr, acceptedSnapshot
 	default:
 	}
 

@@ -253,7 +253,7 @@ func RunAction(
 			cause,
 			oops.In("remote").
 				With("operation", "run_action").
-				With("invocation", request.InvocationID).
+				With("invocation_id", request.InvocationID).
 				Wrap(runErr),
 		)
 	}
@@ -262,14 +262,14 @@ func RunAction(
 	if err != nil {
 		return uncertain, oops.In("remote").
 			With("operation", "run_action").
-			With("invocation", request.InvocationID).
+			With("invocation_id", request.InvocationID).
 			Wrap(err)
 	}
 
 	if result.InvocationID != request.InvocationID || result.Action != request.Action {
 		return uncertain, oops.In("remote").
 			With("operation", "run_action").
-			With("invocation", request.InvocationID).
+			With("invocation_id", request.InvocationID).
 			Wrap(ErrInvocationConflict)
 	}
 

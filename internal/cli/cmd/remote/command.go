@@ -463,7 +463,7 @@ func runRemotePeerAction(cmd *cobra.Command, _ []string) (resultErr error) {
 		},
 		request,
 	)
-	logPeerActionResult(clibase.CommandContext(cmd), result, resultCause)
+	logPeerActionResult(clibase.CommandContext(cmd), runtime.peerID, request, result, resultCause)
 
 	return cliError(
 		"write_remote_action_result",
@@ -471,7 +471,13 @@ func runRemotePeerAction(cmd *cobra.Command, _ []string) (resultErr error) {
 	)
 }
 
-func logPeerActionResult(ctx context.Context, result remote.ActionResult, cause error) {
+func logPeerActionResult(
+	ctx context.Context,
+	peerID string,
+	request remote.ActionRequest,
+	result remote.ActionResult,
+	cause error,
+) {
 	level, status, reason := zerolog.InfoLevel, "ok", ""
 	if !result.OK {
 		level, status, reason = zerolog.ErrorLevel, "failed", string(result.Code)
@@ -482,10 +488,14 @@ func logPeerActionResult(ctx context.Context, result remote.ActionResult, cause 
 
 	event := zerolog.Ctx(ctx).WithLevel(level).Str("component", "remote").
 		Str("operation", "remote_peer_action").Str("action", string(result.Action)).
-		Str("invocation_id", result.InvocationID).
+		Str("invocation_id", result.InvocationID).Str("peer_id", peerID).
 		Str("status", status).Str("phase", "receipt").Func(logging.Cause(cause))
 	if reason != "" {
 		event.Str("reason", reason)
+	}
+
+	if remote.ValidIdentifier(request.ConnectionID) {
+		event.Str("connection_id", request.ConnectionID)
 	}
 
 	event.Msg("remote action receipt resolved")
@@ -671,14 +681,39 @@ func runRemotePeerLookup(cmd *cobra.Command, _ []string) (resultErr error) {
 		Code:         action.CodeNotFound,
 		Output:       nil,
 	}
+
 	if runtime.receipts != nil {
-		result = remote.ExecutePeerLookup(runtime.receipts, runtime.peerID, request)
+		var lookupErr error
+
+		result, lookupErr = remote.ExecutePeerLookup(runtime.receipts, runtime.peerID, request)
+		if lookupErr != nil {
+			logPeerLookupFailure(clibase.CommandContext(cmd), runtime.peerID, result, lookupErr)
+		}
 	}
 
 	return cliError(
 		"write_remote_lookup_result",
 		remote.WriteActionResult(cmd.OutOrStdout(), result),
 	)
+}
+
+func logPeerLookupFailure(
+	ctx context.Context,
+	peerID string,
+	result remote.ActionResult,
+	cause error,
+) {
+	level, status := zerolog.ErrorLevel, "failed"
+	if result.Code == action.CodeTargetChanged {
+		level, status = zerolog.WarnLevel, "rejected"
+	}
+
+	zerolog.Ctx(ctx).WithLevel(level).Str("component", "remote").
+		Str("operation", "remote_peer_lookup").
+		Str("invocation_id", result.InvocationID).Str("peer_id", peerID).
+		Str("status", status).Str("reason", string(result.Code)).
+		Func(logging.Cause(cause)).
+		Msg("remote invocation lookup failed")
 }
 
 func openLookupRuntime() (*lookupRuntime, error) {

@@ -29,6 +29,12 @@ const (
 	monitorDefaultHide       = 5 * time.Minute
 )
 
+const (
+	connectionUnchanged connectionTransition = iota
+	connectionEstablished
+	connectionRecovered
+)
+
 var (
 	emptyFrame               Frame
 	errStreamAttemptCanceled = errors.New("remote stream attempt canceled")
@@ -83,7 +89,18 @@ type monitorState struct {
 	dirty             bool
 	configApplied     bool
 	reloadEpisode     logging.Episode
+	episodes          map[string]*connectionEpisode
 }
+
+// connectionEpisode keys failures by connection error code rather than error text, so changing
+// diagnostics within one cause do not log again.
+type connectionEpisode struct {
+	cause     string
+	failing   bool
+	connected bool
+}
+
+type connectionTransition int
 
 type monitorTimers struct {
 	reconcileTicker *time.Ticker
@@ -116,6 +133,14 @@ func RunMonitor(ctx context.Context, opts MonitorOptions) (resultErr error) {
 
 	recovered := loadErr != nil
 	if recovered {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "remote_monitor").
+			Str("operation", "load_catalog").
+			Str("status", "degraded").
+			Str("reason", "catalog_reset").
+			Func(logging.Cause(loadErr)).
+			Msg("remote monitor catalog reset")
+
 		catalog = EmptyCatalog()
 	}
 
@@ -142,6 +167,7 @@ func RunMonitor(ctx context.Context, opts MonitorOptions) (resultErr error) {
 		dirty:             recovered,
 		configApplied:     false,
 		reloadEpisode:     logging.Episode{},
+		episodes:          make(map[string]*connectionEpisode),
 	}
 
 	state.applyConfig(ctx, opts.Remote, supervisor)
@@ -163,7 +189,13 @@ func (state *monitorState) applyConfig(
 		connections = nil
 	}
 
-	changed := state.reconcileConfigured(connections)
+	changed := state.reconcileConfigured(ctx, connections)
+
+	maps.DeleteFunc(state.episodes, func(id string, _ *connectionEpisode) bool {
+		_, configured := state.configured[id]
+
+		return !configured
+	})
 
 	state.staleAfter = ParsedDuration(remote.StaleAfter, monitorDefaultStale)
 	state.hideAfter = ParsedDuration(remote.HideAfter, monitorDefaultHide)
@@ -185,7 +217,10 @@ func (state *monitorState) applyConfig(
 	}
 }
 
-func (state *monitorState) reconcileConfigured(connections []config.RemoteConnectionConfig) bool {
+func (state *monitorState) reconcileConfigured(
+	ctx context.Context,
+	connections []config.RemoteConnectionConfig,
+) bool {
 	desired := make(map[string]struct{}, len(connections))
 
 	for _, connection := range connections {
@@ -229,10 +264,14 @@ func (state *monitorState) reconcileConfigured(connections []config.RemoteConnec
 
 				changed = true
 
+				logCatalogCapacity(ctx, "apply_config", connection.ID, true)
+
 				continue
 			}
 
 			connectionChanged = true
+
+			logCatalogCapacity(ctx, "apply_config", connection.ID, false)
 		}
 
 		configured[connection.ID] = current
@@ -378,18 +417,29 @@ func (state *monitorState) handleReload(
 	supervisor *streamSupervisor,
 ) {
 	err := config.ValidateRemoteConfig(reload)
-	if state.reloadEpisode.Observe(err) && err != nil {
-		zerolog.Ctx(ctx).Warn().
-			Str("component", "remote_monitor").
-			Str("operation", "reload_config").
-			Str("status", "degraded").
-			Str("reason", "invalid_configuration").
-			Func(logging.Cause(err)).
-			Msg("remote monitor configuration reload rejected")
-	}
+	changed := state.reloadEpisode.Observe(err)
 
 	if err != nil {
+		if changed {
+			zerolog.Ctx(ctx).Warn().
+				Str("component", "remote_monitor").
+				Str("operation", "reload_config").
+				Str("status", "degraded").
+				Str("reason", "invalid_configuration").
+				Func(logging.Cause(err)).
+				Msg("remote monitor configuration reload rejected")
+		}
+
 		return
+	}
+
+	if changed {
+		zerolog.Ctx(ctx).Info().
+			Str("component", "remote_monitor").
+			Str("operation", "reload_config").
+			Str("status", "recovered").
+			Str("reason", "configuration_valid").
+			Msg("remote monitor configuration reload recovered")
 	}
 
 	state.applyConfig(ctx, reload, supervisor)
@@ -432,13 +482,21 @@ func (state *monitorState) handleUpdate(ctx context.Context, update workerUpdate
 		return
 	}
 
-	previous := current
-
 	acceptErr := acceptFrame(&current, update.frame, state.now().UTC())
 
+	// A rejected frame fails the stream attempt, which reports the error back through
+	// handleConnectionError.
 	if acceptErr == nil && !CatalogAdmits(state.catalog, update.connectionID, current) {
 		acceptErr = ErrCatalogCapacity
-		state.handleConnectionError(ctx, update.connectionID, previous, hidden, acceptErr)
+	}
+
+	if acceptErr == nil && update.frame.Type == FrameHello {
+		zerolog.Ctx(ctx).Debug().
+			Str("component", "remote_monitor").
+			Str("operation", "connection").
+			Str("connection_id", update.connectionID).
+			Str("peer_id", update.frame.PeerID).
+			Msg("remote monitor hello accepted")
 	}
 
 	state.storeAcceptedFrame(
@@ -496,37 +554,46 @@ func (state *monitorState) handleConnectionError(
 	hidden bool,
 	connectionErr error,
 ) {
-	if hidden {
-		return
-	}
+	code := ConnectionErrorCode(connectionErr)
 
-	previous := current
-	current.Connected = false
-	current.LastError = ConnectionErrorCode(connectionErr)
-
-	if current.LastErrorAt.IsZero() {
-		current.LastErrorAt = state.now().UTC()
-	}
-
-	if previous.Connected || previous.LastError != current.LastError {
+	if state.episode(connectionID).fail(code) {
 		zerolog.Ctx(ctx).Warn().
 			Str("component", "remote_monitor").
 			Str("operation", "connection").
 			Str("connection_id", connectionID).
 			Str("status", "degraded").
-			Str("reason", current.LastError).
+			Str("reason", code).
 			Func(logging.Cause(connectionErr)).
 			Msg("remote monitor connection degraded")
 	}
 
-	if !CatalogAdmits(state.catalog, connectionID, current) {
-		state.configured[connectionID] = current
+	if hidden {
+		return
+	}
+
+	current.Connected = false
+	current.LastError = code
+
+	if current.LastErrorAt.IsZero() {
+		current.LastErrorAt = state.now().UTC()
+	}
+
+	if CatalogAdmits(state.catalog, connectionID, current) {
+		state.catalog.Connections[connectionID] = current
+		state.dirty = true
 
 		return
 	}
 
-	state.catalog.Connections[connectionID] = current
-	state.dirty = true
+	state.configured[connectionID] = current
+
+	if _, visible := state.catalog.Connections[connectionID]; visible {
+		delete(state.catalog.Connections, connectionID)
+
+		state.dirty = true
+
+		logCatalogCapacity(ctx, "connection", connectionID, true)
+	}
 }
 
 func (state *monitorState) storeAcceptedFrame(
@@ -537,8 +604,6 @@ func (state *monitorState) storeAcceptedFrame(
 	frameType FrameType,
 	acceptErr error,
 ) {
-	previous, _ := state.connectionState(connectionID)
-
 	switch {
 	case acceptErr == nil && frameType == FrameSnapshot:
 		current.LastError = ""
@@ -548,7 +613,16 @@ func (state *monitorState) storeAcceptedFrame(
 
 		state.dirty = true
 
-		if !previous.Connected {
+		switch state.episode(connectionID).accept() {
+		case connectionEstablished:
+			zerolog.Ctx(ctx).Info().
+				Str("component", "remote_monitor").
+				Str("operation", "connection").
+				Str("connection_id", connectionID).
+				Str("status", "connected").
+				Str("reason", "connection_available").
+				Msg("remote monitor connection established")
+		case connectionRecovered:
 			zerolog.Ctx(ctx).Info().
 				Str("component", "remote_monitor").
 				Str("operation", "connection").
@@ -556,6 +630,7 @@ func (state *monitorState) storeAcceptedFrame(
 				Str("status", "recovered").
 				Str("reason", "connection_available").
 				Msg("remote monitor connection recovered")
+		case connectionUnchanged:
 		}
 	case hidden && acceptErr == nil:
 		state.hidden[connectionID] = current
@@ -565,7 +640,29 @@ func (state *monitorState) storeAcceptedFrame(
 	}
 }
 
+func (state *monitorState) episode(connectionID string) *connectionEpisode {
+	if state.episodes == nil {
+		state.episodes = make(map[string]*connectionEpisode)
+	}
+
+	episode, exists := state.episodes[connectionID]
+	if !exists {
+		episode = &connectionEpisode{cause: "", failing: false, connected: false}
+		state.episodes[connectionID] = episode
+	}
+
+	return episode
+}
+
 func (state *monitorState) reconcile(ctx context.Context) {
+	var connected []string
+
+	for id, current := range state.catalog.Connections {
+		if current.Connected {
+			connected = append(connected, id)
+		}
+	}
+
 	changed, removed := ReconcileCatalog(
 		&state.catalog,
 		state.now().UTC(),
@@ -576,20 +673,88 @@ func (state *monitorState) reconcile(ctx context.Context) {
 		return
 	}
 
-	if len(removed) > 0 {
+	var stale []string
+
+	for _, id := range connected {
+		current, visible := state.catalog.Connections[id]
+		if !visible {
+			current = removed[id]
+		}
+
+		if !current.Connected {
+			stale = append(stale, id)
+			state.episode(id).fail(ConnectionErrorStale)
+		}
+	}
+
+	if len(stale) > 0 {
 		zerolog.Ctx(ctx).Warn().
 			Str("component", "remote_monitor").
 			Str("operation", "reconcile").
 			Str("status", "degraded").
 			Str("reason", "connections_stale").
-			Int("stale_count", len(removed)).
-			Strs("connection_ids", slices.Sorted(maps.Keys(removed))).
+			Int("stale_count", len(stale)).
+			Func(func(event *zerolog.Event) {
+				slices.Sort(stale)
+				event.Strs("connection_ids", stale)
+			}).
 			Msg("remote monitor connections stale")
+	}
+
+	if len(removed) > 0 {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "remote_monitor").
+			Str("operation", "reconcile").
+			Str("status", "degraded").
+			Str("reason", "connections_hidden").
+			Int("hidden_count", len(removed)).
+			Func(func(event *zerolog.Event) {
+				event.Strs("connection_ids", slices.Sorted(maps.Keys(removed)))
+			}).
+			Msg("remote monitor connections hidden")
 	}
 
 	maps.Copy(state.hidden, removed)
 
 	state.dirty = true
+}
+
+func (episode *connectionEpisode) fail(cause string) bool {
+	changed := !episode.failing || episode.cause != cause
+	episode.cause, episode.failing = cause, true
+
+	return changed
+}
+
+func (episode *connectionEpisode) accept() connectionTransition {
+	transition := connectionUnchanged
+
+	switch {
+	case episode.failing:
+		transition = connectionRecovered
+	case !episode.connected:
+		transition = connectionEstablished
+	}
+
+	episode.cause, episode.failing, episode.connected = "", false, true
+
+	return transition
+}
+
+func logCatalogCapacity(ctx context.Context, operation string, connectionID string, evicted bool) {
+	message := "remote monitor connection trimmed for catalog capacity"
+	if evicted {
+		message = "remote monitor connection evicted for catalog capacity"
+	}
+
+	zerolog.Ctx(ctx).Warn().
+		Str("component", "remote_monitor").
+		Str("operation", operation).
+		Str("connection_id", connectionID).
+		Str("status", "degraded").
+		Str("reason", ConnectionErrorCacheCapacity).
+		Bool("evicted", evicted).
+		Msg(message)
 }
 
 func newConnectionState(connection config.RemoteConnectionConfig, digest string) ConnectionState {
@@ -661,7 +826,6 @@ func acceptFrame(state *ConnectionState, frame Frame, observedAt time.Time) erro
 		state.BridgeDir = frame.Hello.BridgeDir
 		state.StreamInstance = frame.StreamInstance
 		state.Sequence = frame.Sequence
-		state.Connected = true
 		state.LastSeen = observedAt
 
 		return nil
@@ -846,6 +1010,8 @@ func runStreamWorker(
 
 	attemptContext.Store(ctx)
 
+	logStreamWorker(ctx, connection.ID, generation, "remote monitor stream worker started")
+
 	defer func() {
 		if cancelAttempt != nil {
 			cancelAttempt(context.Canceled)
@@ -854,9 +1020,11 @@ func runStreamWorker(
 		if release != nil {
 			release()
 		}
+
+		logStreamWorker(ctx, connection.ID, generation, "remote monitor stream worker stopped")
 	}()
 
-	_ = Stream(ctx, StreamOptions{
+	err := Stream(ctx, StreamOptions{
 		Remote:       remote,
 		Connection:   connection,
 		Bootstrap:    StreamBootstrapFor(remote, connection),
@@ -900,6 +1068,13 @@ func runStreamWorker(
 			}
 
 			if streamErr != nil {
+				zerolog.Ctx(ctx).Debug().
+					Str("component", "remote_monitor").
+					Str("operation", "stream").
+					Str("connection_id", connection.ID).
+					Str("reason", ConnectionErrorCode(streamErr)).
+					Msg("remote monitor stream reconnecting after backoff")
+
 				return handleStreamError(
 					ctx,
 					updates,
@@ -926,6 +1101,25 @@ func runStreamWorker(
 			}, release)
 		},
 	})
+	if err != nil && ctx.Err() == nil {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "remote_monitor").
+			Str("operation", "stream").
+			Str("connection_id", connection.ID).
+			Str("status", "degraded").
+			Str("reason", ConnectionErrorCode(err)).
+			Func(logging.Cause(err)).
+			Msg("remote monitor stream worker failed")
+	}
+}
+
+func logStreamWorker(ctx context.Context, connectionID string, generation uint64, message string) {
+	zerolog.Ctx(ctx).Debug().
+		Str("component", "remote_monitor").
+		Str("operation", "stream_worker").
+		Str("connection_id", connectionID).
+		Uint64("generation", generation).
+		Msg(message)
 }
 
 func forwardFrame(

@@ -96,39 +96,42 @@ func ExecutePeerLookup(
 	dir *privatefs.Dir,
 	peerID string,
 	request InvocationLookupRequest,
-) ActionResult {
-	if err := ValidateInvocationLookupRequest(request); err != nil || request.PeerID != peerID {
+) (ActionResult, error) {
+	refused := func(code action.Code) ActionResult {
 		return ActionResult{
 			InvocationID: request.InvocationID,
 			Action:       "",
 			OK:           false,
-			Code:         action.CodeTargetChanged,
+			Code:         code,
 			Output:       nil,
 		}
+	}
+
+	if err := ValidateInvocationLookupRequest(request); err != nil {
+		return refused(action.CodeTargetChanged), oops.In("remote").
+			With("operation", "peer_invocation_lookup").
+			Wrap(err)
+	}
+
+	if request.PeerID != peerID {
+		return refused(action.CodeTargetChanged), oops.In("remote").
+			With("operation", "peer_invocation_lookup").
+			Wrap(ErrPeerMismatch)
 	}
 
 	result, err := LookupPeerInvocation(dir, request.InvocationID)
 	if errors.Is(err, ErrInvocationNotFound) {
-		return ActionResult{
-			InvocationID: request.InvocationID,
-			Action:       "",
-			OK:           false,
-			Code:         action.CodeNotFound,
-			Output:       nil,
-		}
+		return refused(action.CodeNotFound), nil
 	}
 
 	if err != nil {
-		return ActionResult{
-			InvocationID: request.InvocationID,
-			Action:       "",
-			OK:           false,
-			Code:         action.CodeUnavailable,
-			Output:       nil,
-		}
+		return refused(action.CodeUnavailable), oops.In("remote").
+			With("operation", "peer_invocation_lookup").
+			With("invocation_id", request.InvocationID).
+			Wrap(err)
 	}
 
-	return result
+	return result, nil
 }
 
 func RunInvocationLookup(

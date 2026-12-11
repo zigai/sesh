@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -247,6 +248,13 @@ func NewBridgeServer(ctx context.Context, cfg BridgeServerConfig) (*BridgeServer
 		return nil, oops.In("remote").With("operation", "new_bridge_server").Wrap(err)
 	}
 
+	loggerContext := zerolog.Ctx(ctx).With().
+		Str("component", "remote_bridge").
+		Str("socket_name", socketName)
+	if cfg.OriginID != "" {
+		loggerContext = loggerContext.Str("origin_id", cfg.OriginID)
+	}
+
 	server := &BridgeServer{
 		listener:     listener,
 		dir:          dir,
@@ -263,7 +271,7 @@ func NewBridgeServer(ctx context.Context, cfg BridgeServerConfig) (*BridgeServer
 		handshakes:   make(chan struct{}, bridgeMaxHandshakes),
 		connections:  make(map[net.Conn]struct{}),
 		closeErr:     nil,
-		logger:       zerolog.Ctx(ctx).With().Str("component", "remote_bridge").Logger(),
+		logger:       loggerContext.Logger(),
 	}
 
 	server.wg.Add(1)
@@ -356,6 +364,8 @@ func (server *BridgeServer) unlinkOwnedSocket() error {
 func (server *BridgeServer) serve() {
 	defer server.wg.Done()
 
+	refused := 0
+
 	for {
 		connection, err := server.listener.Accept()
 		if err != nil {
@@ -378,15 +388,29 @@ func (server *BridgeServer) serve() {
 		}
 
 		if !server.admit(connection) {
-			server.logger.Warn().
-				Str("operation", "accept").
-				Str("status", "skipped").
-				Str("reason", "capacity").
-				Msg("bridge connection refused at capacity")
+			if refused == 0 {
+				server.logger.Warn().
+					Str("operation", "accept").
+					Str("status", "skipped").
+					Str("reason", "capacity").
+					Msg("bridge connection refused at capacity")
+			}
+
+			refused++
 
 			_ = connection.Close()
 
 			continue
+		}
+
+		if refused > 0 {
+			server.logger.Info().
+				Str("operation", "accept").
+				Str("status", "recovered").
+				Int("refused", refused).
+				Msg("bridge accepting connections again")
+
+			refused = 0
 		}
 
 		server.wg.Add(1)
@@ -429,6 +453,16 @@ func (server *BridgeServer) admit(connection net.Conn) bool {
 }
 
 func (server *BridgeServer) handleConnection(connection net.Conn) {
+	handshakeHeld := true
+
+	defer func() {
+		if handshakeHeld {
+			<-server.handshakes
+		}
+
+		server.logConnectionPanic(recover())
+	}()
+
 	reader := bufio.NewReaderSize(connection, BridgeMaxFrameBytes)
 
 	_ = connection.SetDeadline(time.Now().Add(bridgeHandshakeTimeout))
@@ -437,32 +471,69 @@ func (server *BridgeServer) handleConnection(connection net.Conn) {
 
 	<-server.handshakes
 
-	if err != nil || authMessage.Type != TypeAuthRequest ||
-		!server.authenticated(authMessage.Token) {
-		_ = server.reply(connection, err, Message{
+	handshakeHeld = false
+
+	if !server.acceptAuth(connection, authMessage, err) {
+		return
+	}
+
+	server.serveRequests(connection, reader)
+}
+
+func (server *BridgeServer) logConnectionPanic(recovered any) {
+	if recovered == nil {
+		return
+	}
+
+	server.logger.Error().
+		Str("operation", "handle_connection").
+		Str("status", "failed").
+		Str("reason", "panic").
+		Func(logging.PanicFields(recovered, debug.Stack())).
+		Msg("bridge connection handler panicked")
+}
+
+func (server *BridgeServer) acceptAuth(connection net.Conn, message Message, readErr error) bool {
+	if readErr != nil {
+		server.logger.Warn().
+			Str("operation", "bridge_auth").
+			Str("status", "rejected").
+			Str("reason", bridgeReadFailureReason(readErr)).
+			Func(logging.Cause(readErr)).
+			Msg("bridge handshake was not received")
+
+		return false
+	}
+
+	if message.Type != TypeAuthRequest || !server.authenticated(message.Token) {
+		_ = server.reply(connection, nil, Message{
 			Type: TypeAuthResponse, Token: "", OK: false, Error: "unauthorized",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
 		})
 
-		return
+		return false
 	}
 
-	if err := server.reply(connection, nil, Message{
+	err := server.reply(connection, nil, Message{
 		Type: TypeAuthResponse, Token: "", OK: true, Error: "",
 		OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 		OpenTarget: "", OpenLine: 0, OpenColumn: 0,
-	}); err != nil {
-		return
-	}
+	})
 
+	return err == nil
+}
+
+func (server *BridgeServer) serveRequests(connection net.Conn, reader *bufio.Reader) {
 	for range bridgeMaxRequests {
 		_ = connection.SetDeadline(time.Now().Add(bridgeRequestTimeout))
 
 		message, err := ReadMessage(reader)
 		if err != nil {
+			server.logRequestReadFailure(err)
+
 			return
 		}
 
@@ -478,9 +549,36 @@ func (server *BridgeServer) handleConnection(connection net.Conn) {
 			TypeCatalogResponse,
 			TypeSwitchResponse,
 			TypeOpenResponse:
+			server.logger.Warn().
+				Str("operation", "bridge_request").
+				Str("status", "rejected").
+				Str("reason", "unexpected_message").
+				Str("message_type", string(message.Type)).
+				Msg("bridge connection closed after an unexpected message")
+
 			return
 		}
 	}
+
+	server.logger.Warn().
+		Str("operation", "bridge_request").
+		Str("status", "rejected").
+		Str("reason", "request_limit").
+		Int("limit", bridgeMaxRequests).
+		Msg("bridge connection closed at the request limit")
+}
+
+func (server *BridgeServer) logRequestReadFailure(err error) {
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || server.closed.Load() {
+		return
+	}
+
+	server.logger.Warn().
+		Str("operation", "bridge_request").
+		Str("status", "rejected").
+		Str("reason", bridgeReadFailureReason(err)).
+		Func(logging.Cause(err)).
+		Msg("bridge connection closed after a failed read")
 }
 
 func (server *BridgeServer) authenticated(token string) bool {
@@ -494,7 +592,7 @@ func (server *BridgeServer) authenticated(token string) bool {
 func (server *BridgeServer) handleCatalogRequest(connection net.Conn) {
 	sessions, err := server.listSessions()
 	if err != nil {
-		_ = server.reply(connection, err, Message{
+		_ = server.fail(connection, err, Message{
 			Type: TypeCatalogResponse, Token: "", OK: false, Error: "catalog_failed",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
@@ -540,7 +638,7 @@ func (server *BridgeServer) handleSwitchRequest(connection net.Conn, message Mes
 
 	sessions, err := server.listSessions()
 	if err != nil {
-		_ = server.reply(connection, err, Message{
+		_ = server.fail(connection, err, Message{
 			Type: TypeSwitchResponse, Token: "", OK: false, Error: "catalog_failed",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
@@ -630,7 +728,7 @@ func (server *BridgeServer) handleOpenRequest(connection net.Conn, message Messa
 	}
 
 	if err := server.openTarget(target); err != nil {
-		_ = server.reply(connection, err, Message{
+		_ = server.fail(connection, err, Message{
 			Type: TypeOpenResponse, Token: "", OK: false, Error: "open_rejected",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
@@ -651,17 +749,32 @@ func (server *BridgeServer) handleOpenRequest(connection net.Conn, message Messa
 func (server *BridgeServer) reply(connection net.Conn, cause error, message Message) error {
 	if !message.OK {
 		server.logger.Warn().
-			Str("operation", string(message.Type)).
+			Str("operation", bridgeOperation(message.Type)).
 			Str("status", "rejected").
 			Str("reason", message.Error).
 			Func(logging.Cause(cause)).
 			Msg("bridge request rejected")
 	}
 
+	return server.deliver(connection, message)
+}
+
+func (server *BridgeServer) fail(connection net.Conn, cause error, message Message) error {
+	server.logger.Error().
+		Str("operation", bridgeOperation(message.Type)).
+		Str("status", "failed").
+		Str("reason", message.Error).
+		Func(logging.Cause(cause)).
+		Msg("bridge request failed")
+
+	return server.deliver(connection, message)
+}
+
+func (server *BridgeServer) deliver(connection net.Conn, message Message) error {
 	err := WriteMessage(connection, message)
 	if err != nil {
 		server.logger.Warn().
-			Str("operation", string(message.Type)).
+			Str("operation", bridgeOperation(message.Type)).
 			Str("status", "failed").
 			Str("reason", "write_failed").
 			Func(logging.Cause(err)).
@@ -669,6 +782,36 @@ func (server *BridgeServer) reply(connection net.Conn, cause error, message Mess
 	}
 
 	return err
+}
+
+func bridgeOperation(messageType MessageType) string {
+	switch messageType {
+	case TypeAuthRequest, TypeAuthResponse:
+		return "bridge_auth"
+	case TypeCatalogRequest, TypeCatalogResponse:
+		return "bridge_catalog"
+	case TypeSwitchRequest, TypeSwitchResponse:
+		return "bridge_switch"
+	case TypeOpenRequest, TypeOpenResponse:
+		return "bridge_open"
+	default:
+		return "bridge_request"
+	}
+}
+
+func bridgeReadFailureReason(err error) string {
+	switch {
+	case errors.Is(err, ErrBridgeFrameTooLarge):
+		return "frame_too_large"
+	case errors.Is(err, ErrBridgeInvalidFrame):
+		return "invalid_frame"
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, io.EOF):
+		return "closed"
+	default:
+		return "read_failed"
+	}
 }
 
 func validateMessage(message Message) error {

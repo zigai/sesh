@@ -12,8 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 var errTestCatalogFailed = errors.New("catalog failed")
@@ -587,6 +590,65 @@ func TestBridgeServerReportsCatalogFailures(t *testing.T) {
 
 	if _, err := client.GetCatalog(t.Context()); !errors.Is(err, ErrBridgeInvalidFrame) {
 		t.Fatalf("GetCatalog() error = %v, want %v", err, ErrBridgeInvalidFrame)
+	}
+}
+
+func TestBridgeServerSurvivesPanickingHandler(t *testing.T) {
+	_, path := openTestBridgeDir(t)
+
+	token, err := NewBridgeToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	socketPath := filepath.Join(path, "bridge.sock")
+
+	var (
+		logs  bytes.Buffer
+		calls atomic.Int32
+	)
+
+	ctx := zerolog.New(&logs).WithContext(t.Context())
+
+	server, err := NewBridgeServer(ctx, BridgeServerConfig{
+		SocketPath: socketPath,
+		Token:      token,
+		ExpiresAt:  time.Now().Add(time.Minute),
+		ListSessions: func() ([]OriginSession, error) {
+			if calls.Add(1) == 1 {
+				panic("catalog exploded")
+			}
+
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := NewBridgeClient(socketPath, token)
+
+	if _, err := client.GetCatalog(t.Context()); err == nil {
+		t.Fatal("GetCatalog() succeeded on a connection whose handler panicked")
+	}
+
+	if _, err := client.GetCatalog(t.Context()); err != nil {
+		t.Fatalf("GetCatalog() after a panic error = %v, want the bridge serving", err)
+	}
+
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(logs.String(), `"reason":"panic"`) ||
+		!strings.Contains(logs.String(), `"socket_name":"bridge.sock"`) ||
+		!strings.Contains(logs.String(), `"panic_type":"string"`) ||
+		!strings.Contains(logs.String(), `"stack":"goroutine`) {
+		t.Fatalf("bridge logs = %s, want a panic record naming the socket", logs.String())
+	}
+
+	if strings.Contains(logs.String(), "catalog exploded") {
+		t.Fatalf("bridge logs = %s, leaked the panic payload", logs.String())
 	}
 }
 

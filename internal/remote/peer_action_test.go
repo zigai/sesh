@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/oops"
+
 	"github.com/zigai/sesh/internal/action"
 )
 
@@ -120,30 +122,36 @@ func TestExecutePeerActionRefusesBeforeRunning(t *testing.T) {
 	tests := map[string]struct {
 		mutate func(*PeerActionOptions, *ActionRequest)
 		code   action.Code
+		reason string
 	}{
 		"not allowed by the peer": {
 			mutate: func(opts *PeerActionOptions, _ *ActionRequest) {
 				opts.Allowed = func(action.ID) bool { return false }
 			},
-			code: action.CodeForbidden,
+			code:   action.CodeForbidden,
+			reason: "action_not_allowed",
 		},
 		"unregistered action": {
 			mutate: func(_ *PeerActionOptions, request *ActionRequest) { request.Action = "session.explode" },
 			code:   action.CodeUnsupported,
+			reason: "unknown_action",
 		},
 		"input for another action": {
 			mutate: func(_ *PeerActionOptions, request *ActionRequest) {
 				request.Input = jsontext.Value(`{"unexpected":true}`)
 			},
-			code: action.CodeInvalidArgument,
+			code:   action.CodeInvalidArgument,
+			reason: "invalid_input",
 		},
 		"another peer": {
 			mutate: func(_ *PeerActionOptions, request *ActionRequest) { request.PeerID = "replacement-peer" },
 			code:   action.CodeTargetChanged,
+			reason: "peer_mismatch",
 		},
 		"no receipts": {
 			mutate: func(opts *PeerActionOptions, _ *ActionRequest) { opts.Receipts = nil },
 			code:   action.CodeUnavailable,
+			reason: "receipts_unavailable",
 		},
 	}
 
@@ -154,7 +162,7 @@ func TestExecutePeerActionRefusesBeforeRunning(t *testing.T) {
 			test.mutate(&options, &request)
 			request = resignedRequest(t, request)
 
-			result, _ := ExecutePeerAction(t.Context(), options, request)
+			result, err := ExecutePeerAction(t.Context(), options, request)
 			if result.OK || result.Code != test.code || dispatcher.callCount() != 0 {
 				t.Fatalf(
 					"result = %#v after %d dispatches, want %s without running",
@@ -162,6 +170,10 @@ func TestExecutePeerActionRefusesBeforeRunning(t *testing.T) {
 					dispatcher.callCount(),
 					test.code,
 				)
+			}
+
+			if reason := refusalReason(err); reason != test.reason {
+				t.Fatalf("refusal reason = %q (%v), want %q", reason, err, test.reason)
 			}
 		})
 	}
@@ -172,10 +184,25 @@ func TestExecutePeerActionRejectsTamperedIntent(t *testing.T) {
 	request := liveActionRequest(t)
 	request.Input = jsontext.Value(`{"session":{"id":"$2","name":"other"},"force":true}`)
 
-	result, _ := ExecutePeerAction(t.Context(), options, request)
+	result, err := ExecutePeerAction(t.Context(), options, request)
 	if result.OK || result.Code != action.CodeInvalidArgument || dispatcher.callCount() != 0 {
 		t.Fatalf("tampered request = %#v, want refusal without running", result)
 	}
+
+	if reason := refusalReason(err); reason != "intent_digest_mismatch" {
+		t.Fatalf("refusal reason = %q (%v), want intent_digest_mismatch", reason, err)
+	}
+}
+
+func refusalReason(err error) string {
+	diagnostic, ok := oops.AsOops(err)
+	if !ok || !errors.Is(err, errActionRefused) {
+		return ""
+	}
+
+	reason, _ := diagnostic.Context()["reason"].(string)
+
+	return reason
 }
 
 func TestExecutePeerActionRunsEachInvocationOnce(t *testing.T) {

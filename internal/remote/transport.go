@@ -344,7 +344,11 @@ func FinishCommand(
 
 	if waitErr != nil && !errors.Is(waitErr, context.Canceled) &&
 		!errors.Is(waitErr, os.ErrProcessDone) {
-		result = errors.Join(result, ClassifySSHFailure(nil, diagnostics.String()))
+		result = errors.Join(
+			result,
+			ClassifySSHFailure(nil, diagnostics.String()),
+			oops.In("remote").With("operation", "finish_command").Wrap(waitErr),
+		)
 	}
 
 	return result

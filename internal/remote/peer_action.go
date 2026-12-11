@@ -15,6 +15,8 @@ import (
 	"github.com/zigai/sesh/internal/privatefs"
 )
 
+var errActionRefused = errors.New("remote action refused")
+
 type PeerActionOptions struct {
 	PeerID     string
 	Receipts   *privatefs.Dir
@@ -41,9 +43,9 @@ func ExecutePeerAction(
 		}
 	}
 
-	entry, input, code := acceptRequest(opts, request)
+	entry, input, code, refusal := acceptRequest(opts, request)
 	if code != "" {
-		return refused(code), nil
+		return refused(code), refusal
 	}
 
 	now := opts.Now
@@ -98,34 +100,54 @@ func LookupPeerInvocation(dir *privatefs.Dir, invocationID string) (ActionResult
 	return invocation.Result(), nil
 }
 
-func acceptRequest(opts PeerActionOptions, request ActionRequest) (action.Entry, any, action.Code) {
-	if ValidateActionRequest(request) != nil || VerifyIntentDigest(request) != nil {
-		return nil, nil, action.CodeInvalidArgument
+// acceptRequest reports which check refused a request with a fixed reason; the request's own
+// values stay out of the error because they come from the origin.
+func acceptRequest(
+	opts PeerActionOptions,
+	request ActionRequest,
+) (action.Entry, any, action.Code, error) {
+	refuse := func(code action.Code, reason string) (action.Entry, any, action.Code, error) {
+		return nil, nil, code, oops.In("remote").
+			With("operation", "accept_peer_action").
+			With("reason", reason).
+			Wrap(errActionRefused)
+	}
+
+	if ValidateActionRequest(request) != nil {
+		return refuse(action.CodeInvalidArgument, "invalid_request")
+	}
+
+	if VerifyIntentDigest(request) != nil {
+		return refuse(action.CodeInvalidArgument, "intent_digest_mismatch")
 	}
 
 	if request.PeerID != opts.PeerID {
-		return nil, nil, action.CodeTargetChanged
+		return refuse(action.CodeTargetChanged, "peer_mismatch")
 	}
 
 	entry, ok := action.Lookup(request.Action)
-	if !ok || opts.Dispatcher == nil {
-		return nil, nil, action.CodeUnsupported
+	if !ok {
+		return refuse(action.CodeUnsupported, "unknown_action")
+	}
+
+	if opts.Dispatcher == nil {
+		return refuse(action.CodeUnsupported, "dispatcher_unavailable")
 	}
 
 	if opts.Allowed == nil || !opts.Allowed(request.Action) {
-		return nil, nil, action.CodeForbidden
+		return refuse(action.CodeForbidden, "action_not_allowed")
 	}
 
 	input, err := entry.DecodeInput(request.Input)
 	if err != nil {
-		return nil, nil, action.CodeInvalidArgument
+		return refuse(action.CodeInvalidArgument, "invalid_input")
 	}
 
 	if opts.Receipts == nil {
-		return nil, nil, action.CodeUnavailable
+		return refuse(action.CodeUnavailable, "receipts_unavailable")
 	}
 
-	return entry, input, ""
+	return entry, input, "", nil
 }
 
 func runPeerAction(

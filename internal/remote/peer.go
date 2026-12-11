@@ -12,9 +12,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 
 	"github.com/zigai/sesh/internal/action"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/privatefs"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/work"
@@ -62,6 +64,12 @@ type streamState struct {
 	tasks         []TaskRow
 	work          []work.Item
 	health        SourceHealth
+
+	sessionsEpisode      logging.Episode
+	agentsEpisode        logging.Episode
+	savedSessionsEpisode logging.Episode
+	tasksEpisode         logging.Episode
+	workEpisode          logging.Episode
 }
 
 func PeerStateDir(stateHome string) (string, error) {
@@ -196,6 +204,12 @@ func RunInventoryStream(ctx context.Context, opts InventoryOptions, output io.Wr
 		tasks:         nil,
 		work:          nil,
 		health:        UnavailableHealth(),
+
+		sessionsEpisode:      logging.Episode{},
+		agentsEpisode:        logging.Episode{},
+		savedSessionsEpisode: logging.Episode{},
+		tasksEpisode:         logging.Episode{},
+		workEpisode:          logging.Episode{},
 	}
 
 	state.scan(ctx)
@@ -340,6 +354,10 @@ func (state *streamState) scanTasks(ctx context.Context) {
 
 	rows, err := state.options.Tasks(ctx)
 	if err == nil && len(rows) > MaxTasks {
+		observeScan(ctx, &state.tasksEpisode, "scan_tasks", oops.In("remote").
+			With("operation", "scan_tasks").
+			Wrap(ErrCatalogCapacity))
+
 		state.health.Tasks = SourceStatus{
 			Status:    HealthDegraded,
 			Reason:    HealthReasonInvalidData,
@@ -348,6 +366,8 @@ func (state *streamState) scanTasks(ctx context.Context) {
 
 		return
 	}
+
+	observeScan(ctx, &state.tasksEpisode, "scan_tasks", err)
 
 	state.health.Tasks = sourceStatus(err, now)
 
@@ -370,6 +390,7 @@ func (state *streamState) scanWork(ctx context.Context) {
 	}
 
 	items, err := state.options.Work(ctx)
+	observeScan(ctx, &state.workEpisode, "scan_work", err)
 
 	state.health.Work = sourceStatus(err, now)
 
@@ -382,6 +403,7 @@ func (state *streamState) scanSessions(ctx context.Context) {
 	now := time.Now().UTC()
 
 	models, err := state.options.Sessions(ctx)
+	observeScan(ctx, &state.sessionsEpisode, "scan_sessions", err)
 
 	state.health.Tmux = sourceStatus(err, now)
 
@@ -404,6 +426,7 @@ func (state *streamState) scanAgents(ctx context.Context) {
 	}
 
 	summaries, err := state.options.Agents(ctx)
+	observeScan(ctx, &state.agentsEpisode, "scan_agents", err)
 
 	state.health.Agents = sourceStatus(err, now)
 
@@ -426,6 +449,7 @@ func (state *streamState) scanSavedSessions(ctx context.Context) {
 	}
 
 	saved, err := state.options.SavedSessions(ctx)
+	observeScan(ctx, &state.savedSessionsEpisode, "scan_saved_sessions", err)
 
 	state.health.Snapshots = sourceStatus(err, now)
 
@@ -491,6 +515,35 @@ func streamHostname(configured string) string {
 	}
 
 	return hostname
+}
+
+func observeScan(ctx context.Context, episode *logging.Episode, operation string, err error) {
+	if err != nil && ctx.Err() != nil {
+		return
+	}
+
+	if !episode.Observe(err) {
+		return
+	}
+
+	logger := zerolog.Ctx(ctx)
+
+	if err != nil {
+		logger.Warn().
+			Str("component", "remote").
+			Str("operation", operation).
+			Str("status", "degraded").
+			Func(logging.Cause(err)).
+			Msg("remote inventory source failed")
+
+		return
+	}
+
+	logger.Info().
+		Str("component", "remote").
+		Str("operation", operation).
+		Str("status", "recovered").
+		Msg("remote inventory source recovered")
 }
 
 func sourceStatus(err error, checkedAt time.Time) SourceStatus {

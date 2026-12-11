@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
+
+	"github.com/zigai/sesh/internal/logging"
 )
 
 const remoteOpenWaitDelay = 250 * time.Millisecond
@@ -136,12 +139,22 @@ func OpenRemoteTarget(ctx context.Context, host string, target OpenTarget) error
 	if err := command.Start(); err != nil {
 		return oops.In("remote").
 			With("operation", "open_remote_target").
-			With("program", filepath.Base(program)).
+			With("command", filepath.Base(program)).
 			Wrap(err)
 	}
 
+	logger := *zerolog.Ctx(ctx)
+
 	go func() {
-		_ = command.Wait()
+		if err := command.Wait(); err != nil {
+			logger.Warn().
+				Str("component", "remote").
+				Str("operation", "open_target").
+				Str("status", "degraded").
+				Str("command", filepath.Base(program)).
+				Func(logging.Cause(err)).
+				Msg("remote opener exited with an error")
+		}
 	}()
 
 	return nil
