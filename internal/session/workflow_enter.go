@@ -46,6 +46,8 @@ func (w *Workflow) CreateSession(
 	name string,
 	dir string,
 ) (gotmux.Session, error) {
+	ctx = withSessionLog(ctx, name, "")
+
 	sess, err := w.createSession(ctx, name, dir)
 	if err != nil {
 		return gotmux.Session{}, w.fail(ctx, "create", err)
@@ -55,6 +57,7 @@ func (w *Workflow) CreateSession(
 		Str("component", "session").
 		Str("operation", "create").
 		Str("status", "ok").
+		Func(sessionLogFields(withSessionLog(ctx, name, string(sess.ID())))).
 		Msg("session created")
 
 	return sess, nil
@@ -77,6 +80,8 @@ func (w *Workflow) EnterOrCreateSession(
 	if err := validateSessionName(name); err != nil {
 		return out, oops.In("session").Code("invalid_argument").Wrap(err)
 	}
+
+	ctx = withSessionLog(ctx, name, "")
 
 	if w.server == nil {
 		return out, w.fail(
@@ -161,6 +166,8 @@ func (w *Workflow) SwitchSessionOutcomeForClientTarget(
 	}
 
 	out := newSessionSwitchOutcome(expected.Name)
+	ctx = withSessionLog(ctx, expected.Name, expected.ID)
+
 	if err := validateLiveSwitchTarget(expected); err != nil {
 		return out, w.fail(ctx, "switch", lookupSessionError(err))
 	}
@@ -192,6 +199,8 @@ func (w *Workflow) SwitchPopupClient(
 	req PopupSwitchRequest,
 ) (PopupSwitchResult, error) {
 	var result PopupSwitchResult
+
+	ctx = withSessionLog(ctx, req.Target.Name, req.Target.ID)
 
 	if err := w.validatePopupSwitchRequest(ctx, req); err != nil {
 		result.Outcome = newSessionSwitchOutcome(req.Target.Name)
@@ -323,6 +332,7 @@ func (w *Workflow) finalizePopupSwitch(
 		Str("component", "session").
 		Str("operation", "switch").
 		Str("status", "ok").
+		Func(sessionLogFields(ctx)).
 		Msg("session switched")
 
 	result.Outcome = out
@@ -504,6 +514,7 @@ func (w *Workflow) switchSessionOutcome(
 	name string, clientName string, originSessionID string,
 ) (EnterOutcome, error) {
 	out := newSessionSwitchOutcome(name)
+	ctx = withSessionLog(ctx, name, "")
 
 	if w.server == nil {
 		return out, w.fail(
@@ -555,6 +566,7 @@ func (w *Workflow) switchSessionOutcomeWithClient(
 ) (EnterOutcome, error) {
 	out.SessionID = string(sess.ID())
 	out.Client = string(client.Name)
+	ctx = withSessionLog(ctx, out.SessionName, out.SessionID)
 
 	event := HookEvent{
 		Name:          EventSessionSwitchPre,
@@ -615,6 +627,7 @@ func (w *Workflow) switchSessionOutcomeWithClient(
 		Str("component", "session").
 		Str("operation", "switch").
 		Str("status", "ok").
+		Func(sessionLogFields(ctx)).
 		Msg("session switched")
 
 	return out, nil

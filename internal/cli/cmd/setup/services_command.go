@@ -255,7 +255,7 @@ func newSetupServicesCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "services",
 		Short:       "Set up automatic saves for your tmux sessions",
-		Annotations: map[string]string{clibase.AnnotationOperation: "refresh"},
+		Annotations: map[string]string{clibase.AnnotationOperation: "setup_services"},
 		Args:        clibase.UsageArgs(cobra.NoArgs),
 		RunE:        runSetupServices,
 	}

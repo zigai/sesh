@@ -17,6 +17,7 @@ import (
 	"github.com/zigai/sesh/internal/privatefs"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/snapshot/store"
+	"github.com/zigai/sesh/internal/work"
 )
 
 var (
@@ -53,6 +54,8 @@ type Local struct {
 	//exhaustruct:optional
 	attachRepo sync.Once
 	handlers   map[action.ID]handler
+	//exhaustruct:optional
+	taskPRs work.PRLookupLog
 }
 
 // Repository opens the snapshot repository on first use and shares it between actions.

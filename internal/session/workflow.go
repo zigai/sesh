@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 
 	"github.com/rs/zerolog"
 	"github.com/samber/oops"
@@ -119,6 +120,13 @@ type RenameOutcome struct {
 
 type loggedOutcomeError struct{ err error }
 
+type sessionLogKey struct{}
+
+type sessionLogTarget struct {
+	name string
+	id   string
+}
+
 func (e loggedOutcomeError) Error() string       { return e.err.Error() }
 func (e loggedOutcomeError) Unwrap() error       { return e.err }
 func (e loggedOutcomeError) OutcomeLogged() bool { return true }
@@ -189,18 +197,90 @@ func (w *Workflow) fail(ctx context.Context, operation string, err error) error 
 		return nil
 	}
 
+	if outcomeLogged(err) {
+		return err
+	}
+
+	if onlyCanceled(err) {
+		zerolog.Ctx(ctx).Info().
+			Str("component", "session").
+			Str("operation", operation).
+			Str("status", "canceled").
+			Func(sessionLogFields(ctx)).
+			Msg("session operation canceled")
+
+		return loggedOutcomeError{err: err}
+	}
+
 	zerolog.Ctx(ctx).Error().
 		Str("component", "session").
 		Str("operation", operation).
 		Str("status", "failed").
 		Str("reason", sessionFailureReason(err)).
+		Func(sessionLogFields(ctx)).
 		Func(logging.Cause(err)).Msg("session operation failed")
 
-	if marked, ok := err.(interface{ OutcomeLogged() bool }); ok && marked.OutcomeLogged() {
-		return err
+	return loggedOutcomeError{err: err}
+}
+
+func withSessionLog(ctx context.Context, name string, id string) context.Context {
+	return context.WithValue(ctx, sessionLogKey{}, sessionLogTarget{name: name, id: id})
+}
+
+func withSessionLogID(ctx context.Context, id string) context.Context {
+	target, _ := ctx.Value(sessionLogKey{}).(sessionLogTarget)
+
+	return withSessionLog(ctx, target.name, id)
+}
+
+func sessionLogFields(ctx context.Context) func(*zerolog.Event) {
+	return func(event *zerolog.Event) {
+		target, _ := ctx.Value(sessionLogKey{}).(sessionLogTarget)
+
+		if target.name != "" {
+			event.Str("session", target.name)
+		}
+
+		if target.id != "" {
+			event.Str("session_id", target.id)
+		}
+	}
+}
+
+func outcomeLogged(err error) bool {
+	if owner, ok := err.(interface{ OutcomeLogged() bool }); ok {
+		return owner.OutcomeLogged()
 	}
 
-	return loggedOutcomeError{err: err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		causes := joined.Unwrap()
+
+		return len(causes) > 0 && !slices.ContainsFunc(causes, func(cause error) bool {
+			return !outcomeLogged(cause)
+		})
+	}
+
+	if inner := errors.Unwrap(err); inner != nil {
+		return outcomeLogged(inner)
+	}
+
+	return false
+}
+
+func onlyCanceled(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		causes := joined.Unwrap()
+
+		return len(causes) > 0 && !slices.ContainsFunc(causes, func(cause error) bool {
+			return !onlyCanceled(cause)
+		})
+	}
+
+	if inner := errors.Unwrap(err); inner != nil {
+		return onlyCanceled(inner)
+	}
+
+	return errors.Is(err, context.Canceled)
 }
 
 func (a EnterAction) String() string {

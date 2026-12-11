@@ -13,12 +13,14 @@ import (
 	"syscall"
 
 	"github.com/charmbracelet/x/term"
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	"github.com/spf13/cobra"
 
 	"github.com/zigai/sesh/internal/cli/actioncli"
 	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/config"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/tui"
 )
 
@@ -83,6 +85,14 @@ func runPlaceholder(cmd *cobra.Command, args []string) error {
 
 	_, _ = fmt.Fprint(os.Stdout, clearScreen+showCursor)
 
+	zerolog.Ctx(ctx).Info().
+		Str("component", "cli").
+		Str("operation", "task_placeholder").
+		Str("status", "ok").
+		Str("task_id", args[0]).
+		Str("harness", harness).
+		Msg("handing off to the resumed agent")
+
 	return execResume(command)
 }
 
@@ -120,6 +130,15 @@ func awaitWake(
 			if err == nil {
 				return command, nil
 			}
+
+			zerolog.Ctx(ctx).Warn().
+				Str("component", "cli").
+				Str("operation", "task_placeholder").
+				Str("status", "degraded").
+				Str("reason", "wake_failed").
+				Str("task_id", id).
+				Func(logging.Cause(err)).
+				Msg("sleeping task could not be woken")
 
 			failure = "wake failed: " + err.Error()
 		}

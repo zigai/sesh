@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rs/zerolog"
 	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/git"
+	"github.com/zigai/sesh/internal/logging"
 )
 
 const ghOutputLimit = 64 << 10
@@ -173,9 +175,12 @@ func (s *Service) prepareFinish(
 	if !opts.Discard {
 		mergedHead := ""
 
-		if refreshed, head, _, refreshErr := s.refreshPR(ctx, record); refreshErr == nil {
+		refreshed, head, _, refreshErr := s.refreshPR(ctx, record)
+		if refreshErr == nil {
 			record = refreshed
 			mergedHead = head
+		} else {
+			logFinishPRLookup(ctx, record.ID, refreshErr)
 		}
 
 		if err := s.checkLoss(ctx, record, mergedHead); err != nil {
@@ -188,6 +193,33 @@ func (s *Service) prepareFinish(
 	}
 
 	return record, s.runFinish(ctx, record)
+}
+
+func logFinishPRLookup(ctx context.Context, id string, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	if errors.Is(err, exec.ErrNotFound) {
+		zerolog.Ctx(ctx).Info().
+			Str("component", "task").
+			Str("operation", "finish_task").
+			Str("status", "skipped").
+			Str("reason", "gh_missing").
+			Str("task_id", id).
+			Msg("gh is not installed, finishing without checking the pull request")
+
+		return
+	}
+
+	zerolog.Ctx(ctx).Warn().
+		Str("component", "task").
+		Str("operation", "finish_task").
+		Str("status", "degraded").
+		Str("reason", "pr_lookup_failed").
+		Str("task_id", id).
+		Func(logging.Cause(err)).
+		Msg("pull request lookup failed, finishing without a merged head")
 }
 
 func checkResumedLoss(ctx context.Context, record Record, opts FinishOptions) error {

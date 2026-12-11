@@ -50,6 +50,8 @@ func (w *Workflow) DeleteSavedSessionTarget(
 		return "", oops.In("session").Code("repository_unavailable").Wrap(errRepositoryRequired)
 	}
 
+	ctx = withSessionLog(ctx, "", sessionID)
+
 	lease, err := w.acquireDeleteLease(ctx)
 	if err != nil {
 		return "", w.fail(ctx, "delete_saved", err)
@@ -66,6 +68,8 @@ func (w *Workflow) DeleteSavedSessionTarget(
 		Str("component", "session").
 		Str("operation", "delete_saved").
 		Str("status", "ok").
+		Str("generation", generationID).
+		Func(sessionLogFields(ctx)).
 		Msg("saved session deleted")
 
 	return rewriteID, nil
@@ -122,11 +126,16 @@ func initialDeleteOutcome() DeleteOutcome {
 	}
 }
 
-func logDeleteSuccess(ctx context.Context, out DeleteOutcome) {
+func logDeleteSuccess(ctx context.Context, operation string, out DeleteOutcome) {
+	if out.LiveSessionID != "" {
+		ctx = withSessionLogID(ctx, out.LiveSessionID)
+	}
+
 	zerolog.Ctx(ctx).Info().
 		Str("component", "session").
-		Str("operation", "delete").
+		Str("operation", operation).
 		Str("status", "ok").
+		Func(sessionLogFields(ctx)).
 		Bool("live_killed", out.LiveKilled).
 		Bool("saved_deleted", out.SavedDeleted).
 		Int("saved_generations", out.SavedGenerations).
@@ -153,6 +162,8 @@ func (w *Workflow) DeleteSessionTargetEverywhere(
 	if w.server == nil {
 		return out, oops.In("session").Code("endpoint_required").Wrap(errServerRequired)
 	}
+
+	ctx = withSessionLog(ctx, name, expectedSessionID)
 
 	lease, leaseErr := w.acquireDeleteLease(ctx)
 	if leaseErr != nil {
@@ -217,7 +228,7 @@ func (w *Workflow) DeleteSessionTargetEverywhere(
 		return out, w.fail(ctx, "delete", closeErr)
 	}
 
-	logDeleteSuccess(ctx, out)
+	logDeleteSuccess(ctx, "delete", out)
 
 	return out, nil
 }
@@ -231,6 +242,8 @@ func (w *Workflow) DeleteSavedSession(ctx context.Context, name string) (DeleteO
 		return out, oops.In("session").Code("endpoint_required").Wrap(errServerRequired)
 	}
 
+	ctx = withSessionLog(ctx, name, "")
+
 	lease, leaseErr := w.acquireDeleteLease(ctx)
 	if leaseErr != nil {
 		return out, w.fail(ctx, "delete_saved", leaseErr)
@@ -242,7 +255,7 @@ func (w *Workflow) DeleteSavedSession(ctx context.Context, name string) (DeleteO
 		return out, w.fail(ctx, "delete_saved", err)
 	}
 
-	logDeleteSuccess(ctx, out)
+	logDeleteSuccess(ctx, "delete_saved", out)
 
 	return out, nil
 }

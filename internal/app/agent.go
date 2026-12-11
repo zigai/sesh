@@ -219,6 +219,10 @@ func (local *Local) recordAgentView(ctx context.Context, target agents.PaneLocat
 		zerolog.Ctx(ctx).Warn().Str("component", "agents").Str("operation", "record_view").
 			Str("status", "degraded").
 			Str("reason", "history_update_failed").
+			Str("session", target.SessionName).
+			Str("session_id", target.SessionID).
+			Str("window_id", target.WindowID).
+			Str("pane_id", target.PaneID).
 			Func(logging.Cause(err)).Msg("agent navigation history was not recorded")
 	}
 }

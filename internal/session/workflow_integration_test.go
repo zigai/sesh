@@ -1348,7 +1348,7 @@ func TestWorkflow_DeleteSavedTargetReturnsDurableReceiptAndPreservesLiveSession(
 		t.Fatalf("saved survivor names = %v", names)
 	}
 
-	assertSavedDeleteSuccessLog(t, &output, generation.ID, rewriteID)
+	assertSavedDeleteSuccessLog(t, &output, generation.ID, "s0")
 }
 
 func TestWorkflow_DeleteSavedTargetPreservesSameNameLiveReplacement(t *testing.T) {
@@ -1456,7 +1456,12 @@ func assertSavedSessionScopeConflictLog(t *testing.T, output *bytes.Buffer) {
 	}
 }
 
-func assertSavedDeleteSuccessLog(t *testing.T, output *bytes.Buffer, privateValues ...string) {
+func assertSavedDeleteSuccessLog(
+	t *testing.T,
+	output *bytes.Buffer,
+	generationID string,
+	sessionID string,
+) {
 	t.Helper()
 
 	records := decodeWorkflowLogRecords(t, output)
@@ -1466,14 +1471,9 @@ func assertSavedDeleteSuccessLog(t *testing.T, output *bytes.Buffer, privateValu
 
 	record := records[0]
 	if record["component"] != "session" || record["operation"] != "delete_saved" ||
-		record["status"] != "ok" || record["level"] != "info" {
+		record["status"] != "ok" || record["level"] != "info" ||
+		record["generation"] != generationID || record["session_id"] != sessionID {
 		t.Fatalf("saved-delete record = %#v", record)
-	}
-
-	for _, privateValue := range append(privateValues, "fixture", "archive", "s0") {
-		if strings.Contains(output.String(), privateValue) {
-			t.Fatalf("saved-delete log leaked private value: %s", output.String())
-		}
 	}
 }
 
@@ -1799,13 +1799,12 @@ func TestWorkflow_LoggingRecordsOneOutcomePerOperation(t *testing.T) {
 		t.Fatalf("switch record = %#v", record)
 	}
 
-	if strings.Contains(output.String(), "switch-target") ||
-		strings.Contains(output.String(), "fixture") {
-		t.Fatalf("switch log leaked session identities: %s", output.String())
+	if record["session"] != "switch-target" || record["session_id"] == "" {
+		t.Fatalf("switch record does not name its session: %#v", record)
 	}
 }
 
-func TestWorkflow_LoggingRecordsOneFailureWithoutIdentities(t *testing.T) {
+func TestWorkflow_LoggingRecordsOneFailureNamingItsSession(t *testing.T) {
 	fixture := newWorkflowFixture(t)
 
 	origin := fixture.fixtureSession(t)
@@ -1836,9 +1835,8 @@ func TestWorkflow_LoggingRecordsOneFailureWithoutIdentities(t *testing.T) {
 		t.Fatalf("failure record = %#v", record)
 	}
 
-	if strings.Contains(output.String(), "switch-target") ||
-		strings.Contains(output.String(), "fixture") {
-		t.Fatalf("failure log leaked session identities: %s", output.String())
+	if record["session"] != "switch-target" {
+		t.Fatalf("failure record does not name its session: %#v", record)
 	}
 }
 
@@ -1888,8 +1886,8 @@ func TestWorkflow_LoggingKeepsCreateInsideEnterSilent(t *testing.T) {
 		t.Fatalf("entry record = %#v", record)
 	}
 
-	if strings.Contains(output.String(), "created-session") {
-		t.Fatalf("entry log leaked the created session name: %s", output.String())
+	if record["session"] != "created-session" {
+		t.Fatalf("entry record does not name the created session: %#v", record)
 	}
 }
 

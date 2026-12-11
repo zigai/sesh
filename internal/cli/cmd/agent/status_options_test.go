@@ -24,7 +24,7 @@ clear_failed_on_visit = false
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	watch := statusWatchOptions(cfg.AgentStatus, false)
+	watch := statusWatchOptions(t.Context(), cfg.AgentStatus, false)
 	if watch.InitialBackoff != 2*time.Second || watch.MaxBackoff != 30*time.Second ||
 		watch.BackoffFactor != 3.0 ||
 		!watch.Quiet {
@@ -45,7 +45,7 @@ func TestAgentStatusRunQuietFlagOverridesConfig(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	watch := statusWatchOptions(cfg.AgentStatus, true)
+	watch := statusWatchOptions(t.Context(), cfg.AgentStatus, true)
 	if !watch.Quiet {
 		t.Fatal("--quiet must silence the tracker when config leaves quiet unset")
 	}

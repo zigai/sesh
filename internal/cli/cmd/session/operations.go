@@ -85,7 +85,7 @@ func newSessionMoveWindowCommand() *cobra.Command {
 		action.SessionMoveWindow,
 		actioncli.Options[action.MoveWindow, action.MovedWindow]{
 			Operation:    "move-window",
-			SuccessOwned: true,
+			SuccessOwned: false,
 			Configure:    nil,
 			Prepare:      nil,
 			Frontend:     nil,

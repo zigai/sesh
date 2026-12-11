@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	"github.com/spf13/cobra"
 	gotmux "github.com/zigai/gotmux/tmux"
@@ -23,6 +24,7 @@ import (
 	"github.com/zigai/sesh/internal/automation"
 	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/snapshot/model"
 	"github.com/zigai/sesh/internal/snapshot/store"
@@ -51,6 +53,12 @@ type liveAttachSession struct {
 	lastAttachedUnix int64
 }
 
+type attachReads struct {
+	snapshot logging.Episode
+	history  logging.Episode
+	restore  logging.Episode
+}
+
 type attachOptions struct {
 	explicit    string
 	tmuxBinary  string
@@ -65,9 +73,12 @@ func NewAttachCommand() *cobra.Command {
 		Short: "Wait for startup restore if needed and exec tmux attach-session",
 		Long: "Wait for any in-progress startup restore, pick the most recently attached " +
 			"tmux session (live, snapshot, history, main, or first), and exec tmux attach-session.",
-		Args:        clibase.UsageArgs(cobra.MaximumNArgs(1)),
-		RunE:        runAttach,
-		Annotations: map[string]string{clibase.AnnotationOperation: "attach"},
+		Args: clibase.UsageArgs(cobra.MaximumNArgs(1)),
+		RunE: runAttach,
+		Annotations: map[string]string{
+			clibase.AnnotationOperation: "attach",
+			clibase.AnnotationLiveIO:    "true",
+		},
 	}
 
 	clibase.AddSocketFlag(cmd)
@@ -102,13 +113,19 @@ func runAttach(cmd *cobra.Command, args []string) error {
 		return oops.In("cli").With("operation", "attach").Wrap(err)
 	}
 
-	live, err := waitForAttachSessions(ctx, cmd, workspace, server, opts.noWait)
+	reads := &attachReads{
+		snapshot: logging.Episode{},
+		history:  logging.Episode{},
+		restore:  logging.Episode{},
+	}
+
+	live, err := waitForAttachSessions(ctx, cmd, workspace, server, opts.noWait, reads)
 	if err != nil {
 		return err
 	}
 
-	snapSessions := loadSnapshotSessions(ctx, workspace.Repository)
-	historyEntries := loadHistoryEntries(workspace.History)
+	snapSessions := reads.loadSnapshotSessions(ctx, workspace.Repository)
+	historyEntries := reads.loadHistoryEntries(ctx, workspace.History)
 
 	target, err := pickAttachTarget(opts.explicit, live, snapSessions, historyEntries)
 	if err != nil {
@@ -119,7 +136,108 @@ func runAttach(cmd *cobra.Command, args []string) error {
 		return clibase.WriteOutput(cmd, "%s\n", target)
 	}
 
+	zerolog.Ctx(ctx).Info().
+		Str("component", "cli").
+		Str("operation", "attach").
+		Str("status", "ok").
+		Str("session", target).
+		Msg("handing off to tmux attach-session")
+
 	return execTmuxAttach(opts.tmuxBinary, opts.tmuxFlags, workspace.Socket, target)
+}
+
+func (r *attachReads) loadSnapshotSessions(ctx context.Context, repoPath string) []model.Session {
+	if repoPath == "" {
+		return nil
+	}
+
+	repo, err := store.Open(ctx, repoPath)
+	if err != nil {
+		r.observe(ctx, &r.snapshot, "snapshot", err)
+
+		return nil
+	}
+	defer func() { _ = repo.Close() }()
+
+	manifest, err := repo.Current(ctx)
+	if err != nil {
+		r.observe(ctx, &r.snapshot, "snapshot", err)
+
+		return nil
+	}
+
+	return manifest.Sessions
+}
+
+func (r *attachReads) loadHistoryEntries(
+	ctx context.Context,
+	historyPath string,
+) []session.SwitchHistoryEntry {
+	if historyPath == "" {
+		return nil
+	}
+
+	state, err := session.NewService(session.ServiceDeps{FaultHook: nil}).LoadState(historyPath)
+	if err != nil {
+		r.observe(ctx, &r.history, "history", err)
+
+		return nil
+	}
+
+	if state == nil {
+		return nil
+	}
+
+	return state.SwitchHistory
+}
+
+func (r *attachReads) hasActiveRestore(ctx context.Context, repoPath string) bool {
+	if repoPath == "" {
+		return false
+	}
+
+	repo, err := store.OpenExisting(ctx, repoPath)
+	if err != nil {
+		r.observe(ctx, &r.restore, "restore_operations", err)
+
+		return false
+	}
+	defer func() { _ = repo.Close() }()
+
+	catalog, err := repo.Inspect(ctx)
+	if err != nil {
+		r.observe(ctx, &r.restore, "restore_operations", err)
+
+		return false
+	}
+
+	return slices.ContainsFunc(catalog.Operations, func(op store.Operation) bool {
+		return op.State == "active"
+	})
+}
+
+func (r *attachReads) observe(
+	ctx context.Context,
+	episode *logging.Episode,
+	source string,
+	err error,
+) {
+	if ctx.Err() != nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, store.ErrUnavailable) {
+		return
+	}
+
+	if !episode.Observe(err) {
+		return
+	}
+
+	zerolog.Ctx(ctx).Warn().
+		Str("component", "cli").
+		Str("operation", "attach").
+		Str("status", "degraded").
+		Str("reason", "read_failed").
+		Str("source", source).
+		Func(logging.Cause(err)).
+		Msg("attach target candidates could not be read")
 }
 
 func readAttachOptions(cmd *cobra.Command, args []string) attachOptions {
@@ -148,6 +266,7 @@ func waitForAttachSessions(
 	workspace app.Workspace,
 	server *gotmux.Server,
 	noWait bool,
+	reads *attachReads,
 ) ([]liveAttachSession, error) {
 	live, err := listLiveAttachSessions(ctx, server)
 	if err != nil {
@@ -161,8 +280,16 @@ func waitForAttachSessions(
 	deadline := time.Now().Add(attachWaitTimeout)
 	announced := false
 
-	for shouldWaitForRestore(ctx, workspace, live) {
+	for shouldWaitForRestore(ctx, workspace, live, reads) {
 		if time.Now().After(deadline) {
+			zerolog.Ctx(ctx).Warn().
+				Str("component", "cli").
+				Str("operation", "attach").
+				Str("status", "degraded").
+				Str("reason", "restore_wait_timeout").
+				Dur("waited", attachWaitTimeout).
+				Msg("startup restore still running, attaching without waiting further")
+
 			break
 		}
 
@@ -193,43 +320,23 @@ func shouldWaitForRestore(
 	ctx context.Context,
 	workspace app.Workspace,
 	live []liveAttachSession,
+	reads *attachReads,
 ) bool {
 	if anyRestoreUnitActivating(ctx) {
 		return true
 	}
 
 	if len(live) == 0 && workspace.Config.Autosave.RestoreLastOnStart &&
-		len(loadSnapshotSessions(ctx, workspace.Repository)) > 0 {
+		len(reads.loadSnapshotSessions(ctx, workspace.Repository)) > 0 {
 		return true
 	}
 
 	if autosaveLockBusy(ctx) &&
-		(!hasAttachedHistory(live) || hasActiveRestore(ctx, workspace.Repository)) {
+		(!hasAttachedHistory(live) || reads.hasActiveRestore(ctx, workspace.Repository)) {
 		return true
 	}
 
 	return false
-}
-
-func hasActiveRestore(ctx context.Context, repoPath string) bool {
-	if repoPath == "" {
-		return false
-	}
-
-	repo, err := store.OpenExisting(ctx, repoPath)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = repo.Close() }()
-
-	catalog, err := repo.Inspect(ctx)
-	if err != nil {
-		return false
-	}
-
-	return slices.ContainsFunc(catalog.Operations, func(op store.Operation) bool {
-		return op.State == "active"
-	})
 }
 
 func hasAttachedHistory(live []liveAttachSession) bool {
@@ -322,38 +429,6 @@ func listLiveAttachSessions(
 	}
 
 	return live, nil
-}
-
-func loadSnapshotSessions(ctx context.Context, repoPath string) []model.Session {
-	if repoPath == "" {
-		return nil
-	}
-
-	repo, err := store.Open(ctx, repoPath)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = repo.Close() }()
-
-	manifest, err := repo.Current(ctx)
-	if err != nil {
-		return nil
-	}
-
-	return manifest.Sessions
-}
-
-func loadHistoryEntries(historyPath string) []session.SwitchHistoryEntry {
-	if historyPath == "" {
-		return nil
-	}
-
-	state, err := session.NewService(session.ServiceDeps{FaultHook: nil}).LoadState(historyPath)
-	if err != nil || state == nil {
-		return nil
-	}
-
-	return state.SwitchHistory
 }
 
 func pickAttachTarget(

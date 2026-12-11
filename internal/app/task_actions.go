@@ -175,7 +175,10 @@ func (local *Local) SyncTasks(ctx context.Context, titles map[string]string) (bo
 		return false, oops.In("app").With("operation", "load_tasks").Wrap(err)
 	}
 
-	changed := refreshTaskPRs(ctx, ledger.Tasks, service.RefreshPR)
+	changed, ran, err := refreshTaskPRs(ctx, ledger.Tasks, service.RefreshPR)
+	if ran {
+		local.taskPRs.Observe(ctx, "task", err)
+	}
 
 	for _, record := range ledger.Tasks {
 		if title := titles[record.ID]; title != "" {
@@ -294,17 +297,23 @@ func refreshTaskPRs(
 	ctx context.Context,
 	records []task.Record,
 	refresh func(context.Context, string) (task.Record, bool, error),
-) bool {
-	changed := false
+) (bool, bool, error) {
+	changed, ran := false, false
+
+	var failure error
 
 	for _, record := range records {
 		_, refreshed, err := refresh(ctx, record.ID)
-		changed = changed || refreshed
+		changed, ran = changed || refreshed, true
+
+		if failure == nil {
+			failure = err
+		}
 
 		if errors.Is(err, exec.ErrNotFound) || ctx.Err() != nil {
 			break
 		}
 	}
 
-	return changed
+	return changed, ran, failure
 }

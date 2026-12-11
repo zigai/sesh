@@ -11,6 +11,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
+
+	"github.com/zigai/sesh/internal/logging"
 )
 
 const (
@@ -45,8 +47,19 @@ type TmuxStyleController struct {
 	setStatusStyle bool
 	setBellStyle   bool
 	//exhaustruct:optional
-	mu    sync.Mutex
-	owned map[string]ownedWindowStyle
+	mu     sync.Mutex
+	owned  map[string]ownedWindowStyle
+	checks map[optionCheckKey]*optionCheck
+}
+
+type optionCheckKey struct {
+	windowID string
+	option   string
+}
+
+type optionCheck struct {
+	read   logging.Episode
+	edited bool
 }
 
 type ownedWindowStyle struct {
@@ -85,6 +98,7 @@ func NewTmuxStyleController(
 		setStatusStyle: setStatusStyle,
 		setBellStyle:   setBellStyle,
 		owned:          make(map[string]ownedWindowStyle),
+		checks:         make(map[optionCheckKey]*optionCheck),
 	}
 }
 
@@ -133,9 +147,7 @@ func (c *TmuxStyleController) SetWindowStyle(
 
 	allManagedEdited := (statusEdited || !c.setStatusStyle) && (bellEdited || !c.setBellStyle)
 	if allManagedEdited && (c.setStatusStyle || c.setBellStyle) {
-		c.mu.Lock()
-		delete(c.owned, windowID)
-		c.mu.Unlock()
+		c.forgetWindow(windowID)
 
 		return c.releaseOwnershipMarkers(ctx, window)
 	}
@@ -168,9 +180,7 @@ func (c *TmuxStyleController) ClearWindowStyle(
 		return err
 	}
 
-	c.mu.Lock()
-	delete(c.owned, windowID)
-	c.mu.Unlock()
+	c.forgetWindow(windowID)
 
 	return c.releaseWindow(ctx, window)
 }
@@ -218,9 +228,7 @@ func (c *TmuxStyleController) ClearOwned(ctx context.Context) (retErr error) {
 			continue
 		}
 
-		c.mu.Lock()
-		delete(c.owned, string(info.ID))
-		c.mu.Unlock()
+		c.forgetWindow(string(info.ID))
 
 		if err := c.releaseWindow(ctx, window); err != nil {
 			if errors.Is(err, gotmux.ErrNoServer) {
@@ -404,11 +412,40 @@ func (c *TmuxStyleController) checkOptionEdited(
 	operation string,
 ) bool {
 	current, err := c.readOption(ctx, window, name)
+	check := c.optionCheck(string(window.ID()), name)
+
+	c.mu.Lock()
+	readChanged := check.read.Observe(err)
+	c.mu.Unlock()
+
 	if err != nil {
+		if readChanged && ctx.Err() == nil {
+			zerolog.Ctx(ctx).Warn().
+				Str("component", "agents").
+				Str("operation", operation).
+				Str("status", "degraded").
+				Str("reason", "option_read_failed").
+				Str("window_id", string(window.ID())).
+				Str("option", name).
+				Func(logging.Cause(err)).
+				Msg("agent window style option could not be read, assuming it is unchanged")
+		}
+
 		return false
 	}
 
-	if (current.Present && current.Value != applied) || (!current.Present && applied != "") {
+	edited := (current.Present && current.Value != applied) || (!current.Present && applied != "")
+
+	c.mu.Lock()
+	alreadyReported := check.edited
+	check.edited = edited
+	c.mu.Unlock()
+
+	if edited {
+		if alreadyReported {
+			return true
+		}
+
 		zerolog.Ctx(ctx).Warn().
 			Str("component", "agents").
 			Str("operation", operation).
@@ -425,6 +462,34 @@ func (c *TmuxStyleController) checkOptionEdited(
 	}
 
 	return false
+}
+
+func (c *TmuxStyleController) optionCheck(windowID string, option string) *optionCheck {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	key := optionCheckKey{windowID: windowID, option: option}
+
+	check, ok := c.checks[key]
+	if !ok {
+		check = &optionCheck{read: logging.Episode{}, edited: false}
+		c.checks[key] = check
+	}
+
+	return check
+}
+
+func (c *TmuxStyleController) forgetWindow(windowID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	delete(c.owned, windowID)
+
+	for key := range c.checks {
+		if key.windowID == windowID {
+			delete(c.checks, key)
+		}
+	}
 }
 
 func (c *TmuxStyleController) applyStyleSelective(

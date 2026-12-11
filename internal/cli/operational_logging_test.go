@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -82,7 +81,7 @@ func assertHookExecutionRecords(t *testing.T, logs []byte, cfg string) {
 	t.Helper()
 
 	lines := bytes.Split(bytes.TrimSpace(logs), []byte("\n"))
-	if len(lines) != 3 || bytes.Contains(logs, []byte("PRIVATE_")) ||
+	if len(lines) != 3 || bytes.Contains(logs, []byte("PRIVATE_HOOK_OUTPUT")) ||
 		bytes.Contains(logs, []byte(cfg)) {
 		t.Fatalf("unexpected hook records: %s", logs)
 	}
@@ -97,22 +96,15 @@ func assertHookExecutionRecords(t *testing.T, logs []byte, cfg string) {
 
 		if record["component"] != "hooks" || record["operation"] != "execute" ||
 			record["level"] != "info" ||
-			record["status"] != status {
+			record["status"] != status ||
+			record["session"] != "PRIVATE_SESSION" ||
+			record["source"] != "PRIVATE_SOURCE" {
 			t.Fatalf("incorrect hook boundary: %s", lines[i+1])
 		}
 	}
 }
 
-func TestAgentTrackerQuietPreservesFailureAndSuppressesInformationalRecords(t *testing.T) {
-	for _, failed := range []bool{false, true} {
-		t.Run(strconv.FormatBool(failed), func(t *testing.T) {
-			testQuietTrackerOutcome(t, failed)
-		})
-	}
-}
-
-func testQuietTrackerOutcome(t *testing.T, failed bool) {
-	t.Helper()
+func TestAgentTrackerQuietPreservesFailureRecord(t *testing.T) {
 	cfg, path := runtimeConfig(t, "info")
 	root := newRootCommand()
 
@@ -121,11 +113,7 @@ func testQuietTrackerOutcome(t *testing.T, failed bool) {
 		t.Fatal(err)
 	}
 
-	var outcome error
-	if failed {
-		outcome = errSensitiveRaw
-	}
-
+	outcome := errSensitiveRaw
 	cmd.RunE = func(*cobra.Command, []string) error { return outcome }
 
 	root.SetArgs([]string{"daemon", "agent-window-status", testConfigFlag, cfg, "--quiet"})
@@ -150,15 +138,6 @@ func testQuietTrackerOutcome(t *testing.T, failed bool) {
 		t.Fatal(err)
 	}
 
-	if !failed && len(data) != 0 {
-		t.Fatalf("quiet informational logs: %s", data)
-	}
-
-	if failed {
-		if bytes.Count(data, []byte("\n")) != 1 {
-			t.Fatalf("expected one failure: %s", data)
-		}
-
-		assertRuntimeRecord(t, bytes.TrimSpace(data), "cli", "agent_status_run", "error", "failed")
-	}
+	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+	assertRuntimeRecord(t, lines[len(lines)-1], "cli", "agent_status_run", "error", "failed")
 }

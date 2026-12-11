@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	"github.com/spf13/cobra"
 	"github.com/zigai/aht/v2/pkg/aht"
@@ -19,6 +20,7 @@ import (
 	"github.com/zigai/sesh/internal/cli/actioncli"
 	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/config"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/task"
 	"github.com/zigai/sesh/internal/work"
 )
@@ -42,6 +44,9 @@ type recordingTracker struct {
 
 	recorder *work.Recorder
 	panes    *snapshotPaneCache
+
+	//exhaustruct:optional
+	recordEpisode logging.Episode
 }
 
 type snapshotPaneCache struct {
@@ -211,7 +216,7 @@ func NewCommand() *cobra.Command {
 			action.AgentMerge,
 			actioncli.Options[action.MergeAgentBranch, action.MergedAgentBranch]{
 				Operation:    "",
-				SuccessOwned: true,
+				SuccessOwned: false,
 				Configure:    nil,
 				Prepare:      nil,
 				Frontend:     nil,
@@ -222,7 +227,7 @@ func NewCommand() *cobra.Command {
 			action.AgentResume,
 			actioncli.Options[action.ResumeAgent, action.ResumedAgent]{
 				Operation:    "",
-				SuccessOwned: true,
+				SuccessOwned: false,
 				Configure:    nil,
 				Prepare:      nil,
 				Frontend:     nil,
@@ -249,7 +254,7 @@ func NewDaemonWindowStatusCommand() *cobra.Command {
 	return cmd
 }
 
-func (t recordingTracker) HandleSnapshot(ctx context.Context, sessions []aht.Session) error {
+func (t *recordingTracker) HandleSnapshot(ctx context.Context, sessions []aht.Session) error {
 	if t.panes != nil {
 		t.panes.reset()
 		defer t.panes.reset()
@@ -260,14 +265,46 @@ func (t recordingTracker) HandleSnapshot(ctx context.Context, sessions []aht.Ses
 		return trackerErr
 	}
 
-	return errors.Join(trackerErr, t.recorder.Record(ctx, sessions))
+	t.record(ctx, sessions)
+
+	return trackerErr
+}
+
+func (t *recordingTracker) record(ctx context.Context, sessions []aht.Session) {
+	err := t.recorder.Record(ctx, sessions)
+	if ctx.Err() != nil || !t.recordEpisode.Observe(err) {
+		return
+	}
+
+	if err != nil {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "work").
+			Str("operation", "record_work").
+			Str("status", "degraded").
+			Str("reason", "record_failed").
+			Func(logging.Cause(err)).
+			Msg("agent work could not be recorded")
+
+		return
+	}
+
+	zerolog.Ctx(ctx).Info().
+		Str("component", "work").
+		Str("operation", "record_work").
+		Str("status", "recovered").
+		Msg("agent work recording recovered")
 }
 
 func workCommand(
 	definition *action.Definition[action.ChangeWork, action.ChangedWork],
 ) *cobra.Command {
 	return actioncli.Command(definition, actioncli.Options[action.ChangeWork, action.ChangedWork]{
-		Operation: "", SuccessOwned: true, Configure: nil, Prepare: nil, Frontend: nil, Render: nil,
+		Operation:    "",
+		SuccessOwned: false,
+		Configure:    nil,
+		Prepare:      nil,
+		Frontend:     nil,
+		Render:       nil,
 	})
 }
 
@@ -406,7 +443,7 @@ func runAgentStatusRun(cmd *cobra.Command, _ []string) error {
 	)
 	defer stop()
 
-	watchOptions := statusWatchOptions(resolved, quiet)
+	watchOptions := statusWatchOptions(ctx, resolved, quiet)
 
 	syncCtx, stopSync := context.WithCancel(ctx)
 
@@ -418,7 +455,7 @@ func runAgentStatusRun(cmd *cobra.Command, _ []string) error {
 	err = agents.RunStatusTracker(
 		ctx,
 		workspace.AgentSource(),
-		recordingTracker{Tracker: tracker, recorder: recorder, panes: paneCache},
+		&recordingTracker{Tracker: tracker, recorder: recorder, panes: paneCache},
 		watchOptions,
 		resolved.ClearOnShutdown,
 	)
@@ -445,15 +482,19 @@ func statusTrackerOptions(
 	return opts
 }
 
-func statusWatchOptions(resolved config.AgentStatusConfig, quiet bool) agents.WatchOptions {
+func statusWatchOptions(
+	ctx context.Context,
+	resolved config.AgentStatusConfig,
+	quiet bool,
+) agents.WatchOptions {
 	opts := agents.DefaultWatchOptions()
 	opts.Quiet = quiet || resolved.Quiet
 
-	if initial, err := time.ParseDuration(resolved.InitialBackoff); err == nil && initial > 0 {
+	if initial, ok := parseBackoff(ctx, "initial_backoff", resolved.InitialBackoff); ok {
 		opts.InitialBackoff = initial
 	}
 
-	if maxBackoff, err := time.ParseDuration(resolved.MaxBackoff); err == nil && maxBackoff > 0 {
+	if maxBackoff, ok := parseBackoff(ctx, "max_backoff", resolved.MaxBackoff); ok {
 		opts.MaxBackoff = maxBackoff
 	}
 
@@ -462,6 +503,32 @@ func statusWatchOptions(resolved config.AgentStatusConfig, quiet bool) agents.Wa
 	}
 
 	return opts
+}
+
+func parseBackoff(ctx context.Context, key string, value string) (time.Duration, bool) {
+	backoff, err := time.ParseDuration(value)
+	if err == nil && backoff > 0 {
+		return backoff, true
+	}
+
+	if value == "" {
+		return 0, false
+	}
+
+	event := zerolog.Ctx(ctx).Warn().
+		Str("component", "agents").
+		Str("operation", "watch_options").
+		Str("status", "degraded").
+		Str("reason", "invalid_backoff").
+		Str("setting", "agent_status."+key).
+		Str("value", value)
+	if err != nil {
+		event = event.Func(logging.Cause(err))
+	}
+
+	event.Msg("agent status backoff setting is invalid, using the default")
+
+	return 0, false
 }
 
 func commandContextOrBackground(cmd *cobra.Command) context.Context {

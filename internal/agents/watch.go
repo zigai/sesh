@@ -23,6 +23,8 @@ const (
 	DefaultShutdownTimeout = 2 * time.Second
 )
 
+var errWatchEndedUnexpectedly = errors.New("agent status watch ended unexpectedly")
+
 type SnapshotHandler interface {
 	HandleSnapshot(ctx context.Context, sessions []aht.Session) error
 
@@ -37,11 +39,12 @@ type WatchOptions struct {
 }
 
 type watchHealth struct {
-	handler      SnapshotHandler
-	quiet        bool
-	disconnected bool
-	degraded     bool
+	handler    SnapshotHandler
+	disconnect logging.Episode
+	degrade    logging.Episode
 }
+
+type cleanupLoggedError struct{ err error }
 
 func DefaultWatchOptions() WatchOptions {
 	return WatchOptions{
@@ -76,7 +79,11 @@ func RunWatchLoop(
 ) {
 	opts = opts.normalized()
 	backoff := opts.InitialBackoff
-	health := watchHealth{handler: handler, quiet: opts.Quiet, disconnected: false, degraded: false}
+	health := watchHealth{
+		handler:    handler,
+		disconnect: logging.Episode{},
+		degrade:    logging.Episode{},
+	}
 
 	if !opts.Quiet {
 		zerolog.Ctx(ctx).Info().
@@ -104,7 +111,7 @@ func RunWatchLoop(
 			return
 		}
 
-		health.disconnect(ctx, err, handlerFailed, backoff)
+		health.watchEnded(ctx, err, handlerFailed, backoff)
 
 		timer := time.NewTimer(backoff)
 
@@ -119,14 +126,16 @@ func RunWatchLoop(
 	}
 }
 
+func (e cleanupLoggedError) Error() string       { return e.err.Error() }
+func (e cleanupLoggedError) Unwrap() error       { return e.err }
+func (e cleanupLoggedError) OutcomeLogged() bool { return true }
+
 func (h *watchHealth) apply(ctx context.Context, sessions []aht.Session) error {
-	if h.disconnected && !h.quiet {
+	if h.disconnect.Observe(nil) {
 		zerolog.Ctx(ctx).Info().Str("component", "agents").Str("operation", "watch").
 			Str("status", "recovered").
 			Str("reason", "broker_available").Msg("AHT broker watch recovered")
 	}
-
-	h.disconnected = false
 
 	err := h.handler.HandleSnapshot(ctx, sessions)
 	if err != nil {
@@ -140,44 +149,49 @@ func (h *watchHealth) apply(ctx context.Context, sessions []aht.Session) error {
 		return err
 	}
 
-	if err != nil {
-		if !h.degraded {
-			zerolog.Ctx(ctx).Warn().Str("component", "agents").Str("operation", "apply_snapshot").
-				Str("status", "degraded").
-				Str("reason", "snapshot_apply_failed").
-				Func(logging.Cause(err)).Msg("agent status snapshot could not be applied")
-		}
+	if !h.degrade.Observe(err) {
+		return err
+	}
 
-		h.degraded = true
+	if err != nil {
+		zerolog.Ctx(ctx).Warn().Str("component", "agents").Str("operation", "apply_snapshot").
+			Str("status", "degraded").
+			Str("reason", "snapshot_apply_failed").
+			Func(logging.Cause(err)).Msg("agent status snapshot could not be applied")
 
 		return err
 	}
 
-	if h.degraded && !h.quiet {
-		zerolog.Ctx(ctx).Info().Str("component", "agents").Str("operation", "apply_snapshot").
-			Str("status", "recovered").
-			Str("reason", "snapshot_applied").Msg("agent status snapshot application recovered")
-	}
-
-	h.degraded = false
+	zerolog.Ctx(ctx).Info().Str("component", "agents").Str("operation", "apply_snapshot").
+		Str("status", "recovered").
+		Str("reason", "snapshot_applied").Msg("agent status snapshot application recovered")
 
 	return nil
 }
 
-func (h *watchHealth) disconnect(
+func (h *watchHealth) watchEnded(
 	ctx context.Context,
 	err error,
 	handlerFailed bool,
 	backoff time.Duration,
 ) {
-	if err == nil || handlerFailed || h.disconnected {
+	if handlerFailed {
 		return
 	}
 
-	h.disconnected = true
+	reason := "watch_failed"
+
+	if err == nil {
+		err = errWatchEndedUnexpectedly
+		reason = "watch_ended"
+	}
+
+	if !h.disconnect.Observe(err) {
+		return
+	}
 
 	zerolog.Ctx(ctx).Warn().Str("component", "agents").Str("operation", "watch").
-		Str("status", "disconnected").Str("reason", "watch_failed").Dur("retry_in", backoff).
+		Str("status", "disconnected").Str("reason", reason).Dur("retry_in", backoff).
 		Func(logging.Cause(err)).Msg("AHT broker watch disconnected, will retry")
 }
 
@@ -218,7 +232,12 @@ func RunStatusTracker(
 			Str("reason", "cleanup_failed").
 			Func(logging.Cause(err)).Msg("agent window style cleanup failed")
 
-		return oops.In("agents").Code("cleanup_failed").With("operation", "clear_styles").Wrap(err)
+		return cleanupLoggedError{
+			err: oops.In("agents").
+				Code("cleanup_failed").
+				With("operation", "clear_styles").
+				Wrap(err),
+		}
 	}
 
 	return nil

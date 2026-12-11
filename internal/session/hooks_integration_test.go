@@ -68,7 +68,8 @@ func hookDecodeRecords(t *testing.T, logText string) []map[string]any {
 			switch key {
 			case "level", "component", "operation", "hook_event", "hook_index", "status",
 				"reason", "timeout_ms", "duration_ms", "exit_code", "message",
-				"error", "error_domain", "error_code", "error_step", "error_context", "stderr":
+				"error", "error_domain", "error_code", "error_step", "error_context", "stderr",
+				"session", "session_id", "source":
 			default:
 				t.Fatalf("unexpected hook log field: %s", key)
 			}
@@ -227,6 +228,9 @@ func TestHookIntegrationShellEnvironment(t *testing.T) {
 		"hook_index": float64(0),
 		"status":     "started",
 		"timeout_ms": float64(30000),
+		"session":    "new_session",
+		"session_id": "$1",
+		"source":     "cli",
 		"message":    "hook started",
 	})
 
@@ -811,13 +815,12 @@ func TestHookIntegrationParentCancellationAbortsNoAdditionalLaunch(t *testing.T)
 	}
 
 	hookAssertRecord(t, records[1], map[string]any{
-		"level":      "error",
+		"level":      "info",
 		"component":  "hooks",
 		"operation":  "execute",
 		"hook_event": session.EventSessionAttachPre,
 		"hook_index": float64(0),
-		"status":     "failed",
-		"reason":     "canceled",
+		"status":     "canceled",
 		"message":    "hook canceled",
 	})
 }
@@ -885,9 +888,9 @@ func TestHookIntegrationCancellationBetweenHooks(t *testing.T) {
 	}
 
 	hookAssertRecord(t, records[2], map[string]any{
-		"level": "error", "component": "hooks", "operation": "execute",
+		"level": "info", "component": "hooks", "operation": "execute",
 		"hook_event": session.EventSessionAttachPre, "hook_index": float64(1),
-		"status": "failed", "reason": "canceled", "message": "hook sequence canceled",
+		"status": "canceled", "message": "hook sequence canceled",
 	})
 }
 
@@ -947,13 +950,12 @@ func TestHookIntegrationCancellationLastHook(t *testing.T) {
 	}
 
 	hookAssertRecord(t, records[3], map[string]any{
-		"level":      "error",
+		"level":      "info",
 		"component":  "hooks",
 		"operation":  "execute",
 		"hook_event": session.EventSessionAttachPost,
 		"hook_index": float64(1),
-		"status":     "failed",
-		"reason":     "canceled",
+		"status":     "canceled",
 		"message":    "hook canceled",
 	})
 }
@@ -1001,7 +1003,7 @@ func TestHookIntegrationPrivacyNoRawPayloadsInLogs(t *testing.T) {
 	}
 
 	logText := logOutput.String()
-	for _, token := range []string{mockArg, mockEnv, mockSession} {
+	for _, token := range []string{mockArg, mockEnv} {
 		if strings.Contains(logText, token) {
 			t.Fatalf("hook records contain raw secret payload %q:\n%s", token, logText)
 		}

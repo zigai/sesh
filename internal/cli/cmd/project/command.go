@@ -30,7 +30,7 @@ func NewCommand() *cobra.Command {
 			action.ProjectOpen,
 			actioncli.Options[action.OpenProject, action.OpenedProject]{
 				Operation:    "",
-				SuccessOwned: true,
+				SuccessOwned: false,
 				Configure:    nil,
 				Prepare:      nil,
 				Frontend:     nil,
@@ -41,7 +41,7 @@ func NewCommand() *cobra.Command {
 			action.ProjectClone,
 			actioncli.Options[action.CloneProject, action.OpenedProject]{
 				Operation:    "",
-				SuccessOwned: true,
+				SuccessOwned: false,
 				Configure:    nil,
 				Prepare:      nil,
 				Frontend:     nil,
@@ -52,7 +52,7 @@ func NewCommand() *cobra.Command {
 			action.ProjectCreate,
 			actioncli.Options[action.CreateProject, action.OpenedProject]{
 				Operation:    "",
-				SuccessOwned: true,
+				SuccessOwned: false,
 				Configure:    nil,
 				Prepare:      nil,
 				Frontend:     nil,

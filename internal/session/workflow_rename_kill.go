@@ -31,6 +31,8 @@ func (w *Workflow) RenameSessionTargetOutcome(
 		return out, oops.In("session").Code("endpoint_required").Wrap(errServerRequired)
 	}
 
+	ctx = withSessionLog(ctx, oldName, expectedSessionID)
+
 	var target deleteLiveTarget
 
 	if expectedSessionID != "" {
@@ -92,6 +94,8 @@ func (w *Workflow) RenameSessionTargetOutcome(
 		Str("component", "session").
 		Str("operation", "rename").
 		Str("status", "ok").
+		Func(sessionLogFields(withSessionLog(ctx, newName, string(target.session.ID())))).
+		Str("previous_name", oldName).
 		Msg("session renamed")
 
 	return out, nil
@@ -146,10 +150,14 @@ func (w *Workflow) KillSessionTarget(
 		return oops.In("session").Code("endpoint_required").Wrap(errServerRequired)
 	}
 
+	ctx = withSessionLog(ctx, name, expectedSessionID)
+
 	target, err := w.prepareRequiredLiveTarget(ctx, name, expectedSessionID)
 	if err != nil {
 		return w.fail(ctx, "kill", err)
 	}
+
+	ctx = withSessionLogID(ctx, string(target.session.ID()))
 
 	if err := w.revalidateLiveTarget(ctx, target, name, true); err != nil {
 		return w.fail(ctx, "kill", err)
@@ -171,6 +179,7 @@ func (w *Workflow) KillSessionTarget(
 		Str("component", "session").
 		Str("operation", "kill").
 		Str("status", "ok").
+		Func(sessionLogFields(ctx)).
 		Msg("session killed")
 
 	return nil

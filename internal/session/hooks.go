@@ -341,17 +341,21 @@ func (r *HookRunner) Run(
 
 	for i, hook := range commands {
 		if err := ctx.Err(); err != nil {
-			if result.Attempted > 0 {
-				zerolog.Ctx(ctx).Error().Str("component", "hooks").Str("operation", "execute").
-					Str("hook_event", event.Name).Int("hook_index", i).Str("status", "failed").
-					Str("reason", "canceled").Msg("hook sequence canceled")
-			}
-
-			return result, oops.In("session").
+			canceledErr := oops.In("session").
 				Code("operation_canceled").
 				With("operation", "execute").
 				With("hook_index", i).
 				Wrap(err)
+
+			if result.Attempted == 0 {
+				return result, canceledErr
+			}
+
+			zerolog.Ctx(ctx).Info().Str("component", "hooks").Str("operation", "execute").
+				Str("hook_event", event.Name).Int("hook_index", i).Str("status", "canceled").
+				Func(hookEventFields(event)).Msg("hook sequence canceled")
+
+			return result, loggedOutcomeError{err: canceledErr}
 		}
 
 		timeout, err := ResolveHookTimeout(cfg.Timeout, hook.Timeout)
@@ -458,6 +462,7 @@ func (r *HookRunner) runCommand(
 		Str("operation", "execute").
 		Str("hook_event", event.Name).
 		Int("hook_index", index).
+		Func(hookEventFields(event)).
 		Str("status", "started").
 		Int64("timeout_ms", timeout.Milliseconds()).
 		Msg("hook started")
@@ -469,6 +474,7 @@ func (r *HookRunner) runCommand(
 			Str("operation", "capture_stderr").
 			Str("hook_event", event.Name).
 			Int("hook_index", index).
+			Func(hookEventFields(event)).
 			Str("status", "degraded").
 			Func(logging.Cause(stderrErr)).
 			Msg("hook stderr not captured")
@@ -491,13 +497,13 @@ func (r *HookRunner) runCommand(
 			exitCode = exitErr.ExitCode()
 		}
 
-		logger.Error().
+		logger.Info().
 			Str("component", "hooks").
 			Str("operation", "execute").
 			Str("hook_event", event.Name).
 			Int("hook_index", index).
-			Str("status", "failed").
-			Str("reason", "canceled").
+			Func(hookEventFields(event)).
+			Str("status", "canceled").
 			Func(logging.Cause(runErr)).
 			Func(hookStderrTail(stderr)).
 			Int64("timeout_ms", timeout.Milliseconds()).
@@ -510,11 +516,11 @@ func (r *HookRunner) runCommand(
 			ExitCode: exitCode,
 			Duration: elapsed,
 			Err:      runErr,
-		}, oops.In("session").
+		}, loggedOutcomeError{err: oops.In("session").
 			Code("operation_canceled").
 			With("operation", "execute").
 			With("hook_index", index).
-			Wrap(runErr)
+			Wrap(runErr)}
 
 	case HookStatusTimedOut:
 		logger.Warn().
@@ -522,8 +528,10 @@ func (r *HookRunner) runCommand(
 			Str("operation", "execute").
 			Str("hook_event", event.Name).
 			Int("hook_index", index).
+			Func(hookEventFields(event)).
 			Str("status", "failed").
 			Str("reason", "deadline_exceeded").
+			Func(logging.Cause(runErr)).
 			Func(hookStderrTail(stderr)).
 			Int64("timeout_ms", timeout.Milliseconds()).
 			Int64("duration_ms", elapsed.Milliseconds()).
@@ -548,6 +556,7 @@ func (r *HookRunner) runCommand(
 			Str("operation", "execute").
 			Str("hook_event", event.Name).
 			Int("hook_index", index).
+			Func(hookEventFields(event)).
 			Str("status", "failed").
 			Str("reason", reason).
 			Int("exit_code", exitCode).
@@ -571,6 +580,7 @@ func (r *HookRunner) runCommand(
 			Str("operation", "execute").
 			Str("hook_event", event.Name).
 			Int("hook_index", index).
+			Func(hookEventFields(event)).
 			Str("status", "ok").
 			Int64("duration_ms", elapsed.Milliseconds()).
 			Msg("hook completed")
@@ -627,6 +637,22 @@ func openHookStderr() (*os.File, error) {
 	}
 
 	return file, nil
+}
+
+func hookEventFields(event HookEvent) func(*zerolog.Event) {
+	return func(e *zerolog.Event) {
+		if event.Session != "" {
+			e.Str("session", event.Session)
+		}
+
+		if event.SessionID != "" {
+			e.Str("session_id", event.SessionID)
+		}
+
+		if event.Source != "" {
+			e.Str("source", event.Source)
+		}
+	}
 }
 
 func hookStderrTail(file *os.File) func(*zerolog.Event) {

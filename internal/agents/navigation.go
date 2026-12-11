@@ -499,6 +499,9 @@ func (n *Navigator) matchHistoryEntry(
 			Str("operation", "back").
 			Str("status", "skipped").
 			Str("reason", "process_incarnation_mismatch").
+			Str("pane_id", entry.PaneID).
+			Str("window_id", entry.WindowID).
+			Str("session_id", entry.SessionID).
 			Msg("agent navigation history entry rejected due to process incarnation mismatch")
 
 		return false
@@ -514,6 +517,9 @@ func (n *Navigator) matchHistoryEntry(
 			Str("operation", "back").
 			Str("status", "skipped").
 			Str("reason", "server_incarnation_mismatch").
+			Str("pane_id", entry.PaneID).
+			Str("window_id", entry.WindowID).
+			Str("session_id", entry.SessionID).
 			Msg("agent navigation history entry rejected due to server incarnation mismatch")
 
 		return false
@@ -761,6 +767,17 @@ func (n *Navigator) focusVisit(
 ) navigationVisit {
 	agents, err := LoadLiveAgents(ctx, n.source)
 	if err != nil {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "agents").
+			Str("operation", "focus").
+			Str("status", "degraded").
+			Str("reason", "agents_unavailable").
+			Str("pane_id", target.PaneID).
+			Str("window_id", target.WindowID).
+			Str("session_id", target.SessionID).
+			Func(logging.Cause(err)).
+			Msg("agent list unavailable, recording the visit as a plain pane")
+
 		return navigationPane
 	}
 
@@ -1005,6 +1022,9 @@ func logNavigation(
 		Str("component", "agents").
 		Str("operation", operation).
 		Str("status", "ok").
+		Str("pane_id", target.PaneID).
+		Str("window_id", target.WindowID).
+		Str("session_id", target.SessionID).
 		Bool("cross_session", current.SessionID != target.SessionID).
 		Bool("cross_window", current.WindowID != target.WindowID)
 

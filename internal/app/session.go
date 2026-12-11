@@ -359,6 +359,7 @@ func createSessionDirectory(ctx context.Context, directory string) (string, erro
 		Info().
 		Str("component", "session").
 		Str("operation", "create_session_directory").
+		Str("status", "ok").
 		Str("directory", directory).
 		Msg("created session directory")
 

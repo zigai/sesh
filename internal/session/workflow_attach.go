@@ -27,6 +27,7 @@ func initialAttachOutcome(name string) EnterOutcome {
 
 func (w *Workflow) AttachSession(ctx context.Context, name string) (EnterOutcome, error) {
 	out := initialAttachOutcome(name)
+	ctx = withSessionLog(ctx, name, "")
 
 	sess, streams, sessionID, prepErr := w.prepareAttachTarget(ctx, name)
 	if prepErr != nil {
@@ -34,6 +35,7 @@ func (w *Workflow) AttachSession(ctx context.Context, name string) (EnterOutcome
 	}
 
 	out.SessionID = sessionID
+	ctx = withSessionLogID(ctx, sessionID)
 
 	preHooks, preErr := w.runAttachPreHook(ctx, name, sessionID)
 	if preErr != nil {
@@ -100,6 +102,7 @@ func (w *Workflow) AttachSession(ctx context.Context, name string) (EnterOutcome
 		Str("component", "session").
 		Str("operation", "attach").
 		Str("status", "ok").
+		Func(sessionLogFields(ctx)).
 		Msg("session attached")
 
 	return out, nil

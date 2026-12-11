@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/charmbracelet/x/term"
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	"github.com/spf13/cobra"
 
@@ -44,7 +45,7 @@ func NewCommand(remoteFactory cmdpicker.RemoteFactory) *cobra.Command {
 		cmdpicker.NewTaskPickerUICommand(remoteFactory),
 		actioncli.Command(action.TaskNew, actioncli.Options[action.NewTask, action.StartedTask]{
 			Operation:    "",
-			SuccessOwned: true,
+			SuccessOwned: false,
 			Configure:    nil,
 			Prepare:      nil,
 			Frontend:     nil,
@@ -90,7 +91,7 @@ func NewCommand(remoteFactory cmdpicker.RemoteFactory) *cobra.Command {
 		),
 		actioncli.Command(action.TaskSleep, actioncli.Options[action.SleepTask, action.SleptTask]{
 			Operation:    "",
-			SuccessOwned: true,
+			SuccessOwned: false,
 			Configure:    nil,
 			Prepare:      nil,
 			Frontend:     nil,
@@ -98,7 +99,7 @@ func NewCommand(remoteFactory cmdpicker.RemoteFactory) *cobra.Command {
 		}),
 		actioncli.Command(action.TaskWake, actioncli.Options[action.WakeTask, action.WokenTask]{
 			Operation:    "",
-			SuccessOwned: true,
+			SuccessOwned: false,
 			Configure:    nil,
 			Prepare:      nil,
 			Frontend:     nil,
@@ -106,7 +107,7 @@ func NewCommand(remoteFactory cmdpicker.RemoteFactory) *cobra.Command {
 		}),
 		actioncli.Command(action.TaskOpen, actioncli.Options[action.OpenTask, action.OpenedTask]{
 			Operation:    "",
-			SuccessOwned: true,
+			SuccessOwned: false,
 			Configure:    nil,
 			Prepare:      nil,
 			Frontend:     nil,
@@ -116,7 +117,7 @@ func NewCommand(remoteFactory cmdpicker.RemoteFactory) *cobra.Command {
 			action.TaskFinish,
 			actioncli.Options[action.FinishTask, action.FinishedTask]{
 				Operation:    "",
-				SuccessOwned: true,
+				SuccessOwned: false,
 				Configure:    nil,
 				Prepare:      nil,
 				Frontend:     nil,
@@ -127,7 +128,7 @@ func NewCommand(remoteFactory cmdpicker.RemoteFactory) *cobra.Command {
 			action.TaskRun,
 			actioncli.Options[action.RunTaskAction, action.StartedTaskAction]{
 				Operation:    "",
-				SuccessOwned: true,
+				SuccessOwned: false,
 				Configure:    nil,
 				Prepare:      nil,
 				Frontend:     nil,
@@ -138,7 +139,7 @@ func NewCommand(remoteFactory cmdpicker.RemoteFactory) *cobra.Command {
 			action.TaskMerge,
 			actioncli.Options[action.MergeTask, action.StartedTaskMerge]{
 				Operation:    "",
-				SuccessOwned: true,
+				SuccessOwned: false,
 				Configure:    nil,
 				Prepare:      nil,
 				Frontend:     nil,
@@ -214,6 +215,14 @@ func runPopupExec(cmd *cobra.Command, _ []string) error {
 	}
 
 	env := applyPopupExecEnv(os.Environ(), plan.Env)
+
+	zerolog.Ctx(ctx).Info().
+		Str("component", "cli").
+		Str("operation", "task_popup").
+		Str("status", "ok").
+		Str("session", plan.SessionName).
+		Msg("handing off to the task popup terminal")
+
 	if execErr := syscall.Exec(plan.Argv[0], plan.Argv, env); execErr != nil {
 		return errors.Join(
 			oops.In("cli").With("operation", "attach_task_popup").Wrap(execErr),

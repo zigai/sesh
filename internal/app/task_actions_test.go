@@ -4,7 +4,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -111,7 +113,7 @@ func TestAMissingGHStopsTaskPullRequestRefreshes(t *testing.T) {
 
 	refreshes := 0
 
-	refreshTaskPRs(
+	_, ran, err := refreshTaskPRs(
 		t.Context(),
 		ledger.Tasks,
 		func(ctx context.Context, id string) (task.Record, bool, error) {
@@ -120,6 +122,10 @@ func TestAMissingGHStopsTaskPullRequestRefreshes(t *testing.T) {
 			return service.RefreshPR(ctx, id)
 		},
 	)
+
+	if !ran || !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("refresh ran = %t, error = %v, want a missing gh reported", ran, err)
+	}
 
 	if refreshes != 1 {
 		t.Errorf("pull request refreshes = %d, want 1 when gh is not installed", refreshes)

@@ -3,7 +3,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +20,10 @@ import (
 	"github.com/zigai/sesh/internal/task"
 )
 
-const mergeRunVerb = "merge-run"
+const (
+	mergeRunVerb      = "merge-run"
+	finishStderrLimit = 2048
+)
 
 var ErrPaneMissing = errors.New("the agent's pane is gone")
 
@@ -29,6 +31,11 @@ type TaskMergeRun struct {
 	ExitCode *int
 	Merged   task.Merged
 	Finished bool
+}
+
+type stderrTail struct {
+	data  []byte
+	limit int
 }
 
 func (local *Local) mergeTask(
@@ -105,7 +112,7 @@ func (local *Local) RunTaskMerge(
 		signal.Ignore(syscall.SIGHUP)
 
 		// The finish removes the task with its runs, so the run stays running until it ends.
-		if finishErr = local.finishInOwnSession(ctx, id); finishErr == nil {
+		if finishErr = local.finishInOwnSession(ctx, id, streams.Err); finishErr == nil {
 			run.Finished = true
 
 			return run, nil
@@ -135,16 +142,33 @@ func (local *Local) RunTaskMerge(
 	return run, oops.In("app").With("operation", "finish_merged_task").Wrap(finishErr)
 }
 
-func (local *Local) finishInOwnSession(ctx context.Context, id string) error {
+func (t *stderrTail) Write(data []byte) (int, error) {
+	written := len(data)
+	if len(data) > t.limit {
+		data = data[len(data)-t.limit:]
+	}
+
+	t.data = append(t.data, data...)
+	if over := len(t.data) - t.limit; over > 0 {
+		t.data = append(t.data[:0], t.data[over:]...)
+	}
+
+	return written, nil
+}
+
+func (t *stderrTail) String() string {
+	return strings.TrimSpace(strings.ToValidUTF8(string(t.data), ""))
+}
+
+func (local *Local) finishInOwnSession(ctx context.Context, id string, report io.Writer) error {
 	argv, err := local.seshCommand([]string{"task", "finish", id})
 	if err != nil {
 		return err
 	}
 
-	var (
-		stderr      bytes.Buffer
-		processAttr syscall.SysProcAttr
-	)
+	stderr := &stderrTail{data: nil, limit: finishStderrLimit}
+
+	var processAttr syscall.SysProcAttr
 
 	// Closing the popup hangs up its whole foreground job, tmux clients included; a finish in
 	// that job would lose the reply to its own kill-session.
@@ -152,14 +176,21 @@ func (local *Local) finishInOwnSession(ctx context.Context, id string) error {
 
 	command := exec.CommandContext(context.WithoutCancel(ctx), argv[0], argv[1:]...)
 	command.SysProcAttr = &processAttr
-	command.Stderr = &stderr
+	command.Stderr = stderr
 
 	if source := local.cfg.Source(); source.Path == "-" {
 		command.Stdin = strings.NewReader(source.Input)
 	}
 
 	if err := command.Run(); err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		if tail := stderr.String(); tail != "" && report != nil {
+			_, _ = fmt.Fprintln(report, tail)
+		}
+
+		return oops.In("app").
+			Code("task_finish_failed").
+			With("operation", "finish_task_session").
+			Wrap(err)
 	}
 
 	return nil

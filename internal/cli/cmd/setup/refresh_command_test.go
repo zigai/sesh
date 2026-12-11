@@ -139,7 +139,7 @@ func TestSetupServicesApplyReloadsAndPreservesActiveServices(t *testing.T) {
 		t.Fatalf("manager commands = %v", fake.commands(t))
 	}
 
-	assertRuntimeLog(t, logPath, "cli", "refresh", "info", "ok")
+	assertRuntimeLog(t, logPath, "cli", "setup_services", "info", "ok")
 }
 
 func refreshHome(t *testing.T) {
@@ -277,7 +277,7 @@ func TestSetupServicesManagerFailureRetainsPartialJSONAndOneErrorRecord(t *testi
 				t.Fatal("private manager diagnostics in JSON")
 			}
 
-			assertRuntimeLog(t, logPath, "cli", "refresh", "error", "failed")
+			assertRuntimeLog(t, logPath, "cli", "setup_services", "error", "failed")
 		})
 	}
 }
