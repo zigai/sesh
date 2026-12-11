@@ -2,7 +2,6 @@ package fields
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,20 +124,8 @@ func readPrivateFile(dir *privatefs.Dir, name string) ([]byte, error) {
 }
 
 func publishCache(dir *privatefs.Dir, name string, data []byte) error {
-	temporary := "." + name + "-" + rand.Text() + ".tmp"
-
-	file, err := dir.File(temporary, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL)
-	if err != nil {
-		return fmt.Errorf("create field cache file: %w", err)
-	}
-
-	_, writeErr := file.Write(data)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return errors.Join(fmt.Errorf("write field cache: %w", err), dir.Remove(temporary))
-	}
-
-	if err := dir.Rename(temporary, dir, name); err != nil {
-		return errors.Join(fmt.Errorf("publish field cache: %w", err), dir.Remove(temporary))
+	if err := dir.ReplaceUnsynced(name, data); err != nil {
+		return fmt.Errorf("publish field cache: %w", err)
 	}
 
 	return nil

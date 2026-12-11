@@ -184,3 +184,42 @@ func TestRemoveDirRequiresEmptyDirectory(t *testing.T) {
 		t.Fatalf("directory remains: %v", err)
 	}
 }
+
+func TestReplaceUnsyncedReturnsStableErrorAcrossRetries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache")
+
+	dir, err := Open(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := dir.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	blocker, err := dir.CreateDir("target.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := blocker.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	firstErr := dir.ReplaceUnsynced("target.json", []byte("one"))
+	secondErr := dir.ReplaceUnsynced("target.json", []byte("two"))
+
+	if firstErr == nil || secondErr == nil {
+		t.Fatalf("ReplaceUnsynced() errors = (%v, %v), want both non-nil", firstErr, secondErr)
+	}
+
+	if firstErr.Error() != secondErr.Error() {
+		t.Fatalf(
+			"ReplaceUnsynced() error text varied across retries: %q vs %q",
+			firstErr,
+			secondErr,
+		)
+	}
+}

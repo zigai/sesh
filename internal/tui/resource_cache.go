@@ -1,13 +1,11 @@
 package tui
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"path/filepath"
 
 	"github.com/samber/oops"
-	"golang.org/x/sys/unix"
 
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/privatefs"
@@ -64,38 +62,9 @@ func writeResourceCache(path string, sample providers.ResourceSample) error {
 			Wrap(err)
 	}
 
-	name := ".resource-" + rand.Text() + ".tmp"
-
-	file, createErr := dir.File(name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL)
-	if createErr != nil {
-		return oops.In("tui").
-			Code("resource_cache_failed").
-			With("operation", "create_temp_file").
-			Wrap(errors.Join(createErr, dir.Close()))
-	}
-
-	_, writeErr := file.Write(data)
-
-	closeErr := file.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
-		return oops.In("tui").
-			Code("resource_cache_failed").
-			With("operation", "save").
-			Wrap(errors.Join(err, dir.Remove(name), dir.Close()))
-	}
-
-	if err := dir.Rename(name, dir, filepath.Base(path)); err != nil {
-		return oops.In("tui").
-			Code("resource_cache_failed").
-			With("operation", "save").
-			Wrap(errors.Join(err, dir.Remove(name), dir.Close()))
-	}
-
-	if err := dir.Close(); err != nil {
-		return oops.In("tui").
-			Code("resource_cache_failed").
-			With("operation", "close_directory").
-			Wrap(err)
+	writeErr := dir.ReplaceUnsynced(filepath.Base(path), data)
+	if err := errors.Join(writeErr, dir.Close()); err != nil {
+		return oops.In("tui").Code("resource_cache_failed").With("operation", "save").Wrap(err)
 	}
 
 	return nil

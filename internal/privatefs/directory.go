@@ -3,6 +3,7 @@
 package privatefs
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -290,6 +291,37 @@ func (d *Dir) RemoveDir(name string) error {
 	return nil
 }
 
+// ReplaceUnsynced writes data to a temporary file inside d and renames it into place without
+// fsyncing, keeping random temporary names out of returned errors so repeated failures deduplicate.
+func (d *Dir) ReplaceUnsynced(name string, data []byte) error {
+	if !validName(name) {
+		return ErrUnsafe
+	}
+
+	temporary := "." + name + "-" + rand.Text() + ".tmp"
+
+	file, err := d.File(temporary, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL)
+	if err != nil {
+		return err
+	}
+
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+
+	if err := errors.Join(
+		stableFileError("write private file", writeErr),
+		stableFileError("close private file", closeErr),
+	); err != nil {
+		return errors.Join(err, d.Remove(temporary))
+	}
+
+	if err := d.Rename(temporary, d, name); err != nil {
+		return errors.Join(err, d.Remove(temporary))
+	}
+
+	return nil
+}
+
 func (d *Dir) names(count int) ([]string, error) {
 	fd, err := unix.Openat(int(d.file.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -377,4 +409,16 @@ func checkMode(file *os.File, directory bool) error {
 	}
 
 	return nil
+}
+
+func stableFileError(step string, err error) error {
+	if err == nil {
+		return nil
+	}
+
+	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
+		return fmt.Errorf("%s: %w", step, pathErr.Err)
+	}
+
+	return fmt.Errorf("%s: %w", step, err)
 }
