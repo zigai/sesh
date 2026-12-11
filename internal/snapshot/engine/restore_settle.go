@@ -8,10 +8,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/integration/process"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/snapshot/store"
 )
 
@@ -113,30 +115,45 @@ func SettleDeadRestores(
 }
 
 func (s OperationStatus) TargetDaemonGone(ctx context.Context) bool {
-	return restoreTargetDaemonGone(ctx, s.Target)
+	gone, err := restoreTargetDaemonGone(ctx, s.Target)
+	if err != nil && ctx.Err() == nil {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "snapshot").
+			Str("operation", "settle_dead_restores").
+			Str("status", "degraded").
+			Str("restore_id", s.OperationID).
+			Func(logging.Cause(err)).
+			Msg("restore target daemon identity unreadable; keeping the restore active")
+	}
+
+	return gone
 }
 
-func restoreTargetDaemonGone(ctx context.Context, target string) bool {
+func restoreTargetDaemonGone(ctx context.Context, target string) (bool, error) {
 	pid, birth, ok := parseRestoreTargetDaemon(target)
 	if !ok {
-		return false
+		return false, nil
 	}
 
 	recorded, err := process.ParseIdentity(birth)
 	if err != nil {
-		return false
+		return false, oops.In("snapshot").
+			With("operation", "parse_restore_target_birth").
+			Wrapf(err, "parse restore target daemon birth")
 	}
 
 	current, err := process.ReadIdentity(ctx, pid)
 	if errors.Is(err, process.ErrProcessVanished) || errors.Is(err, process.ErrProcessZombie) {
-		return true
+		return true, nil
 	}
 
 	if err != nil {
-		return false
+		return false, oops.In("snapshot").
+			With("operation", "read_restore_target_daemon").
+			Wrapf(err, "read restore target daemon identity")
 	}
 
-	return current != recorded
+	return current != recorded, nil
 }
 
 func parseRestoreTargetDaemon(target string) (int, string, bool) {

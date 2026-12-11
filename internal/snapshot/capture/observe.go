@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
 	"golang.org/x/sync/errgroup"
@@ -21,6 +22,7 @@ import (
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/integration/process"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/snapshot/model"
 )
 
@@ -94,6 +96,15 @@ func observe(
 
 	for attempt := range maxCaptureAttempts {
 		if attempt > 0 {
+			zerolog.Ctx(ctx).Debug().
+				Str("component", "snapshot").
+				Str("operation", "observe").
+				Str("reason", "capture_changed").
+				Int("attempt", attempt+1).
+				Int("max_attempts", maxCaptureAttempts).
+				Func(logging.Cause(lastErr)).
+				Msg("tmux changed during capture; retrying")
+
 			select {
 			case <-ctx.Done():
 				return Observation{}, captureError(ctx.Err())

@@ -207,13 +207,12 @@ func TestSnapshotPruneProtectedOverageEmitsOneEngineOwnedJSONOutcome(t *testing.
 	}
 
 	records := bytes.Split(bytes.TrimSpace(logs), []byte("\n"))
-	if len(records) != 3 {
-		t.Fatalf("expected started, engine started, and one engine-owned outcome: %s", logs)
+	if len(records) != 2 {
+		t.Fatalf("expected engine started and one engine-owned outcome: %s", logs)
 	}
 
-	assertRuntimeRecord(t, records[0], "cli", "prune", "info", "started")
-	assertRuntimeRecord(t, records[1], "snapshot", "prune", "info", "started")
-	assertRuntimeRecord(t, records[2], "snapshot", "prune", "warn", "degraded")
+	assertRuntimeRecord(t, records[0], "snapshot", "prune", "info", "started")
+	assertRuntimeRecord(t, records[1], "snapshot", "prune", "warn", "degraded")
 }
 
 func TestSnapshotPruneThinsGenerationsOlderThanADay(t *testing.T) {

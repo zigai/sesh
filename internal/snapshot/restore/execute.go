@@ -11,10 +11,12 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/snapshot/model"
 )
 
@@ -1213,7 +1215,20 @@ func (e *Executor) alignInitialWindow(
 
 	window := links[0].Handle().Window()
 
-	if info, infoErr := window.Info(ctx); infoErr == nil && info.Name != windowName {
+	info, err := window.Info(ctx)
+	if err != nil {
+		zerolog.Ctx(ctx).Debug().
+			Str("component", "snapshot").
+			Str("operation", "align_initial_window").
+			Str("session_id", step.SessionID).
+			Str("window_id", step.InitialWindowID).
+			Func(logging.Cause(err)).
+			Msg("initial window unreadable; keeping its name")
+
+		return nil
+	}
+
+	if info.Name != windowName {
 		if err := window.Rename(ctx, windowName); err != nil {
 			return fmt.Errorf("rename initial window %s: %w", step.InitialWindowID, err)
 		}

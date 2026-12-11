@@ -177,7 +177,7 @@ func logSkippedEnvironment(ctx context.Context, names []string) {
 		return
 	}
 
-	zerolog.Ctx(ctx).Warn().
+	zerolog.Ctx(ctx).Debug().
 		Str("component", "snapshot").
 		Str("operation", "observe_environment").
 		Strs("variables", names).

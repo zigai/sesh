@@ -4,6 +4,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"slices"
@@ -132,7 +133,7 @@ func TestMaintenanceUncertaintyLogsOneTerminalFailure(t *testing.T) {
 
 	ctx := zerolog.New(&logs).WithContext(t.Context())
 
-	err := maintenanceFailure(ctx, "gc", "collection", errors.Join(
+	err := maintenanceFailure(ctx, "gc", "collection", time.Now(), errors.Join(
 		store.ErrUncertain,
 		errPrivateMaintenance,
 	))
@@ -169,7 +170,7 @@ func TestGarbageCollectionQuarantineLogsOnePrivateDegradedOutcome(t *testing.T) 
 			Reason:     store.CollectionReasonQuarantined,
 		}},
 		Bytes: 42,
-	})
+	}, time.Now())
 	if !errors.Is(err, ErrCollectionQuarantined) || len(result.Quarantined) != 1 ||
 		!commandOutcomeWasLogged(err) {
 		t.Fatalf("quarantine identity, receipt or ownership lost: %+v / %v", result, err)
@@ -189,6 +190,55 @@ func TestGarbageCollectionQuarantineLogsOnePrivateDegradedOutcome(t *testing.T) 
 	}
 
 	assertMaintenanceOutcomeFields(t, record)
+
+	quarantined, _ := record["quarantined_generations"].([]any)
+	if record["removed"] != float64(1) || record["bytes"] != float64(42) ||
+		record["quarantined"] != float64(1) || len(quarantined) != 1 {
+		t.Fatalf("quarantine counts = %#v", record)
+	}
+
+	entry, _ := quarantined[0].(map[string]any)
+	if entry["generation"] != "fedcba9876543210fedcba9876543210" ||
+		entry["reason"] != store.CollectionReasonQuarantined {
+		t.Fatalf("quarantined generation = %#v", quarantined[0])
+	}
+}
+
+func TestMaintenanceFailureTreatsOnlyPureCancellationAsCanceled(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		err    error
+		level  string
+		status string
+	}{
+		"canceled": {err: context.Canceled, level: "info", status: "canceled"},
+		"canceled with uncertainty": {
+			err:    errors.Join(store.ErrUncertain, context.Canceled),
+			level:  "error",
+			status: "failed",
+		},
+		"canceled with failure": {
+			err:    errors.Join(context.Canceled, errPrivateMaintenance),
+			level:  "error",
+			status: "failed",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+
+			ctx := zerolog.New(&logs).WithContext(t.Context())
+
+			err := maintenanceFailure(ctx, "prune", "retention", time.Now(), scenario.err)
+			if !errors.Is(err, context.Canceled) || !commandOutcomeWasLogged(err) {
+				t.Fatalf("cancellation identity or ownership lost: %v", err)
+			}
+
+			records := maintenanceLogRecords(t, logs.Bytes())
+			if len(records) != 1 || records[0]["level"] != scenario.level ||
+				records[0]["status"] != scenario.status {
+				t.Fatalf("records = %v, want %s/%s", records, scenario.level, scenario.status)
+			}
+		})
+	}
 }
 
 func assertMaintenanceFailureFields(t *testing.T, record map[string]any) {
@@ -196,7 +246,15 @@ func assertMaintenanceFailureFields(t *testing.T, record map[string]any) {
 
 	for key := range record {
 		switch key {
-		case "level", "component", "operation", "status", "phase", "reason", "message", "error":
+		case "level",
+			"component",
+			"operation",
+			"status",
+			"phase",
+			"reason",
+			"message",
+			"error",
+			"duration_ms":
 		default:
 			t.Fatalf("unexpected uncertainty log field %q", key)
 		}
@@ -208,7 +266,19 @@ func assertMaintenanceOutcomeFields(t *testing.T, record map[string]any) {
 
 	for key := range record {
 		switch key {
-		case "level", "component", "operation", "status", "reason", "message":
+		case "level",
+			"component",
+			"operation",
+			"status",
+			"reason",
+			"message",
+			"removed",
+			"bytes",
+			"deferred",
+			"preserved",
+			"quarantined",
+			"quarantined_generations",
+			"duration_ms":
 		default:
 			t.Fatalf("unexpected maintenance outcome field %q", key)
 		}

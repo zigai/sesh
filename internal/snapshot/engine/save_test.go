@@ -126,8 +126,12 @@ func assertSaveOutcomeRecord(t *testing.T, fields map[string]jsontext.Value, sce
 	t.Helper()
 
 	wantLevel, wantStatus, wantOmitted, wantFloating := `"error"`, `"failed"`, "", ""
-	if scenario == "partial" {
+
+	switch scenario {
+	case "partial":
 		wantLevel, wantStatus, wantOmitted, wantFloating = `"info"`, `"best_effort"`, "1", "0"
+	case "canceled":
+		wantLevel, wantStatus = `"info"`, `"canceled"`
 	}
 
 	if string(fields["level"]) != wantLevel || string(fields["status"]) != wantStatus {
@@ -444,7 +448,11 @@ func TestInterruptedCaptureRecordsFailedAttemptAndKeepsPriorSource(t *testing.T)
 		t.Fatal("lost interrupted capture identity", err)
 	}
 
-	assertSaveRecords(t, output.Bytes(), "capture-failed")
+	assertSaveRecords(t, output.Bytes(), "canceled")
+
+	if !bytes.Contains(output.Bytes(), []byte(`"attempt":"`+result.Attempt+`"`)) {
+		t.Fatalf("outcome record lost the attempt ID: %s", output.Bytes())
+	}
 
 	catalog, err := r.Inspect(t.Context())
 	if err != nil {

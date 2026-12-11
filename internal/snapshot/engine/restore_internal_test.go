@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -219,9 +220,11 @@ func TestRestoreFailureRecordSummarizesVerificationDifferences(t *testing.T) {
 	_ = restoreFailure(ctx, "verify", &verificationError{report: report})
 
 	record := restoreRecord(t, output.Bytes())
+	reasons, _ := record["mismatch_reasons"].([]any)
+	wantReasons := []any{"environment/scope_unreadable", "option/local_option_mismatch"}
+
 	if record["level"] != "error" || record["phase"] != "verify" ||
-		record["mismatches"] != float64(3) ||
-		record["mismatch_reasons"] != "environment/scope_unreadable,option/local_option_mismatch" {
+		record["mismatches"] != float64(3) || !slices.Equal(reasons, wantReasons) {
 		t.Fatalf("verification failure record = %v", record)
 	}
 
@@ -302,5 +305,100 @@ func TestRestoreSuccessRecordCountsProgramOutcomes(t *testing.T) {
 
 	if record["level"] != "warn" || record["status"] != "best_effort" {
 		t.Fatalf("restore success record = %v", record)
+	}
+}
+
+func TestRestoreSuccessRecordLevelFollowsRecoveryGaps(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		result RestoreResult
+		level  string
+	}{
+		"clean best effort": {
+			result: RestoreResult{
+				Status: "best_effort",
+				Panes:  []restore.PaneResult{{PaneID: "p0", Outcome: restore.PaneOutcomeDefaultShell}},
+			},
+			level: "info",
+		},
+		"skipped session": {
+			result: RestoreResult{
+				Status:          "best_effort",
+				SessionsSkipped: []SkippedSession{{ID: "$1", Name: "work", Reason: "collision"}},
+			},
+			level: "warn",
+		},
+		"directory fallback": {
+			result: RestoreResult{
+				Status: "best_effort",
+				Panes: []restore.PaneResult{
+					{PaneID: "p0", Outcome: restore.PaneOutcomeDefaultShell, CWDFallback: true},
+				},
+			},
+			level: "warn",
+		},
+		"partial": {result: RestoreResult{Status: "partial"}, level: "warn"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var output bytes.Buffer
+
+			ctx := context.WithValue(
+				zerolog.New(&output).WithContext(t.Context()),
+				restoreStartedKey{},
+				time.Now(),
+			)
+
+			logRestoreSuccess(ctx, scenario.result)
+
+			var record map[string]any
+			if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &record); err != nil {
+				t.Fatal(err)
+			}
+
+			if record["level"] != scenario.level {
+				t.Fatalf("level = %v, want %s", record["level"], scenario.level)
+			}
+		})
+	}
+}
+
+func TestRestoreFailureRecordTreatsOnlyPureCancellationAsCanceled(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		err    error
+		level  string
+		status string
+	}{
+		"canceled": {
+			err:    oops.In("snapshot.restore").Wrap(context.Canceled),
+			level:  "info",
+			status: "canceled",
+		},
+		"canceled with uncertain effects": {
+			err:    errors.Join(restore.ErrExecutionUncertain, context.Canceled),
+			level:  "error",
+			status: "failed",
+		},
+		"canceled with another failure": {
+			err:    errors.Join(context.Canceled, errPhaseTest),
+			level:  "error",
+			status: "failed",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var output bytes.Buffer
+
+			ctx := context.WithValue(
+				zerolog.New(&output).WithContext(t.Context()),
+				restoreStartedKey{},
+				time.Now(),
+			)
+
+			_ = restoreFailure(ctx, "execute", scenario.err)
+
+			record := restoreRecord(t, output.Bytes())
+			if record["level"] != scenario.level || record["status"] != scenario.status {
+				t.Fatalf("level/status = %v/%v, want %s/%s",
+					record["level"], record["status"], scenario.level, scenario.status)
+			}
+		})
 	}
 }

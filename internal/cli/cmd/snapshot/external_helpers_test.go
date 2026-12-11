@@ -298,7 +298,18 @@ func assertRuntimeLogFields(t *testing.T, record map[string]any) {
 			"restarted_panes",
 			"shell_panes",
 			"unrecovered_panes",
-			"directory_fallback_panes":
+			"directory_fallback_panes",
+			"attempt",
+			"removed",
+			"retained",
+			"protected",
+			"retained_bytes",
+			"protected_bytes",
+			"bytes",
+			"deferred",
+			"preserved",
+			"quarantined",
+			"quarantined_generations":
 		case "verified":
 			if _, ok := record[key].(bool); !ok || record["operation"] != "restore" ||
 				record["component"] != "snapshot" {

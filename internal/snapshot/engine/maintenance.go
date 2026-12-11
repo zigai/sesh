@@ -30,6 +30,8 @@ func Prune(
 	now time.Time,
 	policy store.RetentionPolicy,
 ) (store.RetentionResult, error) {
+	started := time.Now()
+
 	zerolog.Ctx(ctx).Info().
 		Str("component", "snapshot").
 		Str("operation", "prune").
@@ -41,13 +43,14 @@ func Prune(
 			ctx,
 			"prune",
 			"admission",
+			started,
 			ErrRepositoryRequired,
 		)
 	}
 
 	result, err := repository.RetainPolicy(ctx, now, policy)
 	if err != nil {
-		return result, maintenanceFailure(ctx, "prune", "retention", err)
+		return result, maintenanceFailure(ctx, "prune", "retention", started, err)
 	}
 
 	if result.BudgetUnmet {
@@ -56,6 +59,7 @@ func Prune(
 			Str("operation", "prune").
 			Str("status", "degraded").
 			Str("reason", "protected_overage").
+			Func(retentionFields(result, started)).
 			Msg("snapshot prune finished with protected overage")
 
 		return result, &maintenanceError{error: oops.In("snapshot").
@@ -68,6 +72,7 @@ func Prune(
 		Str("component", "snapshot").
 		Str("operation", "prune").
 		Str("status", "ok").
+		Func(retentionFields(result, started)).
 		Msg("snapshot prune finished")
 
 	return result, nil
@@ -78,6 +83,8 @@ func GarbageCollect(
 	repository *store.Repository,
 	budget store.CollectionBudget,
 ) (store.CollectionResult, error) {
+	started := time.Now()
+
 	zerolog.Ctx(ctx).Info().
 		Str("component", "snapshot").
 		Str("operation", "gc").
@@ -89,21 +96,23 @@ func GarbageCollect(
 			ctx,
 			"gc",
 			"admission",
+			started,
 			ErrRepositoryRequired,
 		)
 	}
 
 	result, err := repository.Collect(ctx, budget)
 	if err != nil {
-		return result, maintenanceFailure(ctx, "gc", "collection", err)
+		return result, maintenanceFailure(ctx, "gc", "collection", started, err)
 	}
 
-	return collectionOutcome(ctx, result)
+	return collectionOutcome(ctx, result, started)
 }
 
 func collectionOutcome(
 	ctx context.Context,
 	result store.CollectionResult,
+	started time.Time,
 ) (store.CollectionResult, error) {
 	if len(result.Quarantined) > 0 {
 		zerolog.Ctx(ctx).Warn().
@@ -111,6 +120,8 @@ func collectionOutcome(
 			Str("operation", "gc").
 			Str("status", "degraded").
 			Str("reason", "quarantined").
+			Func(collectionFields(result, started)).
+			Array("quarantined_generations", collectionSkipsArray(result.Quarantined)).
 			Msg("snapshot collection finished with quarantined evidence")
 
 		return result, &maintenanceError{error: oops.In("snapshot").
@@ -123,12 +134,52 @@ func collectionOutcome(
 		Str("component", "snapshot").
 		Str("operation", "gc").
 		Str("status", "ok").
+		Func(collectionFields(result, started)).
 		Msg("snapshot collection finished")
 
 	return result, nil
 }
 
-func maintenanceFailure(ctx context.Context, operation string, phase string, err error) error {
+func retentionFields(result store.RetentionResult, started time.Time) func(*zerolog.Event) {
+	return func(event *zerolog.Event) {
+		event.Int("removed", len(result.Removed)).
+			Int("retained", len(result.Retained)).
+			Int("protected", len(result.Protected)).
+			Int64("retained_bytes", result.RetainedBytes).
+			Int64("protected_bytes", result.ProtectedBytes).
+			Int64("duration_ms", time.Since(started).Milliseconds())
+	}
+}
+
+func collectionFields(result store.CollectionResult, started time.Time) func(*zerolog.Event) {
+	return func(event *zerolog.Event) {
+		event.Int("removed", len(result.Removed)).
+			Int64("bytes", result.Bytes).
+			Int("deferred", len(result.Deferred)).
+			Int("preserved", len(result.Preserved)).
+			Int("quarantined", len(result.Quarantined)).
+			Int64("duration_ms", time.Since(started).Milliseconds())
+	}
+}
+
+func collectionSkipsArray(skips []store.CollectionSkip) *zerolog.Array {
+	array := zerolog.Arr()
+	for _, skip := range skips {
+		array = array.Dict(
+			zerolog.Dict().Str("generation", skip.Generation).Str("reason", skip.Reason),
+		)
+	}
+
+	return array
+}
+
+func maintenanceFailure(
+	ctx context.Context,
+	operation string,
+	phase string,
+	started time.Time,
+	err error,
+) error {
 	reason := "repository_failed"
 
 	switch {
@@ -144,13 +195,20 @@ func maintenanceFailure(ctx context.Context, operation string, phase string, err
 		reason = "repository_conflict"
 	}
 
-	zerolog.Ctx(ctx).Error().
+	level, status, message := zerolog.ErrorLevel, "failed", "snapshot maintenance failed"
+	if reason == "operation_canceled" && onlyCanceled(err) {
+		level, status, message = zerolog.InfoLevel, "canceled", "snapshot maintenance canceled"
+	}
+
+	zerolog.Ctx(ctx).WithLevel(level).
 		Str("component", "snapshot").
 		Str("operation", operation).
-		Str("status", "failed").
+		Str("status", status).
 		Str("phase", phase).
 		Str("reason", reason).
-		Func(logging.Cause(err)).Msg("snapshot maintenance failed")
+		Int64("duration_ms", time.Since(started).Milliseconds()).
+		Func(logging.Cause(err)).
+		Msg(message)
 
 	return &maintenanceError{error: oops.In("snapshot").Code(reason).
 		With("operation", operation, "phase", phase).

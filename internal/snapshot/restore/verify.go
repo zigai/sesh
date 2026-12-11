@@ -9,9 +9,11 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/rs/zerolog"
 	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/snapshot/model"
 )
 
@@ -850,6 +852,14 @@ func verifyScopedState(
 
 	clientVariables, clientErr := clientEnvironmentNames(ctx, server)
 	if clientErr != nil {
+		zerolog.Ctx(ctx).Warn().
+			Str("component", "snapshot").
+			Str("operation", "verify_restore").
+			Str("status", "degraded").
+			Str("phase", "client_environment").
+			Func(logging.Cause(clientErr)).
+			Msg("client environment names unreadable; verifying without client-scoped variables")
+
 		clientVariables = map[string]bool{}
 	}
 

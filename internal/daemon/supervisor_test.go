@@ -255,11 +255,24 @@ func TestSupervisorReportsForcedStopIncomplete(t *testing.T) {
 
 	var record map[string]any
 
-	if bytes.Count(logs.Bytes(), []byte("\n")) != 1 {
-		t.Fatalf("expected one forced-stop warning: %s", logs.String())
+	lines := bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n"))
+	if len(lines) != 3 || bytes.Count(logs.Bytes(), []byte(`"level":"warn"`)) != 1 {
+		t.Fatalf("expected start, stop and one forced-stop warning: %s", logs.String())
 	}
 
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+	for index, operation := range []string{"start", "stop"} {
+		var lifecycle map[string]any
+		if err := json.Unmarshal(lines[index], &lifecycle); err != nil {
+			t.Fatal(err)
+		}
+
+		if lifecycle["level"] != "info" || lifecycle["operation"] != operation ||
+			lifecycle["status"] != "started" {
+			t.Fatalf("incorrect %s lifecycle record: %s", operation, lines[index])
+		}
+	}
+
+	if err := json.Unmarshal(lines[2], &record); err != nil {
 		t.Fatal(err)
 	}
 

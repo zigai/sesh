@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/agents"
 	"github.com/zigai/sesh/internal/integration/process"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/snapshot/apps"
 	"github.com/zigai/sesh/internal/snapshot/model"
 )
@@ -223,6 +225,10 @@ func prepareApplication(
 		return launch, errors.Join(ErrChanged, err)
 	}
 
+	if err != nil {
+		logEditorEnrichmentFailure(ctx, observed.PID, reason, err)
+	}
+
 	if err == nil && reason.Supported() {
 		return enriched, nil
 	}
@@ -233,6 +239,22 @@ func prepareApplication(
 	}
 
 	return prepared, nil
+}
+
+func logEditorEnrichmentFailure(ctx context.Context, pid int, reason apps.Reason, err error) {
+	level := zerolog.WarnLevel
+	if errors.Is(err, apps.ErrEditorEndpointMissing) {
+		level = zerolog.DebugLevel
+	}
+
+	zerolog.Ctx(ctx).WithLevel(level).
+		Str("component", "snapshot").
+		Str("operation", "enrich_editor").
+		Str("status", "degraded").
+		Str("reason", string(reason)).
+		Int("pid", pid).
+		Func(logging.Cause(err)).
+		Msg("editor buffers unavailable; saving the editor without reopened files")
 }
 
 func matchingAgentResume(

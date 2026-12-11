@@ -37,8 +37,11 @@ type PrepareProcess func(ctx context.Context) (Process, error)
 type commandProcess struct{ command *exec.Cmd }
 
 type Supervisor struct {
-	prepare   PrepareProcess
-	stopGrace time.Duration
+	prepare    PrepareProcess
+	stopGrace  time.Duration
+	binary     string
+	socket     string
+	configFile string
 	//exhaustruct:optional
 	mu   sync.Mutex
 	used bool
@@ -103,7 +106,14 @@ func NewSupervisor(prepare PrepareProcess, stopGrace time.Duration) (*Supervisor
 			Wrap(ErrStopGrace)
 	}
 
-	return &Supervisor{prepare: prepare, stopGrace: stopGrace, used: false}, nil
+	return &Supervisor{
+		prepare:    prepare,
+		stopGrace:  stopGrace,
+		binary:     "",
+		socket:     "",
+		configFile: "",
+		used:       false,
+	}, nil
 }
 
 func NewTmuxSupervisor(
@@ -150,7 +160,7 @@ func NewTmuxSupervisor(
 			Wrap(err)
 	}
 
-	return NewSupervisor(func(ctx context.Context) (Process, error) {
+	supervisor, err := NewSupervisor(func(ctx context.Context) (Process, error) {
 		if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
 			return nil, oops.In("daemon").
 				Code("supervisor_failed").
@@ -168,6 +178,13 @@ func NewTmuxSupervisor(
 
 		return &commandProcess{command: command}, nil
 	}, stopGrace)
+	if err != nil {
+		return nil, err
+	}
+
+	supervisor.binary, supervisor.socket, supervisor.configFile = binary, socket, configFile
+
+	return supervisor, nil
 }
 
 func (s *Supervisor) Run(ctx context.Context) error {
@@ -213,6 +230,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			Wrap(errors.Join(ErrStart, err))
 	}
 
+	s.logStarted(ctx, process)
+
 	waited := make(chan error, 1)
 	go func() { waited <- process.Wait() }()
 
@@ -221,6 +240,13 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		return classifyWait(waitErr, false)
 	case <-ctx.Done():
 	}
+
+	zerolog.Ctx(ctx).Info().
+		Str("component", "daemon").
+		Str("operation", "stop").
+		Str("status", "started").
+		Int64("stop_grace_ms", s.stopGrace.Milliseconds()).
+		Msg("stopping foreground tmux server")
 
 	signalErr := process.Signal(syscall.SIGTERM)
 
@@ -254,6 +280,32 @@ func (s *Supervisor) Run(ctx context.Context) error {
 
 		return oops.In("daemon").Code("supervisor_failed").With("operation", "stop").Wrap(err)
 	}
+}
+
+func (s *Supervisor) logStarted(ctx context.Context, process Process) {
+	event := zerolog.Ctx(ctx).Info().
+		Str("component", "daemon").
+		Str("operation", "start").
+		Str("status", "started").
+		Int64("stop_grace_ms", s.stopGrace.Milliseconds())
+
+	if s.binary != "" {
+		event = event.Str("binary", s.binary)
+	}
+
+	if s.socket != "" {
+		event = event.Str("socket", s.socket)
+	}
+
+	if s.configFile != "" {
+		event = event.Str("config_file", s.configFile)
+	}
+
+	if command, ok := process.(*commandProcess); ok && command.command.Process != nil {
+		event = event.Int("pid", command.command.Process.Pid)
+	}
+
+	event.Msg("foreground tmux server started")
 }
 
 func classifyWait(err error, stopped bool) error {

@@ -60,8 +60,9 @@ func newSnapshotPruneCommand() *cobra.Command {
 		Long: "Apply configured snapshot retention to catalog membership.\n\n" +
 			"Generations older than 24 hours are thinned to one per hour.\n\n" +
 			"Pruning removes catalog references and retires generations without deleting physical bytes immediately.",
-		Args: validateSnapshotMaintenanceArgs,
-		RunE: runSnapshotPrune,
+		Args:        validateSnapshotMaintenanceArgs,
+		RunE:        runSnapshotPrune,
+		Annotations: map[string]string{clibase.AnnotationSuccessOwned: "true"},
 	}
 
 	cmd.Flags().String("repository", "", clibase.RepositoryFlagUsage)
@@ -83,8 +84,9 @@ func newSnapshotGCCommand() *cobra.Command {
 		Long: "Physically collect retired snapshot generation bytes.\n\n" +
 			"Physical collection requires explicit bounded budgets, acquires the physical collection lock, " +
 			"and preserves quarantined or protected evidence.",
-		Args: validateSnapshotMaintenanceArgs,
-		RunE: runSnapshotGC,
+		Args:        validateSnapshotMaintenanceArgs,
+		RunE:        runSnapshotGC,
+		Annotations: map[string]string{clibase.AnnotationSuccessOwned: "true"},
 	}
 
 	cmd.Flags().String("repository", "", clibase.RepositoryFlagUsage)

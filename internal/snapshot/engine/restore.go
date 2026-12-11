@@ -1089,7 +1089,10 @@ func joinPhaseIdentityFailure(phaseErr error, identityErr error, effectsPossible
 }
 
 func releaseWindowSizes(ctx context.Context, server *gotmux.Server, windowIDs []string) {
-	if err := restore.ReleaseWindowSizes(ctx, server, windowIDs); err != nil {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalCleanupTimeout)
+	defer cancel()
+
+	if err := restore.ReleaseWindowSizes(releaseCtx, server, windowIDs); err != nil {
 		zerolog.Ctx(ctx).Warn().
 			Str("component", "snapshot").
 			Str("operation", "restore").
@@ -1479,12 +1482,14 @@ func operationStatus(op store.Operation) OperationStatus {
 }
 
 func logRestoreSuccess(ctx context.Context, result RestoreResult) {
-	level := zerolog.InfoLevel
-	if result.Status != "complete" {
-		level = zerolog.WarnLevel
-	}
-
 	outcomes := tallyRestoredPanes(result.Panes)
+
+	level := zerolog.WarnLevel
+	if result.Status == "complete" ||
+		(result.Status == "best_effort" && len(result.SessionsSkipped) == 0 &&
+			outcomes.unrecovered == 0 && outcomes.directoryFallback == 0) {
+		level = zerolog.InfoLevel
+	}
 
 	event := zerolog.Ctx(ctx).WithLevel(level).
 		Str("component", "snapshot").
@@ -1557,10 +1562,15 @@ func restoreDuration(ctx context.Context) int64 {
 func restoreFailure(ctx context.Context, phase string, err error) error {
 	code, reason := classifyRestoreFailure(err)
 
-	event := zerolog.Ctx(ctx).Error().
+	level, status, message := zerolog.ErrorLevel, "failed", "snapshot restore failed"
+	if code == "operation_canceled" && onlyCanceled(err) {
+		level, status, message = zerolog.InfoLevel, "canceled", "snapshot restore canceled"
+	}
+
+	event := zerolog.Ctx(ctx).WithLevel(level).
 		Str("component", "snapshot").
 		Str("operation", "restore").
-		Str("status", "failed").
+		Str("status", status).
 		Str("phase", phase).
 		Str("reason", reason).
 		Int64("duration_ms", restoreDuration(ctx)).
@@ -1568,7 +1578,7 @@ func restoreFailure(ctx context.Context, phase string, err error) error {
 
 	if verification, ok := errors.AsType[*verificationError](err); ok {
 		event = event.Int("mismatches", len(verification.report.Mismatches)).
-			Str("mismatch_reasons", mismatchReasons(verification.report.Mismatches))
+			Strs("mismatch_reasons", mismatchReasons(verification.report.Mismatches))
 	}
 
 	if step, ok := errorstep.Owned(err, "snapshot.restore"); ok {
@@ -1578,7 +1588,7 @@ func restoreFailure(ctx context.Context, phase string, err error) error {
 		}
 	}
 
-	event.Msg("snapshot restore failed")
+	event.Msg(message)
 
 	return &restoreOutcomeError{error: oops.In("snapshot").
 		Code(code).
@@ -1595,7 +1605,7 @@ func agentStyleOwnership() restore.Ownership {
 	return restore.Ownership{TrackerMarker: marker, TrackerOptions: options}
 }
 
-func mismatchReasons(mismatches []restore.VerificationMismatch) string {
+func mismatchReasons(mismatches []restore.VerificationMismatch) []string {
 	reasons := make([]string, 0, len(mismatches))
 	for _, mismatch := range mismatches {
 		reasons = append(reasons, mismatch.Domain+"/"+mismatch.Reason)
@@ -1603,7 +1613,7 @@ func mismatchReasons(mismatches []restore.VerificationMismatch) string {
 
 	slices.Sort(reasons)
 
-	return strings.Join(slices.Compact(reasons), ",")
+	return slices.Compact(reasons)
 }
 
 func classifyRestoreFailure(err error) (string, string) {

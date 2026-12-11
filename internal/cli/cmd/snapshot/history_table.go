@@ -7,9 +7,11 @@ import (
 	"time"
 
 	prettytable "github.com/jedib0t/go-pretty/v6/table"
+	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 
 	"github.com/zigai/sesh/internal/cli/clibase"
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/snapshot/store"
 )
 
@@ -60,7 +62,16 @@ func loadHistoryEntries(
 		}
 
 		if entry.saved {
-			if manifest, err := repo.Read(ctx, attempt.ID); err == nil {
+			manifest, err := repo.Read(ctx, attempt.ID)
+			if err != nil {
+				zerolog.Ctx(ctx).Warn().
+					Str("component", "snapshot").
+					Str("operation", "read_history_generation").
+					Str("status", "degraded").
+					Str("generation", attempt.ID).
+					Func(logging.Cause(err)).
+					Msg("snapshot generation unreadable; history row omits its time and sessions")
+			} else {
 				entry.savedAt = time.Unix(0, manifest.Finished)
 				entry.sessions = len(manifest.Sessions)
 			}

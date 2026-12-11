@@ -154,6 +154,8 @@ func saveObservation(
 	attempt, err := repository.Begin(ctx)
 	result.Attempt = attempt.ID
 
+	ctx = withLoggedID(ctx, "attempt", attempt.ID)
+
 	if err != nil {
 		closeErr := lease.Close()
 		return result, saveFailure(ctx, "register", started, errors.Join(err, closeErr))
@@ -184,6 +186,8 @@ func saveObservation(
 		}
 
 		closeErr := release()
+
+		ctx = withLoggedID(ctx, "generation", generation.ID)
 
 		return result, saveFailure(ctx, "commit", started, errors.Join(err, failErr, closeErr))
 	}
@@ -345,15 +349,12 @@ func saveFailure(ctx context.Context, phase string, started time.Time, err error
 		reason = "process_observation_failed"
 	}
 
-	level := zerolog.ErrorLevel
-	if reason == "capture_changed" {
-		level = zerolog.WarnLevel
-	}
+	level, status, message := saveFailureSeverity(reason, err)
 
 	event := zerolog.Ctx(ctx).WithLevel(level).
 		Str("component", "snapshot").
 		Str("operation", "save").
-		Str("status", "failed").
+		Str("status", status).
 		Str("phase", phase).
 		Str("reason", reason).
 		Int64("duration_ms", time.Since(started).Milliseconds()).
@@ -363,11 +364,30 @@ func saveFailure(ctx context.Context, phase string, started time.Time, err error
 		event = event.Str("process_code", code)
 	}
 
-	event.Msg("snapshot save failed")
+	event.Msg(message)
 
 	return &saveOutcomeError{error: oops.In("snapshot").Code(reason).
 		With("operation", "save", "phase", phase).
 		Wrapf(err, "save snapshot observation")}
+}
+
+func saveFailureSeverity(reason string, err error) (zerolog.Level, string, string) {
+	switch {
+	case reason == "capture_changed":
+		return zerolog.WarnLevel, "failed", "snapshot save failed"
+	case reason == "operation_canceled" && onlyCanceled(err):
+		return zerolog.InfoLevel, "canceled", "snapshot save canceled"
+	default:
+		return zerolog.ErrorLevel, "failed", "snapshot save failed"
+	}
+}
+
+func withLoggedID(ctx context.Context, key string, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+
+	return zerolog.Ctx(ctx).With().Str(key, id).Logger().WithContext(ctx)
 }
 
 func processFailureCode(err error) string {
