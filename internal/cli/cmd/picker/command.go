@@ -128,6 +128,8 @@ type transcriptNameCache struct {
 	//exhaustruct:optional
 	mu    sync.Mutex
 	cache map[string]sessionNameState
+	//exhaustruct:optional
+	saveEpisode logging.Episode
 }
 
 type sessionNameState struct {
@@ -1631,9 +1633,21 @@ func (r *transcriptNameCache) annotateInventory(
 		return
 	}
 
-	if err := saveSessionNames(storePath, r.cache); err != nil {
+	err := saveSessionNames(storePath, r.cache)
+	if !r.saveEpisode.Observe(err) {
+		return
+	}
+
+	if err != nil {
 		zerolog.Ctx(ctx).Warn().Str("component", "picker").
 			Str("operation", "save_session_names").Str("status", "degraded").
+			Str("reason", "save_failed").
 			Func(logging.Cause(err)).Msg("session names were not stored")
+
+		return
 	}
+
+	zerolog.Ctx(ctx).Info().Str("component", "picker").
+		Str("operation", "save_session_names").Str("status", "recovered").
+		Msg("session names are stored again")
 }

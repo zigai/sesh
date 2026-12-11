@@ -1359,6 +1359,8 @@ func readIPCControlFrames(
 ) {
 	defer cancel()
 
+	var resizeEpisode logging.Episode
+
 	for {
 		kind, payload, err := pickeripc.ReadFrame(conn)
 		if err != nil {
@@ -1376,11 +1378,15 @@ func readIPCControlFrames(
 
 		w, h, err := pickeripc.DecodeResize(payload)
 		if err != nil {
-			logPickerDegraded(ctx, "read_picker_frame", "invalid_resize",
-				"picker daemon ignored an invalid resize frame", err)
+			if resizeEpisode.Observe(err) {
+				logPickerDegraded(ctx, "read_picker_frame", "invalid_resize",
+					"picker daemon ignored an invalid resize frame", err)
+			}
 
 			continue
 		}
+
+		resizeEpisode.Observe(nil)
 
 		if w > 0 && h > 0 {
 			coalesceResize(resizes, tea.WindowSizeMsg{Width: int(w), Height: int(h)})

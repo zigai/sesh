@@ -5,6 +5,7 @@ package picker
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -106,23 +107,50 @@ func saveSessionNames(path string, cache map[string]sessionNameState) error {
 		return err
 	}
 
-	file, err := os.CreateTemp(filepath.Dir(path), sessionNamesFile+".*")
+	return writeAtomicTempFile(path, sessionNamesFile+".*", encoded)
+}
+
+func writeAtomicTempFile(path string, pattern string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), pattern)
 	if err != nil {
+		return stableTempFileError("create temp file", err)
+	}
+
+	tempPath := file.Name()
+
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+
+	if err := errors.Join(
+		stableTempFileError("write temp file", writeErr),
+		stableTempFileError("close temp file", closeErr),
+	); err != nil {
+		_ = os.Remove(tempPath)
+
 		return err
 	}
 
-	_, writeErr := file.Write(encoded)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		_ = os.Remove(file.Name())
+	if err := os.Rename(tempPath, path); err != nil {
+		_ = os.Remove(tempPath)
 
-		return err
-	}
-
-	if err := os.Rename(file.Name(), path); err != nil {
-		_ = os.Remove(file.Name())
-
-		return err
+		return stableTempFileError("rename temp file", err)
 	}
 
 	return nil
+}
+
+func stableTempFileError(step string, err error) error {
+	if err == nil {
+		return nil
+	}
+
+	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
+		return fmt.Errorf("%s: %w", step, pathErr.Err)
+	}
+
+	if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
+		return fmt.Errorf("%s: %w", step, linkErr.Err)
+	}
+
+	return fmt.Errorf("%s: %w", step, err)
 }

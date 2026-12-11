@@ -270,12 +270,22 @@ func (c *titleCache) persist(ctx context.Context) {
 	changed := c.saveEpisode.Observe(err)
 	c.episodeMu.Unlock()
 
-	if changed && err != nil {
+	if !changed {
+		return
+	}
+
+	if err != nil {
 		zerolog.Ctx(ctx).Warn().Str("component", "picker").
 			Str("operation", "save_session_titles").Str("status", "degraded").
 			Str("reason", "save_failed").
 			Func(logging.Cause(err)).Msg("session titles were not stored")
+
+		return
 	}
+
+	zerolog.Ctx(ctx).Info().Str("component", "picker").
+		Str("operation", "save_session_titles").Str("status", "recovered").
+		Msg("session titles are stored again")
 }
 
 func (c *titleCache) observeReads(ctx context.Context, err error) {
@@ -446,25 +456,7 @@ func saveSessionTitles(path string, cache map[string]titleState) error {
 		return err
 	}
 
-	file, err := os.CreateTemp(filepath.Dir(path), sessionTitlesFile+".*")
-	if err != nil {
-		return err
-	}
-
-	_, writeErr := file.Write(encoded)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		_ = os.Remove(file.Name())
-
-		return err
-	}
-
-	if err := os.Rename(file.Name(), path); err != nil {
-		_ = os.Remove(file.Name())
-
-		return err
-	}
-
-	return nil
+	return writeAtomicTempFile(path, sessionTitlesFile+".*", encoded)
 }
 
 func titleLookupSession(agent agents.AgentSession) (aht.Session, bool) {
