@@ -63,11 +63,121 @@ type storedSessionTitle struct {
 	Stamp sessionNameStamp `json:"stamp"`
 }
 
-func (c *titleCache) annotate(
-	ctx context.Context,
+func (c *titleCache) applyCached(
 	observed []agents.AgentSession,
 	summaries []session.AgentSummary,
 ) {
+	lookups, registryIDs := titleLookups(observed)
+	if len(lookups) == 0 {
+		return
+	}
+
+	c.restore()
+
+	titles := make([]string, len(lookups))
+
+	c.mu.Lock()
+	for i, lookup := range lookups {
+		if lookup.Harness == aht.HarnessCodex {
+			if entry, ok := c.codexCache[lookup.SessionID]; ok {
+				titles[i] = entry.title
+			}
+
+			continue
+		}
+
+		if cached, ok := c.cache[titleCacheKey(lookup)]; ok {
+			titles[i] = cached.title
+		}
+	}
+	c.mu.Unlock()
+
+	applyResolvedTitles(summaries, registryIDs, titles)
+}
+
+func (c *titleCache) refresh(ctx context.Context, observed []agents.AgentSession) bool {
+	lookups, _ := titleLookups(observed)
+	if len(lookups) == 0 {
+		return false
+	}
+
+	c.restore()
+
+	previousTitles := c.snapshotTitles(lookups)
+	titles := make([]string, len(lookups))
+	changed := make([]bool, len(lookups))
+	failures := make([]error, len(lookups))
+	codexIndexes, codexLookups := c.splitCodexLookups(lookups, titles, time.Now())
+
+	var (
+		readers  errgroup.Group
+		codexErr error
+	)
+
+	readers.SetLimit(runtime.GOMAXPROCS(0))
+
+	if len(codexLookups) > 0 {
+		readers.Go(func() error {
+			codexErr = c.fetchCodexTitles(ctx, codexLookups, codexIndexes, titles)
+
+			return nil
+		})
+	}
+
+	for i := range lookups {
+		if lookups[i].Harness == aht.HarnessCodex {
+			continue
+		}
+
+		readers.Go(func() error {
+			titles[i], changed[i], failures[i] = c.title(ctx, lookups[i])
+
+			return nil
+		})
+	}
+
+	_ = readers.Wait()
+
+	c.observeReads(ctx, errors.Join(codexErr, errors.Join(failures...)))
+
+	if c.retain(lookups) || slices.Contains(changed, true) {
+		c.persist(ctx)
+	}
+
+	afterTitles := c.snapshotTitles(lookups)
+	for i, title := range afterTitles {
+		if strings.TrimSpace(title) != strings.TrimSpace(previousTitles[i]) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (c *titleCache) snapshotTitles(lookups []aht.Session) []string {
+	titles := make([]string, len(lookups))
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for i, lookup := range lookups {
+		if lookup.Harness == aht.HarnessCodex {
+			if entry, ok := c.codexCache[lookup.SessionID]; ok {
+				titles[i] = entry.title
+			}
+
+			continue
+		}
+
+		if cached, ok := c.cache[titleCacheKey(lookup)]; ok {
+			titles[i] = cached.title
+		}
+	}
+
+	return titles
+}
+
+func titleLookups(observed []agents.AgentSession) ([]aht.Session, []string) {
 	lookups := make([]aht.Session, 0, len(observed))
 	registryIDs := make([]string, 0, len(observed))
 
@@ -81,6 +191,15 @@ func (c *titleCache) annotate(
 		registryIDs = append(registryIDs, agent.ID)
 	}
 
+	return lookups, registryIDs
+}
+
+func (c *titleCache) annotate(
+	ctx context.Context,
+	observed []agents.AgentSession,
+	summaries []session.AgentSummary,
+) {
+	lookups, registryIDs := titleLookups(observed)
 	if len(lookups) == 0 {
 		return
 	}

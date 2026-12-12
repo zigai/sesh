@@ -4,17 +4,21 @@ package picker
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/zigai/aht/v2/pkg/aht"
 	"github.com/zigai/aht/v2/pkg/registry"
 
 	"github.com/zigai/sesh/internal/agents"
+	"github.com/zigai/sesh/internal/app"
+	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
 )
 
@@ -144,5 +148,93 @@ func TestTranscriptNameCacheDeduplicatesSaveFailures(t *testing.T) {
 
 	if len(statuses) != 2 || statuses[0] != "degraded" || statuses[1] != "recovered" {
 		t.Fatalf("save_session_names statuses = %v, want [degraded recovered]", statuses)
+	}
+}
+
+func TestDaemonTitleRefresherPublishesUpdatesWithoutBlockingFirstFrame(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+
+	transcript := filepath.Join(t.TempDir(), "omp.jsonl")
+
+	initial := `{"type":"title","title":"Initial title"}` + "\n" +
+		`{"type":"session","id":"omp-1"}` + "\n"
+	if err := os.WriteFile(transcript, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	observed := []agents.AgentSession{{
+		ID:               "omp-reg",
+		Harness:          string(aht.HarnessOmp),
+		HarnessSessionID: "omp-1",
+		SessionPath:      transcript,
+		SessionID:        "$1",
+		SessionName:      "work",
+		PaneID:           "%1",
+	}}
+
+	cache := newDaemonCache(app.Workspace{Config: config.DefaultConfig()}, "", true, nil)
+
+	refresherCtx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		cache.runTitleRefresher(refresherCtx)
+	}()
+
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	updates, unsubscribe := cache.subscribeAgents()
+	defer unsubscribe()
+
+	// Seed agent state, which kicks off an async title refresh.
+	cache.setAgentsWithRev(5, observed)
+
+	first := <-updates
+	if first.revision != 5 {
+		t.Fatalf("initial revision = %d, want 5", first.revision)
+	}
+
+	var refreshed agentWatchEvent
+	select {
+	case refreshed = <-updates:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async title refresh broadcast")
+	}
+
+	if refreshed.revision <= first.revision {
+		t.Fatalf("refreshed revision = %d, want > %d", refreshed.revision, first.revision)
+	}
+
+	summaries := agentSummaries(refreshed.observed)
+	cache.titles.applyCached(refreshed.observed, summaries)
+
+	if got := summaries[0].Agents[0].HarnessSession; got != "Initial title" {
+		t.Fatalf("cached title after refresh = %q, want %q", got, "Initial title")
+	}
+
+	// Updating the transcript with the same title must not broadcast a redundant revision.
+	if err := os.WriteFile(
+		transcript,
+		[]byte(
+			`{"type":"title","title":"Initial title"}`+"\n"+
+				`{"type":"session","id":"omp-1"}`+"\n"+
+				`{"type":"message","text":"more output"}`+"\n",
+		),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	cache.requestTitleRefresh()
+
+	select {
+	case extra := <-updates:
+		t.Fatalf("unexpected broadcast for unchanged title: rev=%d", extra.revision)
+	case <-time.After(150 * time.Millisecond):
 	}
 }

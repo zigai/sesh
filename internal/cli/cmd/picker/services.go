@@ -425,6 +425,10 @@ func (s *services) LoadAgentSummaries(ctx context.Context) (tui.AgentSnapshot, e
 	snapshot := s.agentSnapshot(ctx, observed)
 	snapshot.Timing.List = listed
 
+	if s.daemonCache != nil && len(observed) > 0 {
+		s.daemonCache.requestTitleRefresh()
+	}
+
 	return snapshot, nil
 }
 
@@ -1023,7 +1027,11 @@ func (s *services) agentSnapshot(
 	timing.Names = time.Since(namesStarted)
 	titlesStarted := time.Now()
 
-	titlesCache.annotate(ctx, observed, summaries)
+	if s.daemonCache != nil {
+		titlesCache.applyCached(observed, summaries)
+	} else {
+		titlesCache.annotate(ctx, observed, summaries)
+	}
 
 	timing.Titles = time.Since(titlesStarted)
 

@@ -283,6 +283,9 @@ func (d *pickerDaemon) serve(ctx context.Context) error {
 	d.wg.Go(func() {
 		d.cache.watchAgents(watchCtx)
 	})
+	d.wg.Go(func() {
+		d.cache.runTitleRefresher(watchCtx)
+	})
 
 	go func() {
 		<-ctx.Done()

@@ -88,6 +88,7 @@ type daemonCache struct {
 
 	sessionNames transcriptNameCache
 	titles       titleCache
+	titleRefresh chan struct{}
 	gitCache     *tui.GitMetadataCache
 
 	//exhaustruct:optional
@@ -130,6 +131,7 @@ func newDaemonCache(
 		nextAgentSub: 0,
 		sessionNames: transcriptNameCache{restored: false, cache: nil},
 		titles:       titleCache{restored: false, cache: nil, inflight: singleflightGroup()},
+		titleRefresh: make(chan struct{}, 1),
 		gitCache:     tui.NewGitMetadataCache(daemonGitCacheTTL),
 		panes:        nil,
 		panesAt:      time.Time{},
@@ -156,6 +158,8 @@ func (c *daemonCache) warm(ctx context.Context) {
 	_, err = c.loadInbox(ctx)
 	logWarmFailure(ctx, "inbox", err)
 
+	c.titles.restore()
+
 	if c.agentStore != nil {
 		observed, err := agents.LoadLiveAgents(ctx, c.agentStore)
 		if err != nil {
@@ -164,6 +168,51 @@ func (c *daemonCache) warm(ctx context.Context) {
 			c.setAgents(observed)
 		}
 	}
+}
+
+func (c *daemonCache) runTitleRefresher(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.titleRefresh:
+		}
+
+		observed, ok := c.cachedAgents()
+		if !ok || len(observed) == 0 {
+			continue
+		}
+
+		if c.titles.refresh(ctx, observed) {
+			c.broadcastCurrentAgents()
+		}
+	}
+}
+
+func (c *daemonCache) requestTitleRefresh() {
+	if c == nil || c.titleRefresh == nil {
+		return
+	}
+
+	select {
+	case c.titleRefresh <- struct{}{}:
+	default:
+	}
+}
+
+func (c *daemonCache) broadcastCurrentAgents() {
+	c.agentsMu.Lock()
+	if !c.agentsLoaded {
+		c.agentsMu.Unlock()
+
+		return
+	}
+
+	c.liveRev++
+	event := agentWatchEvent{revision: c.liveRev, observed: c.liveAgents}
+	c.agentsMu.Unlock()
+
+	c.broadcastAgents(event)
 }
 
 func (c *daemonCache) watchAgents(ctx context.Context) {
@@ -229,25 +278,27 @@ func (c *daemonCache) setAgentsWithRev(revision uint64, observed []agents.AgentS
 	c.agentsMu.Lock()
 
 	unchanged := c.agentsLoaded && slices.EqualFunc(c.liveAgents, observed, sameObservedAgent)
-	if revision > 0 {
-		c.liveRev = revision
-	} else {
-		c.liveRev++
-		revision = c.liveRev
-	}
-
 	if unchanged {
 		c.agentsMu.Unlock()
 
 		return
 	}
 
+	if revision > c.liveRev {
+		c.liveRev = revision
+	} else {
+		c.liveRev++
+	}
+
+	nextRev := c.liveRev
+
 	cloned := slices.Clone(observed)
 	c.liveAgents = cloned
 	c.agentsLoaded = true
 	c.agentsMu.Unlock()
 
-	c.broadcastAgents(agentWatchEvent{revision: revision, observed: cloned})
+	c.requestTitleRefresh()
+	c.broadcastAgents(agentWatchEvent{revision: nextRev, observed: cloned})
 }
 
 func sameObservedAgent(a agents.AgentSession, b agents.AgentSession) bool {
