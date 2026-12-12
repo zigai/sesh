@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,6 +47,8 @@ const (
 		ansi.SetModeTextCursorEnable
 )
 
+var uvPopupRendererPool sync.Pool
+
 type uvRunOptions struct {
 	Input   *os.File
 	Output  *os.File
@@ -58,8 +61,10 @@ type uvRunOptions struct {
 
 type uvPopupRenderer struct {
 	output         io.Writer
+	termName       string
 	scr            *uv.TerminalRenderer
 	scrBuf         bytes.Buffer
+	frameBuf       bytes.Buffer
 	cellBuf        uv.ScreenBuffer
 	width          int
 	height         int
@@ -69,6 +74,7 @@ type uvPopupRenderer struct {
 	lastFlush      time.Time
 	dirty          bool
 	pendingView    tea.View
+	onPaint        func(time.Time)
 }
 
 type uvSession struct {
@@ -91,6 +97,7 @@ func runUVPopup(
 	width, height := resolveUVSize(opts)
 	model.SetSize(width, height)
 	model.SetTerminal(opts.Output)
+	model.SetDeferFirstFrameLog(true)
 	model.SetExecRunner(func(cmd *exec.Cmd, callback func(error) tea.Msg) tea.Cmd {
 		return func() tea.Msg {
 			return tui.ExecRequestMsg{Cmd: cmd, Callback: callback}
@@ -115,7 +122,18 @@ func runUVPopup(
 	}
 	defer sess.restoreRaw()
 
-	sess.renderer = newUVPopupRenderer(opts.Output, opts.Env, opts.Profile, width, height)
+	sess.renderer = acquireUVPopupRenderer(
+		opts.Output,
+		opts.Env,
+		opts.Profile,
+		width,
+		height,
+		//nolint:contextcheck // Model.RecordFirstFramePainted logs with the model's lifecycle context.
+		func(paintedAt time.Time) {
+			sess.model.RecordFirstFramePainted(paintedAt)
+		},
+	)
+	defer sess.cleanup()
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
@@ -140,7 +158,6 @@ func runUVPopup(
 
 	sess.flushTimer.Stop()
 	defer sess.flushTimer.Stop()
-	defer sess.cleanup()
 
 	return sess.run(ctx, runCtx)
 }
@@ -148,9 +165,14 @@ func runUVPopup(
 func (s *uvSession) cleanup() {
 	if s.stopInput != nil {
 		s.stopInput()
+		s.stopInput = nil
 	}
 
-	s.renderer.close()
+	if s.renderer != nil {
+		s.renderer.close()
+		s.renderer.release()
+		s.renderer = nil
+	}
 }
 
 func (s *uvSession) restoreRaw() {
@@ -190,8 +212,14 @@ func (s *uvSession) loop(ctx context.Context, runCtx context.Context) (err error
 	//nolint:contextcheck // Bubble Tea Model.Init carries lifecycle context on the model.
 	s.dispatchCmd(runCtx, s.model.Init())
 
-	if err := s.renderer.render(s.model.View(), s.flushTimer); err != nil {
+	if err := s.renderer.enter(); err != nil {
 		return wrapPickerProgramError(err)
+	}
+
+	if view := s.model.View(); len(view.Content) > 1 {
+		if err := s.renderer.render(view, s.flushTimer); err != nil {
+			return wrapPickerProgramError(err)
+		}
 	}
 
 	for {
@@ -317,19 +345,38 @@ func filterUVInputError(err error) error {
 	return wrapPickerProgramError(err)
 }
 
+func acquireUVPopupRenderer(
+	output io.Writer,
+	env []string,
+	profile colorprofile.Profile,
+	width int,
+	height int,
+	onPaint func(time.Time),
+) *uvPopupRenderer {
+	if pooled, ok := uvPopupRendererPool.Get().(*uvPopupRenderer); ok && pooled != nil {
+		pooled.reset(output, env, profile, width, height, onPaint)
+		return pooled
+	}
+
+	return newUVPopupRenderer(output, env, profile, width, height, onPaint)
+}
+
 func newUVPopupRenderer(
 	output io.Writer,
 	env []string,
 	profile colorprofile.Profile,
 	width int,
 	height int,
+	onPaint func(time.Time),
 ) *uvPopupRenderer {
 	var emptyView tea.View
 
 	r := &uvPopupRenderer{
 		output:         output,
+		termName:       envLookup(env, "TERM"),
 		scr:            nil,
 		scrBuf:         bytes.Buffer{},
+		frameBuf:       bytes.Buffer{},
 		cellBuf:        uv.NewScreenBuffer(width, height),
 		width:          width,
 		height:         height,
@@ -339,6 +386,7 @@ func newUVPopupRenderer(
 		lastFlush:      time.Time{},
 		dirty:          false,
 		pendingView:    emptyView,
+		onPaint:        onPaint,
 	}
 	r.scr = uv.NewTerminalRenderer(&r.scrBuf, env)
 	r.scr.SetColorProfile(profile)
@@ -346,6 +394,69 @@ func newUVPopupRenderer(
 	r.scr.SetFullscreen(true)
 
 	return r
+}
+
+func (r *uvPopupRenderer) reset(
+	output io.Writer,
+	env []string,
+	profile colorprofile.Profile,
+	width int,
+	height int,
+	onPaint func(time.Time),
+) {
+	var emptyView tea.View
+
+	termName := envLookup(env, "TERM")
+
+	r.output = output
+	r.scrBuf.Reset()
+	r.frameBuf.Reset()
+	r.entered = false
+	r.paintedContent = false
+	r.lastContent = ""
+	r.lastFlush = time.Time{}
+	r.dirty = false
+	r.pendingView = emptyView
+	r.onPaint = onPaint
+	r.cellBuf.Touched = nil
+
+	if r.width != width || r.height != height {
+		r.width = width
+		r.height = height
+		r.cellBuf.Resize(width, height)
+	}
+
+	if r.scr == nil || r.termName != termName {
+		r.termName = termName
+		r.scr = uv.NewTerminalRenderer(&r.scrBuf, env)
+	} else {
+		r.scr.Resize(width, height)
+		r.scr.Erase()
+	}
+
+	r.scr.SetColorProfile(profile)
+	r.scr.SetRelativeCursor(false)
+	r.scr.SetFullscreen(true)
+}
+
+func (r *uvPopupRenderer) release() {
+	if r == nil || r.scr == nil || r.scr.Buffered() > 0 {
+		return
+	}
+
+	var emptyView tea.View
+
+	r.output = nil
+	r.onPaint = nil
+	r.lastContent = ""
+	r.lastFlush = time.Time{}
+	r.dirty = false
+	r.entered = false
+	r.paintedContent = false
+	r.pendingView = emptyView
+	r.scrBuf.Reset()
+	r.frameBuf.Reset()
+	uvPopupRendererPool.Put(r)
 }
 
 func (r *uvPopupRenderer) resize(width int, height int) {
@@ -360,11 +471,26 @@ func (r *uvPopupRenderer) resize(width int, height int) {
 	r.cellBuf.Resize(width, height)
 }
 
+func (r *uvPopupRenderer) enter() error {
+	if r.entered {
+		return nil
+	}
+
+	r.entered = true
+	_, err := io.WriteString(r.output, uvEnterPopupSeq)
+
+	return err
+}
+
 func (r *uvPopupRenderer) render(view tea.View, flushTimer *time.Timer) error {
+	isRealContent := len(view.Content) > 1
+	if !r.paintedContent && !isRealContent {
+		return nil
+	}
+
 	r.pendingView = view
 	r.dirty = true
 
-	isRealContent := len(view.Content) > 1
 	firstContent := !r.paintedContent && isRealContent
 
 	if !r.entered || firstContent || time.Since(r.lastFlush) >= uvFrameInterval {
@@ -415,36 +541,42 @@ func (r *uvPopupRenderer) flushDirty() error {
 	}
 
 	r.lastContent = view.Content
+	now := time.Now()
+
 	if len(view.Content) > 1 {
 		r.paintedContent = true
+
+		if r.onPaint != nil {
+			r.onPaint(now)
+		}
 	}
 
-	r.lastFlush = time.Now()
+	r.lastFlush = now
 
 	return nil
 }
 
 func (r *uvPopupRenderer) writeFrame() error {
-	var out bytes.Buffer
+	r.frameBuf.Reset()
 
 	if !r.entered {
-		out.WriteString(uvEnterPopupSeq)
+		r.frameBuf.WriteString(uvEnterPopupSeq)
 
 		r.entered = true
 	}
 
 	if r.scrBuf.Len() > 0 {
-		out.WriteString(ansi.SetModeSynchronizedOutput)
-		out.Write(r.scrBuf.Bytes())
-		out.WriteString(ansi.ResetModeSynchronizedOutput)
+		r.frameBuf.WriteString(ansi.SetModeSynchronizedOutput)
+		r.frameBuf.Write(r.scrBuf.Bytes())
+		r.frameBuf.WriteString(ansi.ResetModeSynchronizedOutput)
 		r.scrBuf.Reset()
 	}
 
-	if out.Len() == 0 {
+	if r.frameBuf.Len() == 0 {
 		return nil
 	}
 
-	_, err := r.output.Write(out.Bytes())
+	_, err := r.output.Write(r.frameBuf.Bytes())
 
 	return err
 }

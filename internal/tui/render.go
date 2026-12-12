@@ -271,7 +271,7 @@ func (m *Model) contentHeight() int {
 }
 
 func (m *Model) insetPopupContent(content string) string {
-	if m.mode != modePopup {
+	if m.mode != modePopup || popupViewportInset == 0 {
 		return content
 	}
 
@@ -523,12 +523,18 @@ func (m *Model) writeListRowContent(
 		return
 	}
 
+	agent := row.Agents[listRow.agentIndex]
+	if cells := layout.agentRows.cellsFor(listRow.sessionIndex, listRow.agentIndex); cells != nil {
+		m.writePlannedAgentCells(out, layout, styles, row, agent, cells, selected)
+		return
+	}
+
 	m.writeFormattedSessionRow(
 		out,
 		layout,
 		styles,
 		row,
-		row.Agents[listRow.agentIndex],
+		agent,
 		true,
 		listRow.agentIndex == len(row.Agents)-1,
 		selected,
@@ -582,7 +588,11 @@ func (m *Model) calcSessionLayout(width int) sessionTableLayout {
 		now:           now,
 	}
 
-	agents := m.measureAgentRows(layout)
+	var agents agentRowMeasurements
+	if m.displayMode.tree() {
+		agents = m.measureAgentRows(layout)
+	}
+
 	rightWidth := m.sessionFormatRightColumnWidth(layout)
 	rightWidth = min(rightWidth, max(width-prefixWidth-frameBorderPadding, 0))
 
@@ -593,7 +603,10 @@ func (m *Model) calcSessionLayout(width int) sessionTableLayout {
 
 	layout.rightWidth = rightWidth
 	layout.leftWidth = max(width-prefixWidth-gapWidth-rightWidth, 1)
-	layout.agentRows = m.planAgentRows(layout, agents)
+
+	if m.displayMode.tree() {
+		layout.agentRows = m.planAgentRows(layout, agents)
+	}
 
 	return layout
 }
@@ -1323,7 +1336,7 @@ func (m *Model) renderModeFooter(width int, showHints bool) string {
 	if m.hasStatusBadge() && (m.statusBadgeHovered || m.statusLevel == statusError) {
 		prefix = m.renderStatusHoverPrefix(prefixWidth)
 	} else if showHints {
-		hintWidth := m.modeFooterHintWidth(width)
+		hintWidth := max(prefixWidth-frameBorderPadding, 0)
 		if hintWidth > 0 {
 			prefix = m.renderFooter(hintWidth) + strings.Repeat(" ", prefixWidth-hintWidth)
 		}

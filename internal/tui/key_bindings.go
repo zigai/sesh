@@ -37,6 +37,26 @@ type boundAction struct {
 	binding action.Binding
 }
 
+type actionKeyStrings struct {
+	help       string
+	cycleMode  string
+	agentSort  string
+	inboxGroup string
+	menu       string
+	pageUp     string
+	pageDown   string
+	top        string
+	bottom     string
+}
+
+type actionKeysCache struct {
+	ready       bool
+	keys        actionKeyStrings
+	bindingsPtr *action.Binding
+	bindingsLen int
+	value       actionKeyMap
+}
+
 func (k keyPressSpec) String() string {
 	return string(k)
 }
@@ -116,7 +136,46 @@ func pickerActions(bindings []action.Binding) []boundAction {
 }
 
 func (m *Model) actionKeys() actionKeyMap {
-	return newActionKeyMap(m.config, m.actionBindings)
+	keyStrings := actionKeyStringsFor(m.config)
+
+	var bindingsPtr *action.Binding
+	if len(m.actionBindings) > 0 {
+		bindingsPtr = &m.actionBindings[0]
+	}
+
+	if m.actionKeysCache.ready &&
+		m.actionKeysCache.keys == keyStrings &&
+		m.actionKeysCache.bindingsPtr == bindingsPtr &&
+		m.actionKeysCache.bindingsLen == len(m.actionBindings) {
+		return m.actionKeysCache.value
+	}
+
+	value := newActionKeyMap(m.config, m.actionBindings)
+	m.actionKeysCache = actionKeysCache{
+		ready:       true,
+		keys:        keyStrings,
+		bindingsPtr: bindingsPtr,
+		bindingsLen: len(m.actionBindings),
+		value:       value,
+	}
+
+	return value
+}
+
+func actionKeyStringsFor(cfg *config.Config) actionKeyStrings {
+	keys := cfg.Keys
+
+	return actionKeyStrings{
+		help:       keys.Help,
+		cycleMode:  keys.CycleMode,
+		agentSort:  keys.AgentSort,
+		inboxGroup: keys.InboxGroup,
+		menu:       keys.Menu,
+		pageUp:     keys.PageUp,
+		pageDown:   keys.PageDown,
+		top:        keys.Top,
+		bottom:     keys.Bottom,
+	}
 }
 
 func (m *Model) viewActions(keys actionKeyMap) []boundAction {

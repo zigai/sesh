@@ -146,14 +146,16 @@ type Model struct {
 	config               *config.Config
 	sessionKeys          sessionKeyRules
 	actionBindings       []action.Binding
-	cursor               int
-	agentCursor          int
-	listTop              int
-	listViewportPolicy   listViewportPolicy
-	showHelp             bool
-	width                int
-	height               int
-	terminal             *os.File
+	//exhaustruct:optional
+	actionKeysCache    actionKeysCache
+	cursor             int
+	agentCursor        int
+	listTop            int
+	listViewportPolicy listViewportPolicy
+	showHelp           bool
+	width              int
+	height             int
+	terminal           *os.File
 	//exhaustruct:optional
 	execRunner                   func(*exec.Cmd, func(error) tea.Msg) tea.Cmd
 	mode                         uiMode

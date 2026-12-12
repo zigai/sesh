@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -29,13 +30,21 @@ const (
 	columnPriorityGitBranch     = 50
 	columnPriorityGitChanges    = 60
 	columnPriorityGitTracking   = 70
+
+	asciiCAN    = 0x18
+	asciiSUB    = 0x1a
+	asciiDEL    = 0x7f
+	utf8MinLead = 0xc2
+	utf8MaxLead = 0xf4
 )
 
 type agentTableLayout struct {
-	plan       rowlayout.ColumnPlan
-	theme      rowlayout.Theme
-	rightStart int
-	valid      bool
+	plan           rowlayout.ColumnPlan
+	theme          rowlayout.Theme
+	rows           [][]rowlayout.Cell
+	sessionOffsets []int
+	rightStart     int
+	valid          bool
 }
 
 type agentLayoutReflow struct {
@@ -46,9 +55,23 @@ type agentLayoutReflow struct {
 }
 
 type agentRowMeasurements struct {
-	specs      []rowlayout.ColumnSpec
-	rows       [][]rowlayout.Cell
-	rightStart int
+	specs          []rowlayout.ColumnSpec
+	rows           [][]rowlayout.Cell
+	sessionOffsets []int
+	rightStart     int
+}
+
+func (a agentTableLayout) cellsFor(sessionIndex int, agentIndex int) []rowlayout.Cell {
+	if !a.valid || sessionIndex < 0 || sessionIndex >= len(a.sessionOffsets) || agentIndex < 0 {
+		return nil
+	}
+
+	rowIndex := a.sessionOffsets[sessionIndex] + agentIndex
+	if rowIndex < 0 || rowIndex >= len(a.rows) {
+		return nil
+	}
+
+	return a.rows[rowIndex]
 }
 
 func (m *Model) measureAgentRows(table sessionTableLayout) agentRowMeasurements {
@@ -61,11 +84,13 @@ func (m *Model) measureAgentRows(table sessionTableLayout) agentRowMeasurements 
 
 	var values *sessionFormatValues
 
+	sessionOffsets := make([]int, len(m.filtered))
 	rightStart := 0
-
 	configured := m.configuredColumnPriority()
 
-	for _, row := range m.filtered {
+	for sessionIndex, row := range m.filtered {
+		sessionOffsets[sessionIndex] = len(rows)
+
 		for index, agent := range row.Agents {
 			if values == nil {
 				values = new(sessionFormatValues)
@@ -82,14 +107,20 @@ func (m *Model) measureAgentRows(table sessionTableLayout) agentRowMeasurements 
 				rightStart = len(left) + 1
 			}
 
-			cells := agentCells(*values, left)
+			cells := make([]rowlayout.Cell, 0, len(left)+1+len(right))
+			cells = appendAgentCells(cells, *values, left)
 			cells = append(cells, spacerCell(len(right) > 0))
-			cells = append(cells, agentCells(*values, right)...)
+			cells = appendAgentCells(cells, *values, right)
 			rows = append(rows, cells)
 		}
 	}
 
-	return agentRowMeasurements{specs: specs, rows: rows, rightStart: rightStart}
+	return agentRowMeasurements{
+		specs:          specs,
+		rows:           rows,
+		sessionOffsets: sessionOffsets,
+		rightStart:     rightStart,
+	}
 }
 
 func (m *Model) configuredColumnPriority() []string {
@@ -139,7 +170,15 @@ func (m *Model) planAgentRows(
 ) agentTableLayout {
 	if len(measured.rows) == 0 {
 		var empty rowlayout.ColumnPlan
-		return agentTableLayout{plan: empty, theme: nil, rightStart: 0, valid: false}
+
+		return agentTableLayout{
+			plan:           empty,
+			theme:          nil,
+			rows:           nil,
+			sessionOffsets: nil,
+			rightStart:     0,
+			valid:          false,
+		}
 	}
 
 	plan := rowlayout.Plan(
@@ -151,10 +190,12 @@ func (m *Model) planAgentRows(
 	)
 
 	return agentTableLayout{
-		plan:       plan,
-		theme:      m.agentLayoutTheme(),
-		rightStart: measured.rightStart,
-		valid:      true,
+		plan:           plan,
+		theme:          m.agentLayoutTheme(),
+		rows:           measured.rows,
+		sessionOffsets: measured.sessionOffsets,
+		rightStart:     measured.rightStart,
+		valid:          true,
 	}
 }
 
@@ -410,12 +451,19 @@ func defaultGitColumnPriority(field string) int {
 }
 
 func agentCells(values sessionFormatValues, parts []display.Part) []rowlayout.Cell {
-	cells := make([]rowlayout.Cell, len(parts))
+	return appendAgentCells(make([]rowlayout.Cell, 0, len(parts)), values, parts)
+}
+
+func appendAgentCells(
+	dst []rowlayout.Cell,
+	values sessionFormatValues,
+	parts []display.Part,
+) []rowlayout.Cell {
 	for i, part := range parts {
-		cells[i] = agentCell(values, parts, i, part)
+		dst = append(dst, agentCell(values, parts, i, part))
 	}
 
-	return cells
+	return dst
 }
 
 func agentCell(
@@ -461,7 +509,35 @@ func agentCellText(part display.Part) string {
 		return part.Value
 	}
 
-	return ansi.Strip(part.Value)
+	return stripANSIControl(part.Value)
+}
+
+func stripANSIControl(s string) string {
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b == '\x1b' || b == asciiCAN || b == asciiSUB || b == asciiDEL {
+				return ansi.Strip(s)
+			}
+
+			i++
+
+			continue
+		}
+
+		if b < utf8MinLead || b > utf8MaxLead {
+			return ansi.Strip(s)
+		}
+
+		_, size := utf8.DecodeRuneInString(s[i:])
+		if size <= 1 {
+			return ansi.Strip(s)
+		}
+
+		i += size
+	}
+
+	return s
 }
 
 func agentReportedCell(
@@ -500,13 +576,8 @@ func agentCompactCell(
 	cell rowlayout.Cell,
 ) rowlayout.Cell {
 	if part.Field == "" && cell.State == rowlayout.Present {
-		if compact := collapseSpaces(
-			cell.Text,
-		); ansi.StringWidth(
-			compact,
-		) < ansi.StringWidth(
-			cell.Text,
-		) {
+		if compact := collapseSpaces(cell.Text); compact != cell.Text &&
+			ansi.StringWidth(compact) < ansi.StringWidth(cell.Text) {
 			cell.Variants = []string{compact}
 		}
 
@@ -520,7 +591,7 @@ func agentCompactCell(
 		compact, compactState := values.ResolveSessionFormatCell(info.Compact)
 		if compactState == rowlayout.Present &&
 			ansi.StringWidth(compact) < ansi.StringWidth(cell.Text) {
-			cell.Variants = []string{ansi.Strip(compact)}
+			cell.Variants = []string{stripANSIControl(compact)}
 		}
 	}
 
@@ -633,9 +704,22 @@ func (m *Model) writePlannedAgentRow(
 	values *sessionFormatValues,
 ) {
 	leftParts, rightParts := m.agentLayoutCells(table, row, agent, last, values)
-	cells := agentCells(*values, leftParts)
+	cells := make([]rowlayout.Cell, 0, len(leftParts)+1+len(rightParts))
+	cells = appendAgentCells(cells, *values, leftParts)
 	cells = append(cells, spacerCell(len(rightParts) > 0))
-	cells = append(cells, agentCells(*values, rightParts)...)
+	cells = appendAgentCells(cells, *values, rightParts)
+	m.writePlannedAgentCells(out, table, styles, row, agent, cells, selected)
+}
+
+func (m *Model) writePlannedAgentCells(
+	out *strings.Builder,
+	table sessionTableLayout,
+	styles sessionRowStyles,
+	row session.Session,
+	agent session.AgentSession,
+	cells []rowlayout.Cell,
+	selected bool,
+) {
 	painted, _ := rowlayout.PaintColumns(table.agentRows.plan, cells, table.agentRows.theme)
 	left := strings.Join(painted[:table.agentRows.rightStart], "")
 	right := strings.Join(painted[table.agentRows.rightStart:], "")
