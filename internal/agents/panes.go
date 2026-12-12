@@ -3,8 +3,10 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,11 +25,26 @@ type PaneLocation struct {
 	PaneID       string
 	PaneIndex    string
 	PanePID      int
-	Command      string
 	Left         int
 	Top          int
 	PaneActive   bool
 	WindowActive bool
+}
+
+func PaneLocationFields() []string {
+	return []string{
+		"session_id",
+		"session_name",
+		"window_id",
+		"window_index",
+		"pane_id",
+		"pane_index",
+		"pane_pid",
+		"pane_left",
+		"pane_top",
+		"pane_active",
+		"window_active",
+	}
 }
 
 func NormalizeServerSocket(value string) string {
@@ -69,20 +86,64 @@ func ObservePanes(ctx context.Context, server *gotmux.Server) ([]PaneLocation, e
 			Wrap(err)
 	}
 
-	panes, err := server.PanesWith(
+	records, err := server.QueryRecords(
 		ctx,
-		gotmux.QueryOptions{Filter: "", ExtraFields: []string{"window_active"}},
+		gotmux.RecordQuery{
+			Kind:   gotmux.ObjectKindPane,
+			Fields: PaneLocationFields(),
+			Filter: "",
+		},
 	)
 	if err != nil {
 		return nil, oops.In("agents").Code("tmux_failed").With("operation", "list_panes").Wrap(err)
 	}
 
-	locations := make([]PaneLocation, 0, len(panes))
-	for _, pane := range panes {
-		locations = append(locations, PaneLocationFromInfo(pane))
+	return PaneLocationsFromRecords(records), nil
+}
+
+func PaneLocationsFromRecords(records gotmux.RecordSet) []PaneLocation {
+	serverSocket := NormalizeServerSocket(records.Identity.ReportedSocket)
+	locations := make([]PaneLocation, 0, len(records.Rows))
+	seen := make(map[string]bool, len(records.Rows))
+
+	for _, row := range records.Rows {
+		paneID := row["pane_id"]
+		if paneID == "" || seen[paneID] {
+			continue
+		}
+
+		seen[paneID] = true
+
+		socket := serverSocket
+		if socket == "" {
+			socket = NormalizeServerSocket(row["socket_path"])
+		}
+
+		pid, _ := strconv.Atoi(row["pane_pid"])
+		left, _ := strconv.Atoi(row["pane_left"])
+		top, _ := strconv.Atoi(row["pane_top"])
+
+		locations = append(locations, PaneLocation{
+			ServerSocket: socket,
+			SessionID:    row["session_id"],
+			SessionName:  row["session_name"],
+			WindowID:     row["window_id"],
+			WindowIndex:  row["window_index"],
+			PaneID:       paneID,
+			PaneIndex:    row["pane_index"],
+			PanePID:      pid,
+			Left:         left,
+			Top:          top,
+			PaneActive:   strings.TrimSpace(row["pane_active"]) == "1",
+			WindowActive: strings.TrimSpace(row["window_active"]) == "1",
+		})
 	}
 
-	return locations, nil
+	slices.SortFunc(locations, func(left PaneLocation, right PaneLocation) int {
+		return cmp.Compare(numericPaneID(left.PaneID), numericPaneID(right.PaneID))
+	})
+
+	return locations
 }
 
 func PaneLocationFromInfo(pane gotmux.PaneInfo) PaneLocation {
@@ -95,7 +156,6 @@ func PaneLocationFromInfo(pane gotmux.PaneInfo) PaneLocation {
 		PaneID:       string(pane.ID),
 		PaneIndex:    strconv.Itoa(pane.Index),
 		PanePID:      pane.PID,
-		Command:      pane.CurrentCommand,
 		Left:         pane.Left,
 		Top:          pane.Top,
 		PaneActive:   pane.Active,
@@ -176,4 +236,13 @@ func rawFlag(pane gotmux.PaneInfo, name string) bool {
 	}
 
 	return strings.TrimSpace(string(raw)) == "1"
+}
+
+func numericPaneID(id string) int {
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "%"))
+	if err != nil {
+		return 0
+	}
+
+	return n
 }

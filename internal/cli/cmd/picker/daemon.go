@@ -691,9 +691,12 @@ func (d *pickerDaemon) runPopupSession(
 	defer cancelPopup()
 
 	fields := popupFields(clientName, parsed.mode)
+	server := d.resolveServer(ctx, hello.Env)
+	reads := d.startInitialReads(popupCtx, server)
 
 	workspace, state, err := d.preparePopupState(ctx, parsed.mode)
 	if err != nil {
+		reads.finish()
 		logPopupFailure(ctx, "daemon_popup_state", "state_load_failed",
 			"failed to prepare daemon popup state", fields, err)
 
@@ -702,13 +705,12 @@ func (d *pickerDaemon) runPopupSession(
 
 	remote, err := d.resolveRemote(ctx, workspace.Config)
 	if err != nil {
+		reads.finish()
 		logPopupFailure(ctx, "configure_remote_picker", "remote_config_failed",
 			"failed to refresh daemon remote configuration", fields, err)
 
 		return 1, false
 	}
-
-	server := d.resolveServer(ctx, hello.Env)
 
 	cwd := envLookup(hello.Env, popupCwdEnvironment)
 	if cwd == "" {
@@ -729,8 +731,8 @@ func (d *pickerDaemon) runPopupSession(
 		parsed,
 		inFile,
 		outFile,
+		reads,
 	)
-	svc.startInitialReads(popupCtx)
 
 	workerCtx, stopWorkers := context.WithCancel(popupCtx)
 	defer stopWorkers()
@@ -1223,6 +1225,18 @@ func (d *pickerDaemon) resolveRemote(
 	return refreshed, nil
 }
 
+func (d *pickerDaemon) startInitialReads(
+	ctx context.Context,
+	server *gotmux.Server,
+) *initialReads {
+	agentStore := d.cache.agentStore
+	if _, ok := d.cache.cachedAgents(); ok {
+		agentStore = nil
+	}
+
+	return openInitialReads(ctx, server, agentStore)
+}
+
 func (d *pickerDaemon) newPopupServices(
 	workspace app.Workspace,
 	server *gotmux.Server,
@@ -1233,6 +1247,7 @@ func (d *pickerDaemon) newPopupServices(
 	parsed daemonPopupArgs,
 	inFile *os.File,
 	outFile *os.File,
+	reads *initialReads,
 ) *services {
 	streams := gotmux.Streams{In: inFile, Out: outFile, Err: outFile}
 	local := app.NewLocal(app.LocalOptions{
@@ -1267,7 +1282,7 @@ func (d *pickerDaemon) newPopupServices(
 		sharedTitles:     &d.cache.titles,
 		daemonCache:      d.cache,
 		panes:            singleflight.Group{},
-		initialReads:     nil,
+		initialReads:     reads,
 		workflow:         local.Workflow(),
 		actions:          action.Router{Local: local, Peer: remote.Peer, Origin: remote.Origin},
 		local:            local,

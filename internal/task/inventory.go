@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	gotmux "github.com/zigai/gotmux/tmux"
 )
-
-const socketPathField = "socket_path"
 
 // Live is not Present without a tagged window; its record is never matched to a window by
 // guessing.
@@ -30,6 +29,20 @@ type PaneTasks struct {
 	TaskByPane map[string]string
 }
 
+func PaneTaskFields() []string {
+	return []string{
+		"pane_id",
+		"window_id",
+		"session_id",
+		"session_name",
+		"window_index",
+		"window_name",
+		"pane_pid",
+		OptionTask,
+		OptionRole,
+	}
+}
+
 func Inventory(ctx context.Context, server *gotmux.Server, store Store) ([]Live, error) {
 	ledger, err := store.Load(ctx)
 	if err != nil {
@@ -44,25 +57,24 @@ func Inventory(ctx context.Context, server *gotmux.Server, store Store) ([]Live,
 	return buildInventory(ctx, ledger, located), nil
 }
 
-func InventoryFromPanes(
+func InventoryFromLedgerAndRecords(
 	ctx context.Context,
-	panes []gotmux.PaneInfo,
-	store Store,
-) ([]Live, error) {
-	ledger, err := store.Load(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	return buildInventory(ctx, ledger, locateTasksFromPanes(panes)), nil
+	ledger Ledger,
+	records gotmux.RecordSet,
+) []Live {
+	return buildInventory(ctx, ledger, locateTasksFromRecords(records))
 }
 
 func WindowPanes(ctx context.Context, server *gotmux.Server) (PaneTasks, error) {
 	found := PaneTasks{Socket: "", TaskByPane: map[string]string{}}
 
-	panes, err := server.PanesWith(
+	records, err := server.QueryRecords(
 		ctx,
-		gotmux.QueryOptions{Filter: "", ExtraFields: []string{OptionTask, socketPathField}},
+		gotmux.RecordQuery{
+			Kind:   gotmux.ObjectKindPane,
+			Fields: []string{"pane_id", OptionTask},
+			Filter: "",
+		},
 	)
 	if errors.Is(err, gotmux.ErrNoServer) {
 		return found, nil
@@ -72,13 +84,11 @@ func WindowPanes(ctx context.Context, server *gotmux.Server) (PaneTasks, error) 
 		return found, fmt.Errorf("list task panes: %w", err)
 	}
 
-	for _, pane := range panes {
-		if path, _ := pane.Raw(socketPathField); len(path) > 0 {
-			found.Socket = string(path)
-		}
+	found.Socket = records.Identity.ReportedSocket
 
-		if taskID, _ := pane.Raw(OptionTask); len(taskID) > 0 {
-			found.TaskByPane[string(pane.ID)] = string(taskID)
+	for _, row := range records.Rows {
+		if taskID := row[OptionTask]; taskID != "" {
+			found.TaskByPane[row["pane_id"]] = taskID
 		}
 	}
 
@@ -103,9 +113,13 @@ func buildInventory(ctx context.Context, ledger Ledger, located map[string]Live)
 }
 
 func locateTasks(ctx context.Context, server *gotmux.Server) (map[string]Live, error) {
-	panes, err := server.PanesWith(
+	records, err := server.QueryRecords(
 		ctx,
-		gotmux.QueryOptions{Filter: "", ExtraFields: []string{OptionTask, OptionRole}},
+		gotmux.RecordQuery{
+			Kind:   gotmux.ObjectKindPane,
+			Fields: PaneTaskFields(),
+			Filter: "",
+		},
 	)
 	if errors.Is(err, gotmux.ErrNoServer) {
 		return map[string]Live{}, nil
@@ -115,35 +129,35 @@ func locateTasks(ctx context.Context, server *gotmux.Server) (map[string]Live, e
 		return nil, fmt.Errorf("list task panes: %w", err)
 	}
 
-	return locateTasksFromPanes(panes), nil
+	return locateTasksFromRecords(records), nil
 }
 
-func locateTasksFromPanes(panes []gotmux.PaneInfo) map[string]Live {
+func locateTasksFromRecords(records gotmux.RecordSet) map[string]Live {
 	located := make(map[string]Live)
 
-	for _, pane := range panes {
-		taskID, _ := pane.Raw(OptionTask)
-		if len(taskID) == 0 {
+	for _, row := range records.Rows {
+		taskID := row[OptionTask]
+		if taskID == "" {
 			continue
 		}
 
-		entry, seen := located[string(taskID)]
+		entry, seen := located[taskID]
 		if !seen {
 			entry = absent()
 			entry.Present = true
-			entry.WindowID = pane.WindowID
-			entry.SessionID, _ = pane.SessionID.Get()
-			entry.SessionName, _ = pane.SessionName.Get()
-			entry.WindowIndex, _ = pane.WindowIndex.Get()
-			entry.WindowName, _ = pane.WindowName.Get()
+			entry.WindowID = gotmux.WindowID(row["window_id"])
+			entry.SessionID = gotmux.SessionID(row["session_id"])
+			entry.SessionName = row["session_name"]
+			entry.WindowIndex, _ = strconv.Atoi(row["window_index"])
+			entry.WindowName = row["window_name"]
 		}
 
-		if role, _ := pane.Raw(OptionRole); string(role) == RoleAgent {
-			entry.AgentPane = pane.ID
-			entry.AgentPID = pane.PID
+		if row[OptionRole] == RoleAgent {
+			entry.AgentPane = gotmux.PaneID(row["pane_id"])
+			entry.AgentPID, _ = strconv.Atoi(row["pane_pid"])
 		}
 
-		located[string(taskID)] = entry
+		located[taskID] = entry
 	}
 
 	return located

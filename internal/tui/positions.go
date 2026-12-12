@@ -16,7 +16,6 @@ type PaneLocation struct {
 	PaneID       string
 	PaneIndex    string
 	PanePID      int
-	Command      string
 	PaneLeft     string
 	PaneTop      string
 }

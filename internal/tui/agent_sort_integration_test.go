@@ -205,7 +205,6 @@ func observePositionPanes(ctx context.Context, server *gotmux.Server) ([]PaneLoc
 			PaneID:       pane.PaneID,
 			PaneIndex:    pane.PaneIndex,
 			PanePID:      pane.PanePID,
-			Command:      pane.Command,
 			PaneLeft:     strconv.Itoa(pane.Left),
 			PaneTop:      strconv.Itoa(pane.Top),
 		})

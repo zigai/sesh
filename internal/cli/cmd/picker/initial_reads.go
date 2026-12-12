@@ -59,14 +59,15 @@ func openInitialReads(
 				ExtraFields: session.CatalogLiveExtraFields(),
 				Filter:      "",
 			}),
-			Windows: gotmux.PresentValue(gotmux.QueryOptions{
-				ExtraFields: nil,
-				Filter:      "",
-			}),
-			Panes: gotmux.PresentValue(gotmux.QueryOptions{
-				ExtraFields: []string{"window_active", task.OptionTask, task.OptionRole},
-				Filter:      "",
-			}),
+			Windows: gotmux.UnavailableValue[gotmux.QueryOptions](),
+			Panes:   gotmux.UnavailableValue[gotmux.QueryOptions](),
+			Records: []gotmux.RecordQuery{
+				{
+					Kind:   gotmux.ObjectKindPane,
+					Fields: initialPaneFields(),
+					Filter: "",
+				},
+			},
 			ServerUserOptions:    nil,
 			GlobalSessionOptions: nil,
 		})
@@ -159,4 +160,27 @@ func (r *initialReads) finish() {
 	if r.agentsDone != nil {
 		<-r.agentsDone
 	}
+}
+
+func initialPaneFields() []string {
+	paneFields := agents.PaneLocationFields()
+	taskFields := task.PaneTaskFields()
+	fields := make([]string, 0, len(paneFields)+len(taskFields))
+	seen := make(map[string]bool, len(paneFields)+len(taskFields))
+
+	for _, field := range paneFields {
+		if !seen[field] {
+			seen[field] = true
+			fields = append(fields, field)
+		}
+	}
+
+	for _, field := range taskFields {
+		if !seen[field] {
+			seen[field] = true
+			fields = append(fields, field)
+		}
+	}
+
+	return fields
 }

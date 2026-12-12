@@ -828,7 +828,20 @@ func (s *services) loadTasksFromInitialReads(ctx context.Context) ([]task.Live, 
 		return nil, false, nil
 	}
 
+	var (
+		ledger    task.Ledger
+		ledgerErr error
+		loaders   sync.WaitGroup
+	)
+
+	loaders.Go(func() {
+		ledger, ledgerErr = task.NewStore(s.workspace.Tasks).Load(ctx)
+	})
+
 	res, ok, readErr := s.initialReads.tmuxSnapshot(ctx)
+
+	loaders.Wait()
+
 	if !ok {
 		if readErr != nil {
 			return nil, true, oops.In("cli").With("operation", "load_tasks").Wrap(readErr)
@@ -841,17 +854,16 @@ func (s *services) loadTasksFromInitialReads(ctx context.Context) ([]task.Live, 
 		return nil, true, oops.In("cli").With("operation", "load_tasks").Wrap(readErr)
 	}
 
-	var panes []gotmux.PaneInfo
-	if readErr == nil {
-		panes = res.Panes
+	if ledgerErr != nil {
+		return nil, true, oops.In("cli").With("operation", "load_tasks").Wrap(ledgerErr)
 	}
 
-	live, err := task.InventoryFromPanes(ctx, panes, task.NewStore(s.workspace.Tasks))
-	if err != nil {
-		return nil, true, oops.In("cli").With("operation", "load_tasks").Wrap(err)
+	var records gotmux.RecordSet
+	if readErr == nil && len(res.Records) > 0 {
+		records = res.Records[0]
 	}
 
-	return live, true, nil
+	return task.InventoryFromLedgerAndRecords(ctx, ledger, records), true, nil
 }
 
 func (s *services) listCatalog(
@@ -866,20 +878,11 @@ func (s *services) listCatalog(
 		CurrentPane:      s.currentPane,
 		CurrentSessionID: s.currentSessionID,
 		LiveRead:         nil,
+		LiveReadFunc:     nil,
 	}
 
 	if s.initialReads != nil {
-		res, ok, readErr := s.initialReads.tmuxSnapshot(ctx)
-		if ok {
-			opts.LiveRead = &session.LiveRead{Result: res, Err: readErr}
-		} else if readErr != nil {
-			return session.CatalogResult{
-				Sessions: nil,
-				Status:   session.StatusFailed,
-				LiveErr:  readErr,
-				SavedErr: nil,
-			}, oops.In("cli").With("operation", "load_picker_catalog").Wrap(readErr)
-		}
+		opts.LiveReadFunc = s.initialReads.tmuxSnapshot
 	}
 
 	result, err := session.ListCatalog(ctx, opts)
@@ -930,31 +933,39 @@ func (s *services) activatePane(
 	return nil
 }
 
-func (s *services) observePaneLocations(ctx context.Context) ([]tui.PaneLocation, error) {
-	var (
-		panes []agents.PaneLocation
-		err   error
-	)
-
-	if s.initialReads != nil {
-		res, ok, readErr := s.initialReads.tmuxSnapshot(ctx)
-		if ok {
-			if readErr != nil {
-				return nil, oops.In("cli").With("operation", "observe_picker_panes").Wrap(readErr)
-			}
-
-			panes = make([]agents.PaneLocation, 0, len(res.Panes))
-			for _, pane := range res.Panes {
-				panes = append(panes, agents.PaneLocationFromInfo(pane))
-			}
-
-			s.daemonCache.seedPanes(panes)
-		} else if readErr != nil {
-			return nil, oops.In("cli").With("operation", "observe_picker_panes").Wrap(readErr)
-		}
+func (s *services) observeInitialPaneLocations(
+	ctx context.Context,
+) ([]agents.PaneLocation, bool, error) {
+	if s.initialReads == nil {
+		return nil, false, nil
 	}
 
-	if panes == nil {
+	res, ok, readErr := s.initialReads.tmuxSnapshot(ctx)
+	if readErr != nil {
+		return nil, false, oops.In("cli").With("operation", "observe_picker_panes").Wrap(readErr)
+	}
+
+	if !ok {
+		return nil, false, nil
+	}
+
+	panes := []agents.PaneLocation{}
+	if len(res.Records) > 0 {
+		panes = agents.PaneLocationsFromRecords(res.Records[0])
+	}
+
+	s.daemonCache.seedPanes(panes)
+
+	return panes, true, nil
+}
+
+func (s *services) observePaneLocations(ctx context.Context) ([]tui.PaneLocation, error) {
+	panes, ok, err := s.observeInitialPaneLocations(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if !ok {
 		if s.daemonCache != nil {
 			panes, err = s.daemonCache.observePanes(ctx, s.server)
 		} else {
@@ -977,7 +988,6 @@ func (s *services) observePaneLocations(ctx context.Context) ([]tui.PaneLocation
 			PaneID:       pane.PaneID,
 			PaneIndex:    pane.PaneIndex,
 			PanePID:      pane.PanePID,
-			Command:      pane.Command,
 			PaneLeft:     strconv.Itoa(pane.Left),
 			PaneTop:      strconv.Itoa(pane.Top),
 		})

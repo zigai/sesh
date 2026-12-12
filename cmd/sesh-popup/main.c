@@ -285,8 +285,12 @@ static int send_hello(int sock, char **sub_argv, int sub_argc, uint64_t launched
     }
     char tty_buf[256];
     char tty_env[256 + 16];
-    if (ttyname_r(STDIN_FILENO, tty_buf, sizeof(tty_buf)) == 0 ||
-        ttyname_r(STDOUT_FILENO, tty_buf, sizeof(tty_buf)) == 0) {
+    int needs_tty = sub_argc >= 2 &&
+                    strcmp(sub_argv[0], "task") == 0 &&
+                    strcmp(sub_argv[1], "popup-exec") == 0;
+    if (needs_tty &&
+        (ttyname_r(STDIN_FILENO, tty_buf, sizeof(tty_buf)) == 0 ||
+         ttyname_r(STDOUT_FILENO, tty_buf, sizeof(tty_buf)) == 0)) {
         int n = snprintf(tty_env, sizeof(tty_env), "SESH_POPUP_TTY=%s", tty_buf);
         if (n > 0 && (size_t)n < sizeof(tty_env) && envc < MAX_ENV_COUNT) {
             envs[envc++] = tty_env;

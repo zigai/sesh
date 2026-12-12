@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	gotmux "github.com/zigai/gotmux/tmux"
 
@@ -604,5 +605,119 @@ func assertSavedSessionProperties(
 
 	if s.Current {
 		t.Error("Current should be false for saved sessions")
+	}
+}
+
+type blockingSavedSnapshots struct {
+	started chan struct{}
+	listing store.Listing
+}
+
+func (b blockingSavedSnapshots) ReadCurrentListing(context.Context) (store.Listing, error) {
+	close(b.started)
+
+	return b.listing, nil
+}
+
+func (b blockingSavedSnapshots) ReadListing(context.Context, string) (store.Listing, error) {
+	return b.listing, nil
+}
+
+func TestListCatalogOverlapsLiveReadFuncWithSavedSnapshotRead(t *testing.T) {
+	savedStarted := make(chan struct{})
+	repo := blockingSavedSnapshots{
+		started: savedStarted,
+		listing: store.Listing{
+			Generation: store.Generation{ID: "gen-1"},
+			Finished:   1000,
+			Sessions: []store.ListedSession{{
+				ID:        "s0",
+				Name:      model.Bytes("saved-only"),
+				Directory: model.Bytes("/tmp"),
+				Windows:   1,
+			}},
+		},
+	}
+
+	result, err := ListCatalog(t.Context(), CatalogOptions{
+		Repository:       repo,
+		RepositorySource: "/tmp/repo",
+		LiveReadFunc: func(ctx context.Context) (gotmux.ReadResult, bool, error) {
+			select {
+			case <-savedStarted:
+				return gotmux.ReadResult{}, true, nil
+			case <-time.After(2 * time.Second):
+				return gotmux.ReadResult{}, true, context.DeadlineExceeded
+			case <-ctx.Done():
+				return gotmux.ReadResult{}, false, ctx.Err()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("ListCatalog() error = %v", err)
+	}
+
+	if len(result.Sessions) != 1 || result.Sessions[0].Name != "saved-only" {
+		t.Fatalf("ListCatalog() sessions = %+v, want [saved-only]", result.Sessions)
+	}
+}
+
+func TestCatalogInvokingPaneFromProjectedRecordsPreservesLinkedWindows(t *testing.T) {
+	result := gotmux.ReadResult{
+		Records: []gotmux.RecordSet{{
+			Rows: []map[string]string{
+				{"pane_id": "%9", "window_id": "@5", "session_id": "$1"},
+				{"pane_id": "%9", "window_id": "@5", "session_id": "$2"},
+				{"pane_id": "%10", "window_id": "@6", "session_id": "$3"},
+			},
+		}},
+	}
+
+	// Without an explicit session, a pane in a window linked into two sessions is ambiguous.
+	if sessionID, pane, err := catalogInvokingPaneFromRead(
+		t.Context(),
+		nil,
+		result,
+		"%9",
+		"",
+	); !errors.Is(err, ErrCurrentSessionAmbiguous) || sessionID != "" || pane != "" {
+		t.Fatalf(
+			"ambiguous linked pane = (%q, %q, %v), want ErrCurrentSessionAmbiguous",
+			sessionID,
+			pane,
+			err,
+		)
+	}
+
+	// With an explicit session matching either link, the pane belongs to that session.
+	for _, wantSession := range []string{"$1", "$2"} {
+		sessionID, pane, err := catalogInvokingPaneFromRead(
+			t.Context(),
+			nil,
+			result,
+			"%9",
+			wantSession,
+		)
+		if err != nil || sessionID != wantSession || pane != "%9" {
+			t.Fatalf(
+				"linked pane for %s = (%q, %q, %v), want (%q, %%9, nil)",
+				wantSession,
+				sessionID,
+				pane,
+				err,
+				wantSession,
+			)
+		}
+	}
+
+	// With an explicit session that does not link @5, the invoking pane is cleared.
+	if sessionID, pane, err := catalogInvokingPaneFromRead(
+		t.Context(),
+		nil,
+		result,
+		"%9",
+		"$3",
+	); err != nil || sessionID != "$3" || pane != "" {
+		t.Fatalf("unlinked session = (%q, %q, %v), want ($3, \"\", nil)", sessionID, pane, err)
 	}
 }

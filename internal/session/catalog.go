@@ -55,6 +55,8 @@ type CatalogOptions struct {
 	CurrentSessionID string
 	//exhaustruct:optional
 	LiveRead *LiveRead
+	//exhaustruct:optional
+	LiveReadFunc func(context.Context) (gotmux.ReadResult, bool, error)
 }
 
 type CatalogResult struct {
@@ -62,6 +64,11 @@ type CatalogResult struct {
 	Status   CatalogStatus `json:"status"`
 	LiveErr  error         `json:"-"`
 	SavedErr error         `json:"-"`
+}
+
+type catalogWindowLink struct {
+	sessionID gotmux.SessionID
+	windowID  gotmux.WindowID
 }
 
 func ListCatalog(ctx context.Context, opts CatalogOptions) (CatalogResult, error) {
@@ -85,6 +92,7 @@ func ListCatalog(ctx context.Context, opts CatalogOptions) (CatalogResult, error
 			ctx,
 			opts.Server,
 			opts.LiveRead,
+			opts.LiveReadFunc,
 			opts.CurrentPane,
 			opts.CurrentSessionID,
 		)
@@ -103,7 +111,7 @@ func ListCatalog(ctx context.Context, opts CatalogOptions) (CatalogResult, error
 	result.SavedErr = savedErr
 
 	requested, failed := countConstituents(
-		opts.Server != nil || opts.LiveRead != nil,
+		opts.hasLiveSource(),
 		opts.Repository,
 		result.LiveErr,
 		result.SavedErr,
@@ -373,8 +381,7 @@ func listLiveFromRead(
 	currentSession, invokingPane, currentErr := catalogInvokingPaneFromRead(
 		ctx,
 		server,
-		liveRead.Result.Panes,
-		liveRead.Result.Links,
+		liveRead.Result,
 		currentPane,
 		currentSessionID,
 	)
@@ -399,8 +406,7 @@ func listLiveFromRead(
 func catalogInvokingPaneFromRead(
 	ctx context.Context,
 	server *gotmux.Server,
-	panes []gotmux.PaneInfo,
-	links []gotmux.WindowLinkInfo,
+	result gotmux.ReadResult,
 	currentPane string, currentSessionID string,
 ) (string, string, error) {
 	pane := strings.TrimSpace(currentPane)
@@ -408,7 +414,8 @@ func catalogInvokingPaneFromRead(
 
 	var currentErr error
 
-	windowID, hasWindow := paneWindowID(panes, pane)
+	windowID, hasWindow := catalogPaneWindowID(result, pane)
+	links := catalogWindowLinks(result)
 
 	if currentSession == "" && pane != "" {
 		currentSession, currentErr = resolveCatalogCurrentSession(
@@ -436,7 +443,7 @@ func catalogInvokingPaneFromRead(
 func resolveCatalogCurrentSession(
 	ctx context.Context,
 	server *gotmux.Server,
-	links []gotmux.WindowLinkInfo,
+	links []catalogWindowLink,
 	windowID gotmux.WindowID,
 	hasWindow bool,
 	pane string,
@@ -458,7 +465,7 @@ func resolveCatalogCurrentSession(
 func catalogPaneLinkedToSession(
 	ctx context.Context,
 	server *gotmux.Server,
-	links []gotmux.WindowLinkInfo,
+	links []catalogWindowLink,
 	windowID gotmux.WindowID,
 	hasWindow bool,
 	pane string,
@@ -475,35 +482,80 @@ func catalogPaneLinkedToSession(
 	return paneLinkedToSession(ctx, server, pane, sessionID)
 }
 
-func paneWindowID(panes []gotmux.PaneInfo, paneID string) (gotmux.WindowID, bool) {
+func catalogPaneWindowID(result gotmux.ReadResult, paneID string) (gotmux.WindowID, bool) {
 	if paneID == "" {
 		return "", false
 	}
 
-	for _, pane := range panes {
+	for _, pane := range result.Panes {
 		if string(pane.ID) == paneID && pane.WindowID != "" {
 			return pane.WindowID, true
+		}
+	}
+
+	if len(result.Records) > 0 {
+		for _, row := range result.Records[0].Rows {
+			if row["pane_id"] == paneID && row["window_id"] != "" {
+				return gotmux.WindowID(row["window_id"]), true
+			}
 		}
 	}
 
 	return "", false
 }
 
+func catalogWindowLinks(result gotmux.ReadResult) []catalogWindowLink {
+	if len(result.Links) > 0 {
+		links := make([]catalogWindowLink, 0, len(result.Links))
+		for _, link := range result.Links {
+			links = append(links, catalogWindowLink{
+				sessionID: link.SessionID,
+				windowID:  link.WindowID,
+			})
+		}
+
+		return links
+	}
+
+	if len(result.Records) == 0 {
+		return nil
+	}
+
+	rows := result.Records[0].Rows
+	links := make([]catalogWindowLink, 0, len(rows))
+	seen := make(map[catalogWindowLink]bool, len(rows))
+
+	for _, row := range rows {
+		link := catalogWindowLink{
+			sessionID: gotmux.SessionID(row["session_id"]),
+			windowID:  gotmux.WindowID(row["window_id"]),
+		}
+		if link.sessionID == "" || link.windowID == "" || seen[link] {
+			continue
+		}
+
+		seen[link] = true
+		links = append(links, link)
+	}
+
+	return links
+}
+
 func resolveCurrentSessionFromLinks(
-	links []gotmux.WindowLinkInfo,
+	links []catalogWindowLink,
 	windowID gotmux.WindowID,
 ) (string, bool, error) {
 	current := ""
 	found := false
 
 	for _, link := range links {
-		if link.WindowID != windowID || link.SessionID == "" {
+		if link.windowID != windowID || link.sessionID == "" {
 			continue
 		}
 
 		found = true
 
-		id := string(link.SessionID)
+		id := string(link.sessionID)
 		if current != "" && id != current {
 			return "", true, ErrCurrentSessionAmbiguous
 		}
@@ -515,12 +567,12 @@ func resolveCurrentSessionFromLinks(
 }
 
 func windowLinkedToSession(
-	links []gotmux.WindowLinkInfo,
+	links []catalogWindowLink,
 	windowID gotmux.WindowID,
 	sessionID string,
 ) bool {
 	for _, link := range links {
-		if link.WindowID == windowID && string(link.SessionID) == sessionID {
+		if link.windowID == windowID && string(link.sessionID) == sessionID {
 			return true
 		}
 	}
@@ -528,14 +580,31 @@ func windowLinkedToSession(
 	return false
 }
 
+func (opts CatalogOptions) hasLiveSource() bool {
+	return opts.Server != nil || opts.LiveRead != nil || opts.LiveReadFunc != nil
+}
+
 func fetchLiveSessions(
 	ctx context.Context,
 	server *gotmux.Server,
 	liveRead *LiveRead,
+	liveReadFunc func(context.Context) (gotmux.ReadResult, bool, error),
 	currentPane string, currentSessionID string,
 ) ([]Session, error) {
-	if server == nil && liveRead == nil {
+	if server == nil && liveRead == nil && liveReadFunc == nil {
 		return nil, nil
+	}
+
+	if liveRead == nil && liveReadFunc != nil {
+		res, ok, readErr := liveReadFunc(ctx)
+		if ok {
+			liveRead = &LiveRead{Result: res, Err: readErr}
+		} else if readErr != nil {
+			return nil, oops.In("session").
+				Code("catalog_failed").
+				With("operation", "list_live").
+				Wrap(readErr)
+		}
 	}
 
 	var (
