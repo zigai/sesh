@@ -14,7 +14,7 @@ import (
 
 const (
 	escByte                  = 0x1b
-	escDisambiguateTimeoutMS = 3
+	escDisambiguateTimeoutMS = 10
 	csiUEscape               = "\x1b[27u"
 )
 

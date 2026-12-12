@@ -45,7 +45,8 @@ const (
 	daemonDialProbeTimeout    = 100 * time.Millisecond
 	daemonSocketPermissions   = 0o600
 	daemonResizeQueueSize     = 1
-	daemonShutdownGraceDelay  = 5 * time.Second
+	daemonShutdownGraceDelay  = 60 * time.Second
+	daemonForceCancelDelay    = 5 * time.Second
 	daemonAcceptBackoffMin    = 50 * time.Millisecond
 	daemonAcceptBackoffMax    = time.Second
 	daemonAcceptBackoffFactor = 2
@@ -123,7 +124,11 @@ type pickerDaemon struct {
 	pruneEpisode logging.Episode
 
 	//exhaustruct:optional
+	shutdownGrace time.Duration
+	//exhaustruct:optional
 	wg sync.WaitGroup
+	//exhaustruct:optional
+	bgWG sync.WaitGroup
 }
 
 func SetBuildID(id string) {
@@ -270,25 +275,41 @@ func (d *pickerDaemon) serve(ctx context.Context) error {
 		return oops.In("cli").With("operation", "listen_picker_ipc").Wrap(err)
 	}
 
+	var removeSocketOnce sync.Once
+
+	removeSocket := func() {
+		removeSocketOnce.Do(func() {
+			_ = os.Remove(d.ipcSocket)
+		})
+	}
+
 	defer func() {
 		_ = listener.Close()
-		_ = os.Remove(d.ipcSocket)
+
+		removeSocket()
 	}()
 
 	d.cache.warm(ctx)
 
-	watchCtx, stopWatch := context.WithCancel(ctx)
+	// Active popups keep running across daemon shutdown until the user finishes or the grace
+	// period expires so service restarts (such as `just install`) do not close an open popup.
+	sessionCtx, cancelSessions := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelSessions()
+
+	watchCtx, stopWatch := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopWatch()
 
-	d.wg.Go(func() {
+	d.bgWG.Go(func() {
 		d.cache.watchAgents(watchCtx)
 	})
-	d.wg.Go(func() {
+	d.bgWG.Go(func() {
 		d.cache.runTitleRefresher(watchCtx)
 	})
 
 	go func() {
 		<-ctx.Done()
+
+		removeSocket()
 
 		_ = listener.Close()
 	}()
@@ -301,10 +322,11 @@ func (d *pickerDaemon) serve(ctx context.Context) error {
 		Str("ipc_socket", d.ipcSocket).
 		Msg("picker daemon listening")
 
-	d.acceptConns(ctx, listener)
+	d.acceptConns(ctx, sessionCtx, listener)
 
+	d.waitShutdown(ctx, cancelSessions)
 	stopWatch()
-	d.waitShutdown(ctx)
+	d.bgWG.Wait()
 
 	logger.Info().
 		Str("component", "picker").
@@ -315,7 +337,11 @@ func (d *pickerDaemon) serve(ctx context.Context) error {
 	return nil
 }
 
-func (d *pickerDaemon) acceptConns(ctx context.Context, listener *net.UnixListener) {
+func (d *pickerDaemon) acceptConns(
+	ctx context.Context,
+	sessionCtx context.Context,
+	listener *net.UnixListener,
+) {
 	var (
 		episode logging.Episode
 		backoff time.Duration
@@ -356,8 +382,8 @@ func (d *pickerDaemon) acceptConns(ctx context.Context, listener *net.UnixListen
 
 		backoff = 0
 
-		d.goRecovered(ctx, "handle_picker_conn", func() {
-			d.handleConn(ctx, conn)
+		d.goRecovered(sessionCtx, "handle_picker_conn", func() {
+			d.handleConn(sessionCtx, conn)
 		})
 	}
 }
@@ -382,7 +408,15 @@ func (d *pickerDaemon) goRecovered(ctx context.Context, operation string, run fu
 	})
 }
 
-func (d *pickerDaemon) waitShutdown(ctx context.Context) {
+func (d *pickerDaemon) shutdownGraceDelay() time.Duration {
+	if d.shutdownGrace > 0 {
+		return d.shutdownGrace
+	}
+
+	return daemonShutdownGraceDelay
+}
+
+func (d *pickerDaemon) waitShutdown(ctx context.Context, cancelSessions context.CancelFunc) {
 	done := make(chan struct{})
 
 	go func() {
@@ -391,19 +425,31 @@ func (d *pickerDaemon) waitShutdown(ctx context.Context) {
 		d.wg.Wait()
 	}()
 
-	timer := time.NewTimer(daemonShutdownGraceDelay)
+	grace := d.shutdownGraceDelay()
+
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 
 	select {
 	case <-done:
+		return
 	case <-timer.C:
+		cancelSessions()
 		zerolog.Ctx(ctx).Warn().
 			Str("component", "picker").
 			Str("operation", "daemon_picker").
 			Str("status", "degraded").
 			Str("reason", "shutdown_timeout").
-			Dur("grace", daemonShutdownGraceDelay).
+			Dur("grace", grace).
 			Msg("picker daemon stopped before its popups finished")
+	}
+
+	forceTimer := time.NewTimer(daemonForceCancelDelay)
+	defer forceTimer.Stop()
+
+	select {
+	case <-done:
+	case <-forceTimer.C:
 	}
 }
 

@@ -877,3 +877,195 @@ func TestPickerDaemonPropagatesInvokingClientToOriginBridge(t *testing.T) {
 		t.Fatalf("resolved invoking client = %q, want %q", result.client, clientName)
 	}
 }
+
+func TestPickerDaemonDrainsActivePopupAcrossShutdown(t *testing.T) {
+	server := tmuxtest.NewServer(t)
+	ctx := t.Context()
+
+	origin := originSession(t, server)
+	if _, err := server.NewSession(
+		ctx,
+		gotmux.NewSessionOptions{Name: "drain-target", Program: gotmux.Exec("sleep", "300")},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	openPopup := func(
+		t *testing.T,
+		grace time.Duration,
+	) (string, *os.File, *net.UnixConn, context.CancelFunc, <-chan struct{}, *error) {
+		t.Helper()
+
+		root := t.TempDir()
+		ipcSock := filepath.Join(root, "picker.sock")
+		workspace := resolvePickerTestWorkspace(t, config.DefaultConfig(), app.Locations{
+			Socket:          server.Endpoint().SocketPath,
+			Repository:      filepath.Join(root, "repository"),
+			LeaseRoot:       filepath.Join(root, "leases"),
+			History:         historyPath(t, root),
+			FinalSaveStatus: "",
+			AgentStore:      filepath.Join(root, "agents.json"),
+		})
+
+		daemonCtx, cancelDaemon := context.WithCancel(ctx)
+
+		d, err := newPickerDaemon(
+			daemonCtx,
+			nil,
+			workspace,
+			ipcSock,
+			"",
+			true,
+			"v-drain-test",
+			nil,
+		)
+		if err != nil {
+			cancelDaemon()
+			t.Fatal(err)
+		}
+
+		d.shutdownGrace = grace
+
+		served := make(chan struct{})
+
+		var serveErr error
+
+		go func() {
+			defer close(served)
+
+			serveErr = d.serve(daemonCtx)
+		}()
+
+		t.Cleanup(func() {
+			cancelDaemon()
+			<-served
+
+			_ = d.close()
+		})
+
+		waitForIPCSocket(t, ipcSock)
+
+		master, slave := ptytest.Open(t)
+		conn := dialIPC(t, ipcSock)
+		t.Cleanup(func() { _ = conn.Close() })
+
+		hello := pickeripc.Hello{
+			BuildID: "v-drain-test",
+			Width:   100,
+			Height:  30,
+			Args: []string{
+				"pick", "ui",
+				"--socket", workspace.Socket,
+				"--no-config",
+				"--mode", "sesh",
+				"--current-session-id", string(origin.ID),
+			},
+			Env: []string{"TERM=xterm-256color", "COLORTERM=truecolor"},
+		}
+		if err := pickeripc.WriteHello(conn, hello, int(slave.Fd()), int(slave.Fd())); err != nil {
+			t.Fatal(err)
+		}
+
+		kind, _, err := pickeripc.ReadFrame(conn)
+		if err != nil || kind != pickeripc.FrameReady {
+			t.Fatalf("handshake reply = %d, %v; want FrameReady", kind, err)
+		}
+
+		var out bytes.Buffer
+
+		buf := make([]byte, 4096)
+		deadline := time.Now().Add(3 * time.Second)
+		found := false
+
+		for time.Now().Before(deadline) {
+			_ = master.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+
+			n, _ := master.Read(buf)
+			if n > 0 {
+				out.Write(buf[:n])
+
+				if bytes.Contains(out.Bytes(), []byte("drain-target")) {
+					found = true
+
+					break
+				}
+			}
+		}
+
+		if !found {
+			t.Fatalf("daemon popup did not render drain-target; got %q", out.String())
+		}
+
+		return ipcSock, master, conn, cancelDaemon, served, &serveErr
+	}
+
+	t.Run("keeps open popup alive until user closes it", func(t *testing.T) {
+		ipcSock, master, conn, cancelDaemon, served, serveErr := openPopup(t, 5*time.Second)
+
+		cancelDaemon()
+
+		// New clients must not connect while draining.
+		sockDeadline := time.Now().Add(time.Second)
+		for time.Now().Before(sockDeadline) {
+			if _, err := os.Stat(ipcSock); errors.Is(err, os.ErrNotExist) {
+				break
+			}
+
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		if _, err := os.Stat(ipcSock); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("ipc socket %s still exists after shutdown signal: %v", ipcSock, err)
+		}
+
+		// The open popup must remain alive rather than getting canceled immediately.
+		select {
+		case <-served:
+			t.Fatalf("daemon exited while popup was still open: %v", *serveErr)
+		case <-time.After(150 * time.Millisecond):
+		}
+
+		if _, err := master.Write([]byte{escByte}); err != nil {
+			t.Fatal(err)
+		}
+
+		kind, payload, err := pickeripc.ReadFrame(conn)
+		if err != nil || kind != pickeripc.FrameExit {
+			t.Fatalf("exit reply = %d, %v; want FrameExit", kind, err)
+		}
+
+		code, err := pickeripc.DecodeExit(payload)
+		if err != nil || code != 0 {
+			t.Fatalf("exit code = %d, %v; want 0", code, err)
+		}
+
+		select {
+		case <-served:
+			if *serveErr != nil {
+				t.Fatalf("daemon serve error = %v, want nil", *serveErr)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("daemon did not exit after open popup closed")
+		}
+	})
+
+	t.Run("cancels open popup after grace period expires", func(t *testing.T) {
+		_, _, conn, cancelDaemon, served, serveErr := openPopup(t, 120*time.Millisecond)
+
+		cancelDaemon()
+
+		kind, _, err := pickeripc.ReadFrame(conn)
+		if err != nil || kind != pickeripc.FrameExit {
+			t.Fatalf("exit reply after grace expiry = %d, %v; want FrameExit", kind, err)
+		}
+
+		select {
+		case <-served:
+			if *serveErr != nil {
+				t.Fatalf("daemon serve error = %v, want nil", *serveErr)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("daemon did not exit after grace expiry")
+		}
+	})
+}
