@@ -5,6 +5,7 @@ package picker
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -236,5 +237,122 @@ func TestDaemonTitleRefresherPublishesUpdatesWithoutBlockingFirstFrame(t *testin
 	case extra := <-updates:
 		t.Fatalf("unexpected broadcast for unchanged title: rev=%d", extra.revision)
 	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestTitleCacheRefreshesPathlessAndDatabaseBackedTitles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+
+	agyDir := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(agyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sql.Open("sqlite", filepath.Join(agyDir, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	if _, err := db.ExecContext(
+		t.Context(),
+		"CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '')",
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.ExecContext(
+		t.Context(),
+		"INSERT INTO conversation_summaries VALUES('agy-conv-1', 'Initial Agy Title')",
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	codexDir := filepath.Join(home, ".codex")
+	if err := os.MkdirAll(codexDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(
+		filepath.Join(codexDir, "session_index.jsonl"),
+		[]byte(`{"id":"codex-conv-1","thread_name":"Initial Codex Title"}`+"\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	observed := []agents.AgentSession{
+		{
+			ID:               "agy-reg",
+			Harness:          string(aht.HarnessAgy),
+			HarnessSessionID: "agy-conv-1",
+			SessionPath:      "",
+			SessionID:        "$1",
+			SessionName:      "work",
+			PaneID:           "%1",
+		},
+		{
+			ID:               "codex-reg",
+			Harness:          string(aht.HarnessCodex),
+			HarnessSessionID: "codex-conv-1",
+			SessionPath:      "",
+			SessionID:        "$1",
+			SessionName:      "work",
+			PaneID:           "%2",
+		},
+	}
+
+	cache := &titleCache{}
+	if !cache.refresh(t.Context(), observed) {
+		t.Fatal("refresh() = false, want true when pathless titles are first loaded")
+	}
+
+	summaries := agentSummaries(observed)
+	cache.applyCached(observed, summaries)
+
+	if got := summaries[0].Agents[0].HarnessSession; got != "Initial Agy Title" {
+		t.Fatalf("agy title = %q, want %q", got, "Initial Agy Title")
+	}
+
+	if got := summaries[0].Agents[1].HarnessSession; got != "Initial Codex Title" {
+		t.Fatalf("codex title = %q, want %q", got, "Initial Codex Title")
+	}
+
+	// Once a native hook populates SessionPath, cached agy titles must still apply without flicker.
+	observed[0].SessionPath = filepath.Join(home, "transcript_full.jsonl")
+	summaries = agentSummaries(observed)
+	cache.applyCached(observed, summaries)
+
+	if got := summaries[0].Agents[0].HarnessSession; got != "Initial Agy Title" {
+		t.Fatalf("agy title after SessionPath populated = %q, want %q", got, "Initial Agy Title")
+	}
+
+	// Database renames must be picked up once the TTL expires.
+	if _, err := db.ExecContext(
+		t.Context(),
+		"UPDATE conversation_summaries SET title='Renamed Agy Title' WHERE conversation_id='agy-conv-1'",
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	agyKey := ttlTitleKey(aht.Session{Harness: aht.HarnessAgy, SessionID: "agy-conv-1"})
+
+	cache.mu.Lock()
+	entry := cache.ttlCache[agyKey]
+	entry.fetchedAt = time.Now().Add(-dynamicTitleTTL - time.Second)
+	cache.ttlCache[agyKey] = entry
+	cache.mu.Unlock()
+
+	if !cache.refresh(t.Context(), observed) {
+		t.Fatal("refresh() = false, want true after database title rename")
+	}
+
+	summaries = agentSummaries(observed)
+	cache.applyCached(observed, summaries)
+
+	if got := summaries[0].Agents[0].HarnessSession; got != "Renamed Agy Title" {
+		t.Fatalf("renamed agy title = %q, want %q", got, "Renamed Agy Title")
 	}
 }
