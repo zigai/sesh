@@ -9,6 +9,7 @@ import (
 	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/automation"
+	"github.com/zigai/sesh/internal/integration/tmuxserver"
 	"github.com/zigai/sesh/internal/snapshot/store"
 )
 
@@ -53,6 +54,10 @@ func FindUnrestored(
 
 	running := make([]string, 0, len(live))
 	for _, session := range live {
+		if tmuxserver.IsInternalSession(session.Name) {
+			continue
+		}
+
 		running = append(running, session.Name)
 	}
 

@@ -7,6 +7,8 @@ import (
 	"strconv"
 
 	gotmux "github.com/zigai/gotmux/tmux"
+
+	"github.com/zigai/sesh/internal/integration/tmuxserver"
 )
 
 // Live is not Present without a tagged window; its record is never matched to a window by
@@ -136,6 +138,10 @@ func locateTasksFromRecords(records gotmux.RecordSet) map[string]Live {
 	located := make(map[string]Live)
 
 	for _, row := range records.Rows {
+		if tmuxserver.IsInternalSession(row["session_name"]) {
+			continue
+		}
+
 		taskID := row[OptionTask]
 		if taskID == "" {
 			continue

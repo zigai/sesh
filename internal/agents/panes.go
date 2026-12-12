@@ -12,6 +12,8 @@ import (
 
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
+
+	"github.com/zigai/sesh/internal/integration/tmuxserver"
 )
 
 var emptyPaneLocation PaneLocation
@@ -107,6 +109,10 @@ func PaneLocationsFromRecords(records gotmux.RecordSet) []PaneLocation {
 	seen := make(map[string]bool, len(records.Rows))
 
 	for _, row := range records.Rows {
+		if tmuxserver.IsInternalSession(row["session_name"]) {
+			continue
+		}
+
 		paneID := row["pane_id"]
 		if paneID == "" || seen[paneID] {
 			continue

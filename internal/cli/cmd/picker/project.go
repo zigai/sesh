@@ -142,6 +142,8 @@ func (frontend projectFrontend) Dispatch(
 		cfg.Theme.Background,
 	)
 
+	_ = closeBorrowedTaskPopup(ctx, server, client)
+
 	if err := client.Handle().Popup(ctx, options); err != nil {
 		return nil, oops.In("cli").With("operation", "open_project_picker").Wrap(err)
 	}

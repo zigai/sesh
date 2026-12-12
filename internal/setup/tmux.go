@@ -14,6 +14,7 @@ import (
 
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/remote"
+	"github.com/zigai/sesh/internal/task"
 )
 
 const (
@@ -200,14 +201,18 @@ func bindingProgram(binding action.Binding, command string) []string {
 }
 
 func popupProgram(mode string, command string) []string {
+	closeBorrowed := `if-shell -F "#{&&:#{` + task.OptionPopupPane +
+		`},#{==:#{window_modal_pane},#{` + task.OptionPopupPane +
+		`}}}" "display-popup -C"`
+
 	// The command the picker saved opens the popup without starting a process first. The launching
 	// command runs instead until one is saved for this client size.
 	return []string{
 		"if-shell",
 		"-F",
 		"#{==:#{" + PopupSizeOption(mode) + "},#{client_width}x#{client_height}}",
-		"run-shell -C " + quote("#{E:"+PopupCommandOption(mode)+"}"),
-		"run-shell -b " + quote(command),
+		closeBorrowed + " ; run-shell -C " + quote("#{E:"+PopupCommandOption(mode)+"}"),
+		closeBorrowed + " ; run-shell -b " + quote(command),
 	}
 }
 

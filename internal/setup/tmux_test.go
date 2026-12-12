@@ -192,3 +192,19 @@ func TestTaskPopupBindingUsesCachedCommandOption(t *testing.T) {
 		}
 	}
 }
+
+func TestPickerPopupBindingClosesBorrowedTaskPopupFirst(t *testing.T) {
+	t.Parallel()
+
+	rendered, err := setup.Bindings([]action.Binding{
+		tmuxBinding("C-o", "root", action.PickPopup.ID, action.Values{}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text := rendered[0].Text()
+	if !strings.Contains(text, "display-popup -C") || !strings.Contains(text, "@sesh_popup_pane") {
+		t.Fatalf("picker binding %q should close borrowed task popup before opening", text)
+	}
+}

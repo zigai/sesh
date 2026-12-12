@@ -755,10 +755,7 @@ func openPickerPopup(
 
 	runtime := commandRuntime{workspace: workspace, state: state}
 
-	targetPane := caller.Pane
-	if targetPane == "" {
-		targetPane = os.Getenv("TMUX_PANE")
-	}
+	targetPane := resolvePickerTargetPane(ctx, server, client, caller.Pane)
 
 	saveDone := make(chan error, 1)
 

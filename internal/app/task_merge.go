@@ -238,17 +238,6 @@ func (local *Local) openTaskRunWindow(
 	name string,
 	args []string,
 ) error {
-	popup, err := local.openPopupServer()
-	if err != nil {
-		return err
-	}
-
-	popupSession, err := task.EnsurePopupSession(ctx, popup, local.cfg.Tasks, record,
-		gotmux.Size{Width: defaultPopupWidth, Height: defaultPopupHeight})
-	if err != nil {
-		return oops.In("app").With("operation", "open_task_popup").Wrap(err)
-	}
-
 	argv, err := local.seshCommand(args)
 	if err != nil {
 		return err
@@ -265,6 +254,32 @@ func (local *Local) openTaskRunWindow(
 			},
 			argv...,
 		)
+	}
+
+	if local.usesNativePopupAttach(ctx) {
+		if _, err := task.OpenParkedRunWindow(
+			ctx,
+			local.server,
+			record,
+			name,
+			argv,
+			gotmux.Size{Width: defaultPopupWidth, Height: defaultPopupHeight},
+		); err != nil {
+			return oops.In("app").With("operation", "open_task_run").Wrap(err)
+		}
+
+		return nil
+	}
+
+	popup, err := local.openPopupServer()
+	if err != nil {
+		return err
+	}
+
+	popupSession, err := task.EnsurePopupSession(ctx, popup, local.cfg.Tasks, record,
+		gotmux.Size{Width: defaultPopupWidth, Height: defaultPopupHeight})
+	if err != nil {
+		return oops.In("app").With("operation", "open_task_popup").Wrap(err)
 	}
 
 	if err := task.OpenRunWindow(ctx, popup, popupSession, record, name, argv); err != nil {

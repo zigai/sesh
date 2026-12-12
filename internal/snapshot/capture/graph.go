@@ -317,6 +317,10 @@ func resolveSelection(snapshot gotmux.Snapshot, selected []gotmux.SessionID) []g
 	resolved := make([]gotmux.SessionID, 0, len(sessions))
 
 	for _, info := range sessions {
+		if tmuxserver.IsInternalSession(info.Name) {
+			continue
+		}
+
 		resolved = append(resolved, info.ID)
 	}
 

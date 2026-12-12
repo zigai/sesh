@@ -10,6 +10,8 @@ import (
 
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
+
+	"github.com/zigai/sesh/internal/integration/tmuxserver"
 )
 
 const (
@@ -168,6 +170,10 @@ func collectAllPanes(
 	)
 
 	for _, sessInfo := range sessionInfos {
+		if tmuxserver.IsInternalSession(sessInfo.Name) {
+			continue
+		}
+
 		if ctx.Err() != nil {
 			return nil, false, oops.In("session").
 				Code("history_failed").

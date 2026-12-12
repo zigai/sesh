@@ -176,6 +176,10 @@ func openTaskPicker(
 		return oops.In("cli").With("operation", "resolve_popup_client").Wrap(err)
 	}
 
+	if restoredPane := closeBorrowedTaskPopup(ctx, server, client); restoredPane != "" {
+		caller.Pane = restoredPane
+	}
+
 	handoff := taskHandoff{
 		Show:     "",
 		Reopen:   false,

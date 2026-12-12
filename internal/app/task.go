@@ -30,6 +30,8 @@ const (
 	paneEnvironment      = "TMUX_PANE"
 	popupWidthShare      = 85
 	popupHeightShare     = 80
+	popupPercentBase     = 100
+	popupBorderCells     = 2
 	defaultPopupExecCols = 80
 	defaultPopupExecRows = 24
 	popupExecVerb        = "popup-exec"
@@ -529,13 +531,17 @@ func (local *Local) openTaskPopup(
 		return result, err
 	}
 
-	clientTermBytes, _ := client.Format(ctx, "#{client_termname}")
-	resolvedTerm := task.ResolvePopupTerm(string(clientTermBytes))
-
 	executable, err := seshExecutable()
 	if err != nil {
 		return result, err
 	}
+
+	if local.usesNativePopupAttach(ctx) {
+		return result, local.openNativeTaskPopup(ctx, caller, place, client, executable)
+	}
+
+	clientTermBytes, _ := client.Format(ctx, "#{client_termname}")
+	resolvedTerm := task.ResolvePopupTerm(string(clientTermBytes))
 
 	outerSocket := local.server.Endpoint().SocketPath
 	local.saveTaskPopupCommand(ctx, executable, outerSocket)
@@ -659,16 +665,24 @@ func (local *Local) PrepareTaskPopupExec(
 }
 
 func (local *Local) PruneOrphanedPopups(ctx context.Context, tmuxEnv string) error {
+	var parkedErr error
+	if err := task.PruneOrphanedParkedPopups(ctx, local.server); err != nil {
+		parkedErr = oops.In("app").With("operation", "prune_task_popups").Wrap(err)
+	}
+
 	popup, err := local.openPopupServerWithEnv(tmuxEnv)
 	if err != nil {
-		return err
+		return errors.Join(parkedErr, err)
 	}
 
 	if err := task.PruneOrphanedPopups(ctx, local.server, popup); err != nil {
-		return oops.In("app").With("operation", "prune_task_popups").Wrap(err)
+		return errors.Join(
+			parkedErr,
+			oops.In("app").With("operation", "prune_task_popups").Wrap(err),
+		)
 	}
 
-	return nil
+	return parkedErr
 }
 
 func (local *Local) HandoffPopup(
@@ -841,6 +855,214 @@ func (local *Local) resolvePopupExecTarget(
 		ClientEnv:          req.ClientEnv,
 		ExistingServerOnly: req.ExistingServerOnly,
 	}, nil
+}
+
+func (local *Local) usesNativePopupAttach(ctx context.Context) bool {
+	if local.cfg.Tasks.PopupConfig != "" {
+		return false
+	}
+
+	return tmuxserver.SupportsPopupAttach(ctx, local.server)
+}
+
+func (local *Local) openNativeTaskPopup(
+	ctx context.Context,
+	caller action.Caller,
+	place task.Place,
+	client gotmux.Client,
+	executable string,
+) error {
+	local.saveNativeTaskPopupCommand(ctx, executable)
+
+	modalPane, _ := task.WindowModalPane(ctx, local.server, place.Window)
+	if modalPane != "" && modalPane == place.Pane {
+		if err := task.CloseModalPopup(ctx, local.server, client); err != nil {
+			return oops.In("app").With("operation", "close_task_popup").Wrap(err)
+		}
+
+		return nil
+	}
+
+	target, err := local.resolveNativePopupTarget(ctx, place)
+	if err != nil {
+		return err
+	}
+
+	size := popupInteriorSize(caller.Width, caller.Height)
+
+	paneID, isPlaceholder, err := task.EnsureParkedPopupPane(ctx, local.server, target, size)
+	if err != nil {
+		return oops.In("app").With("operation", "open_task_popup").Wrap(err)
+	}
+
+	if err := local.attachAndBindNativePopup(
+		ctx,
+		place,
+		client,
+		target,
+		paneID,
+		isPlaceholder,
+	); err != nil {
+		return err
+	}
+
+	_ = task.PruneOrphanedParkedPopups(ctx, local.server)
+
+	return nil
+}
+
+func (local *Local) attachAndBindNativePopup(
+	ctx context.Context,
+	place task.Place,
+	client gotmux.Client,
+	target task.PopupTarget,
+	paneID gotmux.PaneID,
+	isPlaceholder bool,
+) error {
+	if !isPlaceholder {
+		if err := task.BindPopupOption(
+			ctx,
+			local.server,
+			local.cfg.Tasks.PopupScope,
+			place.Window,
+			place.Session,
+			target.Directory,
+			target.TaskID,
+			paneID,
+		); err != nil {
+			return oops.In("app").With("operation", "bind_task_popup").Wrap(err)
+		}
+	}
+
+	if err := task.AttachParkedPopup(
+		ctx,
+		local.server,
+		client,
+		paneID,
+		popupWidthShare,
+		popupHeightShare,
+	); err != nil {
+		if popupAlreadyOpen(err) {
+			return nil
+		}
+
+		return oops.In("app").With("operation", "open_task_popup").Wrap(err)
+	}
+
+	if isPlaceholder {
+		attachedPane, modalErr := task.WindowModalPane(ctx, local.server, place.Window)
+		if modalErr == nil && attachedPane != "" {
+			_ = task.BindPopupOption(
+				ctx,
+				local.server,
+				local.cfg.Tasks.PopupScope,
+				place.Window,
+				place.Session,
+				target.Directory,
+				target.TaskID,
+				attachedPane,
+			)
+		}
+	}
+
+	return nil
+}
+
+func (local *Local) resolveNativePopupTarget(
+	ctx context.Context,
+	place task.Place,
+) (task.PopupTarget, error) {
+	if place.Task != "" {
+		record, err := local.taskRecord(ctx, place.Task)
+		if err != nil {
+			return task.PopupTarget{}, err
+		}
+
+		return task.PopupTarget{
+			SessionName:        task.PopupSessionName(record.ID),
+			Directory:          record.Directory,
+			TaskID:             record.ID,
+			Env:                task.Env(record),
+			ClientEnv:          nil,
+			ExistingServerOnly: false,
+		}, nil
+	}
+
+	dir := task.CanonicalPopupDir(place.Dir)
+	name := task.ParkedPopupWindowName(
+		local.cfg.Tasks.PopupScope,
+		string(place.Window),
+		string(place.Session),
+		dir,
+		"",
+	)
+
+	return task.PopupTarget{
+		SessionName:        name,
+		Directory:          dir,
+		TaskID:             "",
+		Env:                nil,
+		ClientEnv:          nil,
+		ExistingServerOnly: false,
+	}, nil
+}
+
+func (local *Local) saveNativeTaskPopupCommand(ctx context.Context, executable string) {
+	if local.cfg.Source().Path == "-" {
+		return
+	}
+
+	command := local.nativeTaskPopupCommand(executable)
+	_ = local.server.Options().SetUser(ctx, setup.TaskPopupCommandOption, command)
+}
+
+func (local *Local) nativeTaskPopupCommand(executable string) string {
+	fallbackWords := []string{setup.ShellWord(executable), "task", "popup"}
+
+	source := local.cfg.Source()
+	if source.WithoutConfig {
+		fallbackWords = append(fallbackWords, "--no-config")
+	} else if source.Path != "" && source.Path != "-" {
+		fallbackWords = append(fallbackWords, "--config", setup.ShellWord(source.Path))
+	}
+
+	fallbackWords = append(
+		fallbackWords,
+		"--client", "'#{client_name}'",
+		"--pane", "'#{pane_id}'",
+		"--client-session", "'#{session_id}'",
+		"--client-width", "'#{client_width}'",
+		"--client-height", "'#{client_height}'",
+		"--"+setup.BindingFlag,
+	)
+
+	openCond := "#{&&:#{" + task.OptionPopupPane + "}," +
+		"#{==:#{window_modal_pane},#{" + task.OptionPopupPane + "}}}"
+	aliveCond := "#{&&:#{" + task.OptionPopupPane + "}," +
+		"#{&&:#{||:#{!:#{" + task.OptionPopupDir + "}}," +
+		"#{==:#{" + task.OptionPopupDir + "},#{pane_current_path}}}," +
+		"#{m:*_#{" + task.OptionPopupPane + "}_*,_#{S:#{W:#{P:#{pane_id}_}}}}}}"
+	attachCmd := "display-popup -E -x C -y C -w " +
+		strconv.Itoa(popupWidthShare) + "% -h " +
+		strconv.Itoa(popupHeightShare) + "% -p \"#{" + task.OptionPopupPane + "}\""
+	fallbackCmd := "run-shell -b " + tmuxPopupWord(strings.Join(fallbackWords, " "))
+
+	return `if-shell -F "` + openCond + `" { display-popup -C } { ` +
+		`if-shell -F "` + aliveCond + `" { ` + attachCmd + ` } { ` + fallbackCmd + ` } }`
+}
+
+func popupInteriorSize(widthRaw string, heightRaw string) gotmux.Size {
+	clientWidth, _ := strconv.Atoi(strings.TrimSpace(widthRaw))
+	clientHeight, _ := strconv.Atoi(strings.TrimSpace(heightRaw))
+
+	if clientWidth <= 0 || clientHeight <= 0 {
+		return gotmux.Size{Width: defaultPopupExecCols, Height: defaultPopupExecRows}
+	}
+
+	width := max((clientWidth*popupWidthShare)/popupPercentBase-popupBorderCells, 1)
+	height := max((clientHeight*popupHeightShare)/popupPercentBase-popupBorderCells, 1)
+
+	return gotmux.Size{Width: width, Height: height}
 }
 
 func (local *Local) saveTaskPopupCommand(

@@ -213,25 +213,36 @@ func (local *Local) taskRecord(ctx context.Context, id string) (task.Record, err
 }
 
 func (local *Local) closeTaskPopup(ctx context.Context, id string) error {
+	var parkedErr error
+	if err := task.CloseParkedTaskPopup(ctx, local.server, id); err != nil {
+		parkedErr = oops.In("app").With("operation", "close_task_popup").Wrap(err)
+	}
+
 	popup, err := local.openPopupServer()
 	if err != nil {
-		return err
+		return errors.Join(parkedErr, err)
 	}
 
 	popupSession, err := popup.FindSession(ctx, task.PopupSessionName(id))
 	if errors.Is(err, gotmux.ErrNotFound) || errors.Is(err, gotmux.ErrNoServer) {
-		return nil
+		return parkedErr
 	}
 
 	if err != nil {
-		return oops.In("app").With("operation", "find_task_popup").Wrap(err)
+		return errors.Join(
+			parkedErr,
+			oops.In("app").With("operation", "find_task_popup").Wrap(err),
+		)
 	}
 
 	if err := popupSession.Kill(ctx); err != nil && !errors.Is(err, gotmux.ErrNotFound) {
-		return oops.In("app").With("operation", "close_task_popup").Wrap(err)
+		return errors.Join(
+			parkedErr,
+			oops.In("app").With("operation", "close_task_popup").Wrap(err),
+		)
 	}
 
-	return nil
+	return parkedErr
 }
 
 func actionCommand(configured config.MenuItemConfig, record task.Record) ([]string, error) {

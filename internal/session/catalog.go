@@ -16,6 +16,7 @@ import (
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
 
+	"github.com/zigai/sesh/internal/integration/tmuxserver"
 	"github.com/zigai/sesh/internal/snapshot/store"
 )
 
@@ -344,6 +345,10 @@ func buildLiveRows(
 ) []Session {
 	result := make([]Session, 0, len(infos))
 	for _, info := range infos {
+		if tmuxserver.IsInternalSession(info.Name) {
+			continue
+		}
+
 		row := buildLiveSession(info, socket, identity, currentSession)
 		if row.Current && invokingPane != "" {
 			row.ActivePaneID = invokingPane

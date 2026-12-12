@@ -4,6 +4,7 @@ package picker
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/zigai/sesh/internal/cli/actioncli"
 	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/session"
+	"github.com/zigai/sesh/internal/task"
 )
 
 type popupFrontend struct {
@@ -108,4 +110,48 @@ func checkPopupClientSession(
 	}
 
 	return nil
+}
+
+func resolvePickerTargetPane(
+	ctx context.Context,
+	server *gotmux.Server,
+	client gotmux.ClientInfo,
+	callerPane string,
+) string {
+	targetPane := callerPane
+	if targetPane == "" {
+		targetPane = os.Getenv("TMUX_PANE")
+	}
+
+	if restoredPane := closeBorrowedTaskPopup(ctx, server, client); restoredPane != "" {
+		return restoredPane
+	}
+
+	return targetPane
+}
+
+func closeBorrowedTaskPopup(
+	ctx context.Context,
+	server *gotmux.Server,
+	client gotmux.ClientInfo,
+) string {
+	cond := gotmux.Format(
+		"#{&&:#{" + task.OptionPopupPane + "},#{==:#{window_modal_pane},#{" + task.OptionPopupPane + "}}}",
+	)
+
+	raw, err := client.Handle().Format(ctx, cond)
+	if err != nil || strings.TrimSpace(string(raw)) != "1" {
+		return ""
+	}
+
+	if err := task.CloseModalPopup(ctx, server, client.Handle()); err != nil {
+		return ""
+	}
+
+	paneRaw, err := client.Handle().Format(ctx, "#{pane_id}")
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(string(paneRaw))
 }

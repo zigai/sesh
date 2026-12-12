@@ -1,6 +1,8 @@
 package tmuxserver
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -18,9 +20,34 @@ const (
 	interactiveCommandTimeout = 24 * time.Hour
 
 	OutputBytes = model.MaxArtifactBytes
+
+	// PopupParkingSessionName holds parked persistent popup panes on tmux servers with display-popup -p.
+	PopupParkingSessionName = "_sesh_popups"
 )
 
 var ErrEndpoint = errors.New("an explicit absolute tmux socket is required")
+
+func IsInternalSession(name string) bool {
+	return name == PopupParkingSessionName
+}
+
+func SupportsPopupAttach(ctx context.Context, server *gotmux.Server) bool {
+	if server == nil {
+		return false
+	}
+
+	cmd, err := gotmux.NewCommand("list-commands", "display-popup")
+	if err != nil {
+		return false
+	}
+
+	res, err := server.Run(ctx, cmd)
+	if err != nil {
+		return false
+	}
+
+	return bytes.Contains(res.Stdout, []byte("[-p src-pane]"))
+}
 
 func Open(socket string) (*gotmux.Server, error) {
 	return openWithBinary(socket, serverBinary(socket))
