@@ -17,8 +17,8 @@ import (
 
 const (
 	minTmuxMajor = 3
-	minTmuxMinor = 6
-	tmuxRequired = "3.6"
+	minTmuxMinor = 7
+	tmuxRequired = "3.7"
 	upgradeTmux  = "Install tmux " + tmuxRequired + " or later"
 )
 

@@ -3,7 +3,7 @@
 [![tests](https://img.shields.io/github/actions/workflow/status/zigai/sesh/test.yml?branch=master&label=tests&labelColor=30363d)](https://github.com/zigai/sesh/actions/workflows/test.yml)
 [![lint](https://img.shields.io/github/actions/workflow/status/zigai/sesh/lint.yml?branch=master&label=lint&labelColor=30363d)](https://github.com/zigai/sesh/actions/workflows/lint.yml)
 [![go](https://img.shields.io/github/go-mod/go-version/zigai/sesh?label=&logo=go&logoColor=white&labelColor=30363d)](go.mod)
-[![tmux](https://img.shields.io/badge/tmux-3.6+-blue?logo=tmux&logoColor=white&labelColor=30363d)](https://github.com/tmux/tmux)
+[![tmux](https://img.shields.io/badge/tmux-3.7+-blue?logo=tmux&logoColor=white&labelColor=30363d)](https://github.com/tmux/tmux)
 
 ---
 
@@ -25,7 +25,7 @@
 go install github.com/zigai/sesh/cmd/sesh@latest
 ```
 
-Requires Linux or macOS, tmux 3.6+, Go 1.27.4+, and [AHT](https://github.com/zigai/aht) for agent features.
+Requires Linux or macOS, tmux 3.7+, Go 1.27.4+, and [AHT](https://github.com/zigai/aht) for agent features.
 
 ## Quick start
 
