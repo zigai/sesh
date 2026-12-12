@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -362,5 +363,45 @@ func TestSeededPopupStartupStaysPopulatedAndSilent(t *testing.T) {
 
 	if records := loggingTestRecords(t, &output); len(records) != 0 {
 		t.Fatalf("seeded popup records = %#v, want none", records)
+	}
+}
+
+func TestDeferredFirstFrameLogsAfterPaintWithEndToEndBreakdown(t *testing.T) {
+	var output bytes.Buffer
+
+	model := loggingTestModel(t, &output)
+	model.mode = modePopup
+	model.SetSize(80, 20)
+	model.SetDeferFirstFrameLog(true)
+	model.SetLaunchedAt(time.Now().Add(-10 * time.Millisecond))
+	model.Init()
+
+	model.handleSessionLoadResult(sessionLoadResultMsg{
+		sessions: []session.Session{{ID: "$1", Name: "alpha", Kind: session.KindLive}},
+		status:   session.StatusComplete,
+	})
+
+	if records := loggingTestRecords(t, &output); len(records) != 0 {
+		t.Fatalf("deferred first_frame logged before paint: %#v", records)
+	}
+
+	model.RecordFirstFramePainted(time.Now())
+
+	records := loggingTestRecords(t, &output)
+	if len(records) != 1 {
+		t.Fatalf("records after paint = %#v, want 1", records)
+	}
+
+	record := records[0]
+	for _, field := range []string{
+		"load_ms",
+		"shim_to_init_ms",
+		"apply_ms",
+		"render_write_ms",
+		"since_launch_ms",
+	} {
+		if _, ok := record[field]; !ok {
+			t.Errorf("first_frame record missing %q: %#v", field, record)
+		}
 	}
 }

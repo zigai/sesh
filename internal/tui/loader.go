@@ -1298,15 +1298,47 @@ func (m *Model) agentSummaryWatchEnabled() bool {
 }
 
 func (m *Model) logPopupLoadShown(timing *sessionLoadTiming) {
+	now := time.Now()
+
 	switch m.popupStartup {
 	case popupStartupWaiting:
+		if m.deferFirstFrameLog {
+			loaders := *timing
+			m.pendingFirstFrame = &pendingFirstFrame{
+				readyAt:   now,
+				appliedAt: time.Time{},
+				loaders:   &loaders,
+				rowsShown: false,
+			}
+
+			return
+		}
+
 		logTUIFirstFrame(
 			m.operationContext(),
-			firstFrameTimingAt(m.initializedAt, m.launchedAt, timing, time.Now()),
+			firstFrameTimingAt(m.initializedAt, m.launchedAt, timing, now),
 		)
 	case popupStartupLoading:
-		logTUIRowsShown(m.operationContext(), time.Since(m.initializedAt), timing)
+		if m.deferFirstFrameLog {
+			loaders := *timing
+			m.pendingFirstFrame = &pendingFirstFrame{
+				readyAt:   now,
+				appliedAt: time.Time{},
+				loaders:   &loaders,
+				rowsShown: true,
+			}
+
+			return
+		}
+
+		logTUIRowsShown(m.operationContext(), now.Sub(m.initializedAt), 0, 0, false, timing)
 	case popupStartupContent:
+	}
+}
+
+func (m *Model) markPopupLoadApplied() {
+	if m.pendingFirstFrame != nil && m.pendingFirstFrame.appliedAt.IsZero() {
+		m.pendingFirstFrame.appliedAt = time.Now()
 	}
 }
 
@@ -1324,7 +1356,10 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 	}
 
 	if msg.catalogErr != nil && len(msg.sessions) == 0 {
-		return m.handleCatalogLoadFailure(msg.catalogErr)
+		cmd := m.handleCatalogLoadFailure(msg.catalogErr)
+		m.markPopupLoadApplied()
+
+		return cmd
 	}
 
 	m.observeCatalogLoad(msg.catalogErr, tuiLogOutcomeDegradation)
@@ -1338,6 +1373,8 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 	if cachedGit {
 		m.providerRunner.Publish(providers.Git, m.gitProviderRows(m.agentGit))
 	}
+
+	m.markPopupLoadApplied()
 
 	commands := []tea.Cmd{
 		m.persistAgentViewsCommand(views),

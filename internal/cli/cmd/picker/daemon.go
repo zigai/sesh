@@ -747,8 +747,13 @@ func (d *pickerDaemon) runPopupSession(
 		return 1, false
 	}
 
-	if parsed.launchedAt > 0 {
-		launched := time.Unix(0, parsed.launchedAt)
+	launchedAt := parsed.launchedAt
+	if launchedAt <= 0 {
+		launchedAt = hello.LaunchedAtUnixNano
+	}
+
+	if launchedAt > 0 {
+		launched := time.Unix(0, launchedAt)
 		if now := time.Now(); !launched.After(now) && now.Sub(launched) <= launchMaxAge {
 			model.SetLaunchedAt(launched)
 		}

@@ -73,8 +73,20 @@ type tuiLogOperation string
 type firstFrameTiming struct {
 	load        time.Duration
 	loaders     *sessionLoadTiming
+	shimToInit  time.Duration
+	hasShimInit bool
+	apply       time.Duration
+	renderWrite time.Duration
+	hasRender   bool
 	sinceLaunch time.Duration
 	launched    bool
+}
+
+type pendingFirstFrame struct {
+	readyAt   time.Time
+	appliedAt time.Time
+	loaders   *sessionLoadTiming
+	rowsShown bool
 }
 
 type tuiLogOutcome uint8
@@ -393,6 +405,15 @@ func logTUIFirstFrame(ctx context.Context, timing firstFrameTiming) {
 			Func(agentPartTimings(timing.loaders.agentParts))
 	}
 
+	if timing.hasShimInit {
+		event.Int64("shim_to_init_ms", timing.shimToInit.Milliseconds())
+	}
+
+	if timing.hasRender {
+		event.Int64("apply_ms", timing.apply.Milliseconds()).
+			Int64("render_write_ms", timing.renderWrite.Milliseconds())
+	}
+
 	if timing.launched {
 		event.Int64("since_launch_ms", timing.sinceLaunch.Milliseconds())
 	}
@@ -400,16 +421,29 @@ func logTUIFirstFrame(ctx context.Context, timing firstFrameTiming) {
 	event.Msg("tui first frame shown")
 }
 
-func logTUIRowsShown(ctx context.Context, sinceInit time.Duration, timing *sessionLoadTiming) {
-	zerolog.Ctx(ctx).Info().
+func logTUIRowsShown(
+	ctx context.Context,
+	sinceInit time.Duration,
+	apply time.Duration,
+	renderWrite time.Duration,
+	hasRender bool,
+	timing *sessionLoadTiming,
+) {
+	event := zerolog.Ctx(ctx).Info().
 		Str("component", "tui").
 		Str("operation", tuiOperationRowsShown).
 		Str("status", "ok").
 		Int64("since_init_ms", sinceInit.Milliseconds()).
 		Int64("catalog_ms", timing.catalog.Milliseconds()).
 		Int64("agents_ms", timing.agents.Milliseconds()).
-		Func(agentPartTimings(timing.agentParts)).
-		Msg("tui rows shown after the first frame")
+		Func(agentPartTimings(timing.agentParts))
+
+	if hasRender {
+		event.Int64("apply_ms", apply.Milliseconds()).
+			Int64("render_write_ms", renderWrite.Milliseconds())
+	}
+
+	event.Msg("tui rows shown after the first frame")
 }
 
 func agentPartTimings(parts AgentLoadTiming) func(*zerolog.Event) {
@@ -426,7 +460,17 @@ func firstFrameTimingAt(
 	load *sessionLoadTiming,
 	now time.Time,
 ) firstFrameTiming {
-	timing := firstFrameTiming{load: 0, loaders: load, sinceLaunch: 0, launched: false}
+	timing := firstFrameTiming{
+		load:        0,
+		loaders:     load,
+		shimToInit:  0,
+		hasShimInit: false,
+		apply:       0,
+		renderWrite: 0,
+		hasRender:   false,
+		sinceLaunch: 0,
+		launched:    false,
+	}
 	if !initializedAt.IsZero() {
 		timing.load = now.Sub(initializedAt)
 	}
@@ -434,7 +478,49 @@ func firstFrameTimingAt(
 	if !launchedAt.IsZero() && !launchedAt.After(now) {
 		timing.sinceLaunch = now.Sub(launchedAt)
 		timing.launched = true
+
+		if !initializedAt.IsZero() && !launchedAt.After(initializedAt) {
+			timing.shimToInit = initializedAt.Sub(launchedAt)
+			timing.hasShimInit = true
+		}
 	}
+
+	return timing
+}
+
+func paintedRenderDurations(
+	pending *pendingFirstFrame,
+	paintedAt time.Time,
+) (time.Duration, time.Duration, bool) {
+	if pending.appliedAt.IsZero() {
+		return 0, 0, false
+	}
+
+	var apply, renderWrite time.Duration
+	if !pending.appliedAt.Before(pending.readyAt) {
+		apply = pending.appliedAt.Sub(pending.readyAt)
+	}
+
+	if !paintedAt.Before(pending.appliedAt) {
+		renderWrite = paintedAt.Sub(pending.appliedAt)
+	}
+
+	return apply, renderWrite, true
+}
+
+func paintedFirstFrameTiming(
+	initializedAt time.Time,
+	launchedAt time.Time,
+	pending *pendingFirstFrame,
+	paintedAt time.Time,
+) firstFrameTiming {
+	timing := firstFrameTimingAt(initializedAt, launchedAt, pending.loaders, pending.readyAt)
+	if !launchedAt.IsZero() && !launchedAt.After(paintedAt) {
+		timing.sinceLaunch = paintedAt.Sub(launchedAt)
+		timing.launched = true
+	}
+
+	timing.apply, timing.renderWrite, timing.hasRender = paintedRenderDurations(pending, paintedAt)
 
 	return timing
 }

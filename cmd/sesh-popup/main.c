@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -23,7 +24,7 @@ extern char **environ;
 
 enum {
     IPC_MAGIC = 0x53455348U,
-    IPC_VERSION = 1U,
+    IPC_VERSION = 2U,
     FRAME_HELLO = 1,
     FRAME_RESIZE = 2,
     FRAME_FALLBACK = 3,
@@ -65,6 +66,19 @@ static void put_u32(uint8_t *dst, uint32_t v) {
     dst[1] = (uint8_t)((v >> 16) & 0xffU);
     dst[2] = (uint8_t)((v >> 8) & 0xffU);
     dst[3] = (uint8_t)(v & 0xffU);
+}
+
+static void put_u64(uint8_t *dst, uint64_t v) {
+    put_u32(dst, (uint32_t)(v >> 32));
+    put_u32(dst + 4, (uint32_t)(v & 0xffffffffU));
+}
+
+static uint64_t now_unix_nano(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
 static uint16_t get_u16(const uint8_t *src) {
@@ -258,7 +272,7 @@ static void get_term_size(uint16_t *w, uint16_t *h) {
     *h = 0;
 }
 
-static int send_hello(int sock, char **sub_argv, int sub_argc) {
+static int send_hello(int sock, char **sub_argv, int sub_argc, uint64_t launched_at) {
     const char *envs[MAX_ENV_COUNT];
     int envc = 0;
     char cwd_buf[4096];
@@ -289,7 +303,7 @@ static int send_hello(int sock, char **sub_argv, int sub_argc) {
     const char *build_id = SESH_BUILD_ID;
     size_t build_len = strlen(build_id);
 
-    size_t payload_len = 12 + 2 + 4 + build_len;
+    size_t payload_len = 20 + 2 + 4 + build_len;
     for (int i = 0; i < sub_argc; i++) {
         payload_len += 4 + strlen(sub_argv[i]);
     }
@@ -322,6 +336,8 @@ static int send_hello(int sock, char **sub_argv, int sub_argc) {
     p += 2;
     put_u16(p, height);
     p += 2;
+    put_u64(p, launched_at);
+    p += 8;
     put_u16(p, (uint16_t)sub_argc);
     p += 2;
 
@@ -537,6 +553,7 @@ static int send_resize(int sock) {
 }
 
 int main(int argc, char **argv) {
+    uint64_t launched_at = now_unix_nano();
     const char *ipc_socket = NULL;
     const char *fallback = NULL;
     int sep = -1;
@@ -568,7 +585,7 @@ int main(int argc, char **argv) {
         exec_fallback(fallback, sub_argv, sub_argc);
     }
 
-    if (send_hello(sock, sub_argv, sub_argc) < 0) {
+    if (send_hello(sock, sub_argv, sub_argc, launched_at) < 0) {
         close(sock);
         exec_fallback(fallback, sub_argv, sub_argc);
     }

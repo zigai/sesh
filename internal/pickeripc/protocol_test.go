@@ -36,10 +36,18 @@ func TestHelloRoundTripWithFDPassing(t *testing.T) {
 	defer func() { _ = outW.Close() }()
 
 	want := Hello{
-		BuildID: "v0.2.0-abc123",
-		Width:   140,
-		Height:  38,
-		Args:    []string{"pick", "ui", "--socket", "/tmp/tmux-1000/default", "--mode", "agents"},
+		BuildID:            "v0.2.0-abc123",
+		Width:              140,
+		Height:             38,
+		LaunchedAtUnixNano: 1790000000123456789,
+		Args: []string{
+			"pick",
+			"ui",
+			"--socket",
+			"/tmp/tmux-1000/default",
+			"--mode",
+			"agents",
+		},
 		Env: []string{
 			"TERM=xterm-256color",
 			"COLORTERM=truecolor",

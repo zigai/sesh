@@ -19,7 +19,7 @@ import (
 
 const (
 	Magic           uint32 = 0x53455348
-	ProtocolVersion uint16 = 1
+	ProtocolVersion uint16 = 2
 
 	FrameHello    byte = 1
 	FrameResize   byte = 2
@@ -30,7 +30,7 @@ const (
 
 	frameHeaderSize  = 5
 	maxFramePayload  = 256 * 1024
-	helloHeaderBytes = 12
+	helloHeaderBytes = 20
 	uint16Bytes      = 2
 	uint32Bytes      = 4
 	resizeBytes      = 4
@@ -40,6 +40,7 @@ const (
 	controlBufBytes  = 64
 	expectedFDCount  = 2
 	maxUint16        = 0xffff
+	mathMaxInt64     = 1<<63 - 1
 )
 
 var (
@@ -53,11 +54,12 @@ var (
 )
 
 type Hello struct {
-	BuildID string
-	Width   uint16
-	Height  uint16
-	Args    []string
-	Env     []string
+	BuildID            string
+	Width              uint16
+	Height             uint16
+	LaunchedAtUnixNano int64
+	Args               []string
+	Env                []string
 }
 
 type ExecPlan struct {
@@ -125,6 +127,7 @@ func EncodeHello(hello Hello) ([]byte, error) {
 	buf = binary.BigEndian.AppendUint16(buf, ProtocolVersion)
 	buf = binary.BigEndian.AppendUint16(buf, hello.Width)
 	buf = binary.BigEndian.AppendUint16(buf, hello.Height)
+	buf = binary.BigEndian.AppendUint64(buf, checkedUnixNano(hello.LaunchedAtUnixNano))
 	buf = binary.BigEndian.AppendUint16(buf, checkedUint16(len(hello.Args)))
 
 	for _, arg := range hello.Args {
@@ -158,9 +161,10 @@ func DecodeHello(payload []byte) (Hello, error) {
 
 	hello.Width = binary.BigEndian.Uint16(payload[6:8])
 	hello.Height = binary.BigEndian.Uint16(payload[8:10])
-	argc := int(binary.BigEndian.Uint16(payload[10:12]))
+	hello.LaunchedAtUnixNano = decodeUnixNano(binary.BigEndian.Uint64(payload[10:18]))
+	argc := int(binary.BigEndian.Uint16(payload[18:20]))
 
-	rest := payload[12:]
+	rest := payload[20:]
 
 	args, rest, err := readStringList(rest, argc)
 	if err != nil {
@@ -461,6 +465,22 @@ func checkedUint32(n int) uint32 {
 	}
 
 	return uint32(n)
+}
+
+func checkedUnixNano(ns int64) uint64 {
+	if ns <= 0 {
+		return 0
+	}
+
+	return uint64(ns)
+}
+
+func decodeUnixNano(ns uint64) int64 {
+	if ns > mathMaxInt64 {
+		return 0
+	}
+
+	return int64(ns)
 }
 
 func appendLengthPrefixed(dst []byte, value string) []byte {

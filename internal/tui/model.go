@@ -193,6 +193,8 @@ type Model struct {
 	paneAfterQuit                string
 	loadingSessions              bool
 	popupStartup                 popupStartupPresentation
+	deferFirstFrameLog           bool
+	pendingFirstFrame            *pendingFirstFrame
 	launchedAt                   time.Time
 	initializedAt                time.Time
 	agentLayoutKey               agentLayoutReflow
@@ -424,6 +426,8 @@ func buildModel(
 		taskProject:                  "",
 		loadingSessions:              false,
 		popupStartup:                 popupStartupContent,
+		deferFirstFrameLog:           false,
+		pendingFirstFrame:            nil,
 		launchedAt:                   time.Time{},
 		initializedAt:                time.Time{},
 		agentLayoutKey: agentLayoutReflow{
@@ -608,6 +612,40 @@ func (m *Model) SetLaunchedAt(launchedAt time.Time) {
 	if m != nil {
 		m.launchedAt = launchedAt
 	}
+}
+
+func (m *Model) SetDeferFirstFrameLog(deferLog bool) {
+	if m != nil {
+		m.deferFirstFrameLog = deferLog
+	}
+}
+
+func (m *Model) RecordFirstFramePainted(paintedAt time.Time) {
+	if m == nil || m.pendingFirstFrame == nil {
+		return
+	}
+
+	pending := m.pendingFirstFrame
+	m.pendingFirstFrame = nil
+
+	if pending.rowsShown {
+		apply, renderWrite, hasRender := paintedRenderDurations(pending, paintedAt)
+		logTUIRowsShown(
+			m.operationContext(),
+			paintedAt.Sub(m.initializedAt),
+			apply,
+			renderWrite,
+			hasRender,
+			pending.loaders,
+		)
+
+		return
+	}
+
+	logTUIFirstFrame(
+		m.operationContext(),
+		paintedFirstFrameTiming(m.initializedAt, m.launchedAt, pending, paintedAt),
+	)
 }
 
 func (m *Model) DeferredSwitchTarget() (session.Session, bool) {
@@ -1141,10 +1179,21 @@ func (m *Model) handleWindowSize(msg tea.WindowSizeMsg) {
 
 func (m *Model) handlePopupStartupDeadline() (tea.Model, tea.Cmd) {
 	if m.popupStartup == popupStartupWaiting {
-		logTUIFirstFrame(
-			m.operationContext(),
-			firstFrameTimingAt(m.initializedAt, m.launchedAt, nil, time.Now()),
-		)
+		now := time.Now()
+		if m.deferFirstFrameLog {
+			m.pendingFirstFrame = &pendingFirstFrame{
+				readyAt:   now,
+				appliedAt: now,
+				loaders:   nil,
+				rowsShown: false,
+			}
+		} else {
+			logTUIFirstFrame(
+				m.operationContext(),
+				firstFrameTimingAt(m.initializedAt, m.launchedAt, nil, now),
+			)
+		}
+
 		m.popupStartup = popupStartupLoading
 	}
 
