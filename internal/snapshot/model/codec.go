@@ -12,7 +12,10 @@ import (
 	"github.com/zigai/sesh/internal/strictjson"
 )
 
-const bytesBase64Member = "base64"
+const (
+	bytesBase64Member    = "base64"
+	maxManifestJSONDepth = 160
+)
 
 var (
 	ErrInvalid = errors.New("invalid native snapshot")
@@ -113,7 +116,7 @@ func Decode(data []byte) (Manifest, error) {
 			Wrap(ErrVersion)
 	}
 
-	m, err := strictjson.Decode[Manifest](data)
+	m, err := strictjson.DecodeMaxDepth[Manifest](data, maxManifestJSONDepth)
 	if err != nil {
 		return Manifest{}, oops.In("snapshot.model").
 			Code("snapshot_invalid").

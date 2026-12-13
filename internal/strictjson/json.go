@@ -26,6 +26,14 @@ type structFields struct {
 }
 
 func Decode[T any](data []byte) (T, error) {
+	return DecodeMaxDepth[T](data, maxDepth)
+}
+
+func DecodeMaxDepth[T any](data []byte, depthLimit int) (T, error) {
+	if depthLimit <= 0 {
+		depthLimit = maxDepth
+	}
+
 	var value T
 	if err := json.Unmarshal(data, &value, json.RejectUnknownMembers(true)); err != nil {
 		var zero T
@@ -36,6 +44,7 @@ func Decode[T any](data []byte) (T, error) {
 		jsontext.NewDecoder(bytes.NewReader(data)),
 		reflect.TypeFor[T](),
 		0,
+		depthLimit,
 	); err != nil {
 		var zero T
 		return zero, err
@@ -44,8 +53,8 @@ func Decode[T any](data []byte) (T, error) {
 	return value, nil
 }
 
-func required(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
-	if depth > maxDepth || dec.PeekKind() == 'n' {
+func required(dec *jsontext.Decoder, typ reflect.Type, depth int, depthLimit int) error {
+	if depth > depthLimit || dec.PeekKind() == 'n' {
 		return ErrInvalid
 	}
 
@@ -55,9 +64,9 @@ func required(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
 
 	switch typ.Kind() {
 	case reflect.Struct:
-		return requiredFields(dec, typ, depth)
+		return requiredFields(dec, typ, depth, depthLimit)
 	case reflect.Slice:
-		return requiredElements(dec, typ, depth)
+		return requiredElements(dec, typ, depth, depthLimit)
 	case reflect.Bool, reflect.String,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
@@ -72,7 +81,7 @@ func required(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
 	return ErrInvalid
 }
 
-func requiredFields(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
+func requiredFields(dec *jsontext.Decoder, typ reflect.Type, depth int, depthLimit int) error {
 	if dec.PeekKind() != '{' {
 		return ErrInvalid
 	}
@@ -83,7 +92,7 @@ func requiredFields(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
 
 	fields := fieldsOf(typ)
 	if len(fields.types) <= bitmaskFieldLimit {
-		return requiredFieldsBitmask(dec, fields, depth)
+		return requiredFieldsBitmask(dec, fields, depth, depthLimit)
 	}
 
 	present := make([]bool, len(fields.types))
@@ -95,7 +104,7 @@ func requiredFields(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
 		}
 
 		indexes := fields.byName[name.String()]
-		if err := requiredMember(dec, fields, indexes, depth); err != nil {
+		if err := requiredMember(dec, fields, indexes, depth, depthLimit); err != nil {
 			return err
 		}
 
@@ -111,7 +120,12 @@ func requiredFields(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
 	return nil
 }
 
-func requiredFieldsBitmask(dec *jsontext.Decoder, fields *structFields, depth int) error {
+func requiredFieldsBitmask(
+	dec *jsontext.Decoder,
+	fields *structFields,
+	depth int,
+	depthLimit int,
+) error {
 	var mask uint64
 
 	for dec.PeekKind() != '}' {
@@ -121,7 +135,7 @@ func requiredFieldsBitmask(dec *jsontext.Decoder, fields *structFields, depth in
 		}
 
 		indexes := fields.byName[name.String()]
-		if err := requiredMember(dec, fields, indexes, depth); err != nil {
+		if err := requiredMember(dec, fields, indexes, depth, depthLimit); err != nil {
 			return err
 		}
 
@@ -142,12 +156,18 @@ func requiredFieldsBitmask(dec *jsontext.Decoder, fields *structFields, depth in
 	return nil
 }
 
-func requiredMember(dec *jsontext.Decoder, fields *structFields, indexes []int, depth int) error {
+func requiredMember(
+	dec *jsontext.Decoder,
+	fields *structFields,
+	indexes []int,
+	depth int,
+	depthLimit int,
+) error {
 	switch len(indexes) {
 	case 0:
 		return skip(dec)
 	case 1:
-		return required(dec, fields.types[indexes[0]], depth+1)
+		return required(dec, fields.types[indexes[0]], depth+1, depthLimit)
 	default:
 		raw, err := dec.ReadValue()
 		if err != nil {
@@ -159,6 +179,7 @@ func requiredMember(dec *jsontext.Decoder, fields *structFields, indexes []int, 
 				jsontext.NewDecoder(bytes.NewReader(raw)),
 				fields.types[index],
 				depth+1,
+				depthLimit,
 			); err != nil {
 				return err
 			}
@@ -168,7 +189,7 @@ func requiredMember(dec *jsontext.Decoder, fields *structFields, indexes []int, 
 	}
 }
 
-func requiredElements(dec *jsontext.Decoder, typ reflect.Type, depth int) error {
+func requiredElements(dec *jsontext.Decoder, typ reflect.Type, depth int, depthLimit int) error {
 	if typ.Elem().Kind() == reflect.Uint8 {
 		return skip(dec)
 	}
@@ -182,7 +203,7 @@ func requiredElements(dec *jsontext.Decoder, typ reflect.Type, depth int) error 
 	}
 
 	for dec.PeekKind() != ']' {
-		if err := required(dec, typ.Elem(), depth+1); err != nil {
+		if err := required(dec, typ.Elem(), depth+1, depthLimit); err != nil {
 			return err
 		}
 	}
