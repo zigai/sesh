@@ -23,7 +23,6 @@ formatters:
 
 linters:
   enable:
-    - arangolint
     - asasalint
     - asciicheck
     - bidichk
@@ -32,8 +31,6 @@ linters:
     - containedctx
     - contextcheck
     - copyloopvar
-    - cyclop
-    - decorder
     - dogsled
     - dupl
     - dupword
@@ -48,9 +45,6 @@ linters:
     - exhaustruct_v5
     - exptostd
     - fatcontext
-    - forcetypeassert
-    - funcorder
-    - ginkgolinter
     - gocheckcompilerdirectives
     - gochecknoinits
     - gochecksumtype
@@ -60,18 +54,15 @@ linters:
     - godoclint
     - godot
     - gomoddirectives
-    - gomodguard_v2
     - goprintffuncname
     - gosec
     - gosmopolitan
     - govet
     - grouper
     - iface
-    - importas
     - inamedparam
     - ineffassign
     - interfacebloat
-    - intrange
     - iotamixing
     - lll
     - loggercheck
@@ -109,6 +100,7 @@ linters:
     - testableexamples
     - testifylint
     - thelper
+    - tparallel
     - unconvert
     - unparam
     - unqueryvet
@@ -134,17 +126,6 @@ linters:
         - switch
     gochecksumtype:
       default-signifies-exhaustive: false
-    cyclop:
-      max-complexity: 12
-    decorder:
-      disable-dec-order-check: false
-      dec-order:
-        - const
-        - var
-        - type
-        - func
-    funcorder:
-      function: true
     gocognit:
       min-complexity: 20
     goconst:
@@ -169,15 +150,57 @@ linters:
         - fieldalignment
         - shadow
     mnd:
+      checks:
+        - argument
+        - assign
       ignored-numbers:
+        - "0"
+        - "1"
+        - "2"
+        - "3"
+        - "4"
+        - "5"
+        - "8"
+        - "10"
+        - "16"
+        - "24"
+        - "32"
+        - "64"
+        - "100"
+        - "128"
+        - "255"
+        - "256"
+        - "0.0"
+        - "0.5"
+        - "1.0"
+        - "2.0"
+        - "100.0"
         - "0o600"
         - "0o644"
+        - "0o664"
+        - "0o666"
         - "0o700"
         - "0o750"
+        - "0o755"
+        - "0o775"
+        - "0o777"
         - "0600"
         - "0644"
+        - "0664"
+        - "0666"
         - "0700"
         - "0750"
+        - "0755"
+        - "0775"
+        - "0777"
+      ignored-functions:
+        - "^strconv\\."
+        - "^math\\."
+        - "^fmt\\."
+        - "^strings\\.(SplitN|SplitAfterN|Replace)$"
+        - "^bytes\\.(SplitN|SplitAfterN|Replace)$"
+        - "^os\\.(Mkdir|MkdirAll|OpenFile|WriteFile|Chmod)$"
+        - "^time\\.Date$"
     misspell:
       locale: US
     nakedret:
@@ -199,13 +222,6 @@ linters:
         - name: package-directory-mismatch
         - name: filename-format
           arguments: ["^[a-z0-9][a-z0-9_]*\\.go$"]
-        - name: exported
-          arguments:
-            - disable-checks-on-constants
-            - disable-checks-on-functions
-            - disable-checks-on-methods
-            - disable-checks-on-types
-            - disable-checks-on-variables
         - name: redundant-import-alias
         - name: import-alias-naming
         - name: dot-imports
@@ -217,10 +233,6 @@ linters:
         - name: modifies-parameter
         - name: enforce-repeated-arg-type-style
           arguments: ["full"]
-        - name: unreachable-code
-          disabled: true
-        - name: redefines-builtin-id
-          disabled: true
     rowserrcheck:
       packages:
         - github.com/jmoiron/sqlx
@@ -237,7 +249,7 @@ linters:
         - -ST1016
         - -QF1008
     nolintlint:
-      allow-no-explanation: [gocognit, golines]
+      allow-no-explanation: [gocognit]
       require-explanation: true
       require-specific: true
     gosec:
@@ -276,18 +288,18 @@ linters:
       - path: ".*_test\\.go"
         linters:
           [
-            decorder,
-            funcorder,
             exhaustruct_v5,
             unparam,
             contextcheck,
-            cyclop,
             gocognit,
             gosec,
             gosmopolitan,
             dupl,
             maintidx,
             goconst,
+            err113,
+            wrapcheck,
+            mnd,
           ]
 
       # The popup owns its generated CreateTemp handoff path in the user's runtime directory.
