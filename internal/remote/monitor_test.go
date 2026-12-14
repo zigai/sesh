@@ -1160,7 +1160,7 @@ func (b *lockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	return b.buffer.Write(p) //nolint:wrapcheck // io.Writer passes the buffer's result through
+	return b.buffer.Write(p)
 }
 
 func (b *lockedBuffer) String() string {
