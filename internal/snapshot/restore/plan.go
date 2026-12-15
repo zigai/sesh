@@ -131,14 +131,8 @@ func validateNames(m model.Manifest) error {
 
 func validateSessionNames(sessions []model.Session) error {
 	for _, s := range sessions {
-		if bytes.ContainsRune(s.Name, 0) || bytes.ContainsAny(s.Name, ":.\\") {
+		if !model.ValidSessionName(s.Name) {
 			return planFailure("manifest", "target_invalid_session_name", ErrInvalid)
-		}
-
-		for _, b := range s.Name {
-			if b < 32 || b == 127 {
-				return planFailure("manifest", "target_invalid_session_name", ErrInvalid)
-			}
 		}
 	}
 
@@ -147,14 +141,8 @@ func validateSessionNames(sessions []model.Session) error {
 
 func validateGroupNames(groups []model.Group) error {
 	for _, g := range groups {
-		if bytes.ContainsRune(g.Name, 0) || bytes.ContainsAny(g.Name, ":.\\") {
+		if len(g.Name) > 0 && !model.ValidSessionName(g.Name) {
 			return planFailure("manifest", "target_invalid_group_name", ErrInvalid)
-		}
-
-		for _, b := range g.Name {
-			if b < 32 || b == 127 {
-				return planFailure("manifest", "target_invalid_group_name", ErrInvalid)
-			}
 		}
 	}
 

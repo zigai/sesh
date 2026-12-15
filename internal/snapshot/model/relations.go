@@ -61,24 +61,30 @@ func validateLinkCoverage(
 func (m Manifest) validateGroups() error {
 	groups, members := make(map[string]bool), make(map[string]string)
 	for _, group := range m.Groups {
-		if !ValidID(group.ID) || groups[group.ID] || len(group.Members) == 0 {
+		if !validGroup(group) || groups[group.ID] {
 			return ErrInvalid
 		}
 
 		groups[group.ID] = true
 		for _, member := range group.Members {
-			if members[member] != "" {
+			if members[member] != "" || !sameMembership(m.Links, group.Members[0], member) {
 				return ErrInvalid
 			}
 
 			members[member] = group.ID
-			if !sameMembership(m.Links, group.Members[0], member) {
-				return ErrInvalid
-			}
 		}
 	}
 
-	for _, session := range m.Sessions {
+	return validateGroupSessions(m.Sessions, members)
+}
+
+func validGroup(group Group) bool {
+	return ValidID(group.ID) && len(group.Members) > 0 &&
+		(len(group.Name) == 0 || ValidSessionName(group.Name))
+}
+
+func validateGroupSessions(sessions []Session, members map[string]string) error {
+	for _, session := range sessions {
 		if members[session.ID] != session.Group {
 			return ErrInvalid
 		}

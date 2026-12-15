@@ -8,7 +8,11 @@ import (
 	"github.com/samber/oops"
 )
 
-const maxDimension = 1 << 20
+const (
+	maxDimension = 1 << 20
+	asciiSpace   = 0x20
+	asciiDEL     = 0x7f
+)
 
 func ValidID(id string) bool {
 	if len(id) == 0 || len(id) > 64 {
@@ -17,6 +21,20 @@ func ValidID(id string) bool {
 
 	for _, char := range id {
 		if char != '-' && (char < 'a' || char > 'z') && (char < '0' || char > '9') {
+			return false
+		}
+	}
+
+	return true
+}
+
+func ValidSessionName(name Bytes) bool {
+	if len(name) == 0 || bytes.ContainsAny(name, ":.\\") {
+		return false
+	}
+
+	for _, b := range name {
+		if b < asciiSpace || b == asciiDEL {
 			return false
 		}
 	}
@@ -151,7 +169,7 @@ func (m Manifest) validateSessions() error {
 			return ErrInvalid
 		}
 
-		if bytes.ContainsAny(session.Name, ".:\x00") || !validDirectory(session.Directory) ||
+		if !ValidSessionName(session.Name) || !validDirectory(session.Directory) ||
 			session.LastAttachedUnix < 0 {
 			return ErrInvalid
 		}
