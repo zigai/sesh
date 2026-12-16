@@ -46,6 +46,8 @@ type recordingTracker struct {
 	panes    *snapshotPaneCache
 
 	//exhaustruct:optional
+	mu sync.Mutex
+	//exhaustruct:optional
 	recordEpisode logging.Episode
 }
 
@@ -54,30 +56,20 @@ type snapshotPaneCache struct {
 	styles agents.StyleController
 
 	//exhaustruct:optional
-	mu     sync.Mutex
-	loaded bool
-	panes  []gotmux.PaneInfo
-	err    error
+	mu      sync.Mutex
+	loaded  bool
+	panes   []gotmux.PaneInfo
+	clients []gotmux.ClientInfo
+	err     error
 }
 
 func (c *snapshotPaneCache) ActivePanes(ctx context.Context) (map[string]agents.ActivePane, error) {
-	panes, err := c.load(ctx)
+	panes, clients, err := c.load(ctx)
 	if err != nil {
 		return nil, oops.In("agents").Code("tmux_failed").With("operation", "list_panes").Wrap(err)
 	}
 
-	active := make(map[string]agents.ActivePane, len(panes))
-	for _, info := range panes {
-		loc := agents.PaneLocationFromInfo(info)
-		active[loc.PaneID] = agents.ActivePane{
-			PaneID:       loc.PaneID,
-			WindowID:     loc.WindowID,
-			PaneActive:   loc.PaneActive,
-			WindowActive: loc.WindowActive,
-		}
-	}
-
-	return active, nil
+	return agents.ActivePanesFromSnapshot(panes, clients), nil
 }
 
 func (c *snapshotPaneCache) SetWindowStyle(
@@ -107,36 +99,46 @@ func (c *snapshotPaneCache) reset() {
 	c.mu.Lock()
 	c.loaded = false
 	c.panes = nil
+	c.clients = nil
 	c.err = nil
 	c.mu.Unlock()
 }
 
-func (c *snapshotPaneCache) load(ctx context.Context) ([]gotmux.PaneInfo, error) {
+func (c *snapshotPaneCache) load(
+	ctx context.Context,
+) ([]gotmux.PaneInfo, []gotmux.ClientInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if c.loaded {
-		return c.panes, c.err
+		return c.panes, c.clients, c.err
 	}
 
-	panes, err := c.server.PanesWith(
+	result, err := c.server.Read(
 		ctx,
-		gotmux.QueryOptions{
-			Filter:      "",
-			ExtraFields: []string{"window_active", task.OptionTask, "socket_path"},
+		gotmux.ReadRequest{
+			Panes: gotmux.PresentValue(gotmux.QueryOptions{
+				Filter:      "",
+				ExtraFields: []string{"window_active", task.OptionTask, "socket_path"},
+			}),
+			Clients: gotmux.PresentValue(gotmux.QueryOptions{
+				Filter:      "",
+				ExtraFields: []string{"window_id"},
+			}),
 		},
 	)
 	c.loaded = true
-	c.panes = panes
+	c.panes = result.Panes
+	c.clients = result.Clients
 	c.err = err
 
-	return panes, err
+	return c.panes, c.clients, err
 }
 
 func (c *snapshotPaneCache) windowPanes(ctx context.Context) (task.PaneTasks, error) {
 	found := task.PaneTasks{Socket: "", TaskByPane: map[string]string{}}
 
-	panes, err := c.load(ctx)
+	panes, _, err := c.load(ctx)
 	if errors.Is(err, gotmux.ErrNoServer) {
 		return found, nil
 	}
@@ -277,6 +279,9 @@ func NewDaemonWindowStatusCommand() *cobra.Command {
 }
 
 func (t *recordingTracker) HandleSnapshot(ctx context.Context, sessions []aht.Session) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
 	if t.panes != nil {
 		t.panes.reset()
 		defer t.panes.reset()
@@ -290,6 +295,18 @@ func (t *recordingTracker) HandleSnapshot(ctx context.Context, sessions []aht.Se
 	t.record(ctx, sessions)
 
 	return trackerErr
+}
+
+func (t *recordingTracker) ReconcileFocus(ctx context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.panes != nil {
+		t.panes.reset()
+		defer t.panes.reset()
+	}
+
+	return t.Tracker.ReconcileFocus(ctx)
 }
 
 func (t *recordingTracker) record(ctx context.Context, sessions []aht.Session) {
@@ -443,11 +460,12 @@ func runAgentStatusRun(cmd *cobra.Command, _ []string) error {
 		resolved.SetWindowStatusBellStyle,
 	)
 	paneCache := &snapshotPaneCache{
-		server: server,
-		styles: styles,
-		loaded: false,
-		panes:  nil,
-		err:    nil,
+		server:  server,
+		styles:  styles,
+		loaded:  false,
+		panes:   nil,
+		clients: nil,
+		err:     nil,
 	}
 	tracker := agents.NewTracker(paneCache, statusTrackerOptions(cfg, resolved))
 	workStore := work.NewStore(workspace.Work)
@@ -466,6 +484,7 @@ func runAgentStatusRun(cmd *cobra.Command, _ []string) error {
 	defer stop()
 
 	watchOptions := statusWatchOptions(ctx, resolved, quiet)
+	watchOptions.FocusServer = server
 
 	syncCtx, stopSync := context.WithCancel(ctx)
 

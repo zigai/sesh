@@ -118,6 +118,41 @@ func (t *Tracker) HandleSnapshot(ctx context.Context, sessions []aht.Session) er
 	return nil
 }
 
+func (t *Tracker) ReconcileFocus(ctx context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if !t.needsFocusReconcile() {
+		return nil
+	}
+
+	activePanes, err := t.tmux.ActivePanes(ctx)
+	if t.queryEpisode.Observe(err) {
+		logQueryEpisode(ctx, err)
+	}
+
+	if err != nil {
+		t.lastQueryFailed = true
+
+		return nil
+	}
+
+	t.lastQueryFailed = false
+	t.clearActiveUnread(activePanes)
+	t.clearActiveFailed(activePanes)
+
+	if err := t.reconcileWindows(ctx, activePanes); err != nil {
+		t.hasSnapshot = false
+
+		return oops.In("agents").
+			Code("style_reconcile_failed").
+			With("operation", "reconcile_focus").
+			Wrap(err)
+	}
+
+	return nil
+}
+
 func (t *Tracker) ClearAll(ctx context.Context) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -154,6 +189,28 @@ func (t *Tracker) PaneFailed(paneID string) bool {
 	defer t.mu.Unlock()
 
 	return t.paneFailed[paneID]
+}
+
+func (t *Tracker) needsFocusReconcile() bool {
+	if len(t.windowStyles) > 0 {
+		return true
+	}
+
+	for _, unread := range t.paneUnread {
+		if unread {
+			return true
+		}
+	}
+
+	if t.opts.ClearFailedOnVisit {
+		for _, failed := range t.paneFailed {
+			if failed {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func (t *Tracker) canSkipTmuxQuery(currentSnap map[string]snapshotPane) bool {
@@ -325,7 +382,9 @@ func (t *Tracker) reconcilePaneActivity(
 		case currentActivity == string(aht.ActivityRunning):
 			t.paneUnread[paneID] = false
 			t.paneFailed[paneID] = false
-		case previousActivity == string(aht.ActivityRunning) && currentActivity == string(aht.ActivityIdle):
+		case (previousActivity == string(aht.ActivityRunning) ||
+			previousActivity == string(aht.ActivityWaiting)) &&
+			currentActivity == string(aht.ActivityIdle):
 			t.paneUnread[paneID] = !t.opts.ActiveBypass || !isWindowActive(windowID, activePanes)
 		case currentActivity == string(aht.ActivityFailed):
 			t.paneUnread[paneID] = false

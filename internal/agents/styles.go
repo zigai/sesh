@@ -103,23 +103,7 @@ func NewTmuxStyleController(
 }
 
 func (c *TmuxStyleController) ActivePanes(ctx context.Context) (map[string]ActivePane, error) {
-	panes, err := ObservePanes(ctx, c.server)
-	if err != nil {
-		return nil, err
-	}
-
-	active := make(map[string]ActivePane, len(panes))
-
-	for _, pane := range panes {
-		active[pane.PaneID] = ActivePane{
-			PaneID:       pane.PaneID,
-			WindowID:     pane.WindowID,
-			PaneActive:   pane.PaneActive,
-			WindowActive: pane.WindowActive,
-		}
-	}
-
-	return active, nil
+	return ReadActivePanes(ctx, c.server)
 }
 
 func (c *TmuxStyleController) SetWindowStyle(

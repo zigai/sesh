@@ -118,6 +118,10 @@ func (h *recordingHandler) HandleSnapshot(_ context.Context, sessions []aht.Sess
 	return nil
 }
 
+func (h *recordingHandler) ReconcileFocus(context.Context) error {
+	return nil
+}
+
 func (h *recordingHandler) ClearAll(context.Context) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

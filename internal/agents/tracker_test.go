@@ -26,6 +26,7 @@ type styleSetCall struct {
 type fakeStyles struct {
 	active     map[string]agents.ActivePane
 	applied    map[string]string
+	queryCalls int
 	setCalls   []styleSetCall
 	clearCalls []string
 	queryErr   error
@@ -50,6 +51,8 @@ func (f *fakeStyles) setActive(paneID string, windowID string, paneActive bool, 
 }
 
 func (f *fakeStyles) ActivePanes(context.Context) (map[string]agents.ActivePane, error) {
+	f.queryCalls++
+
 	if f.queryErr != nil {
 		return nil, f.queryErr
 	}
@@ -253,6 +256,94 @@ func TestTrackerWindowVisitClearsUnread(t *testing.T) {
 
 	if len(styles.clearCalls) == 0 {
 		t.Fatal("expected a style clear after the visit")
+	}
+}
+
+func TestTrackerReconcileFocusClearsUnreadWithoutNewSnapshot(t *testing.T) {
+	t.Parallel()
+
+	styles := newFakeStyles()
+	styles.setActive("%1", "@1", false, false)
+
+	tracker := agents.NewTracker(styles, agents.DefaultTrackerOptions())
+	ctx := t.Context()
+
+	if err := tracker.HandleSnapshot(
+		ctx,
+		[]aht.Session{trackerSession("%1", "@1", aht.ActivityRunning, aht.PresenceLive)},
+	); err != nil {
+		t.Fatalf("running snapshot failed: %v", err)
+	}
+
+	if err := tracker.HandleSnapshot(
+		ctx,
+		[]aht.Session{trackerSession("%1", "@1", aht.ActivityIdle, aht.PresenceLive)},
+	); err != nil {
+		t.Fatalf("idle snapshot failed: %v", err)
+	}
+
+	if !tracker.PaneUnread("%1") {
+		t.Fatal("expected unread before visiting the window")
+	}
+
+	styles.setActive("%1", "@1", true, true)
+
+	if err := tracker.ReconcileFocus(ctx); err != nil {
+		t.Fatalf("ReconcileFocus failed: %v", err)
+	}
+
+	if tracker.PaneUnread("%1") {
+		t.Fatal("ReconcileFocus must clear unread when the window becomes active")
+	}
+
+	if style := tracker.WindowStyle("@1"); style != "" {
+		t.Fatalf("window style after focus reconcile = %q, want cleared", style)
+	}
+
+	queriesBefore := styles.queryCalls
+
+	if err := tracker.ReconcileFocus(ctx); err != nil {
+		t.Fatalf("second ReconcileFocus failed: %v", err)
+	}
+
+	if styles.queryCalls != queriesBefore {
+		t.Fatalf(
+			"idle ReconcileFocus queried tmux %d times, want 0",
+			styles.queryCalls-queriesBefore,
+		)
+	}
+}
+
+func TestTrackerWaitingToIdleInInactiveWindowMarksUnread(t *testing.T) {
+	t.Parallel()
+
+	styles := newFakeStyles()
+	styles.setActive("%1", "@1", false, false)
+
+	tracker := agents.NewTracker(styles, agents.DefaultTrackerOptions())
+	ctx := t.Context()
+
+	if err := tracker.HandleSnapshot(
+		ctx,
+		[]aht.Session{trackerSession("%1", "@1", aht.ActivityWaiting, aht.PresenceLive)},
+	); err != nil {
+		t.Fatalf("waiting snapshot failed: %v", err)
+	}
+
+	if err := tracker.HandleSnapshot(
+		ctx,
+		[]aht.Session{trackerSession("%1", "@1", aht.ActivityIdle, aht.PresenceLive)},
+	); err != nil {
+		t.Fatalf("idle snapshot failed: %v", err)
+	}
+
+	if !tracker.PaneUnread("%1") {
+		t.Fatal("waiting -> idle in an inactive window must mark the pane unread")
+	}
+
+	expected := agents.DefaultPalette[string(agents.StateUnread)]
+	if style := tracker.WindowStyle("@1"); style != expected {
+		t.Fatalf("window style = %q, want %q", style, expected)
 	}
 }
 

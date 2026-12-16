@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -28,6 +29,8 @@ var errWatchEndedUnexpectedly = errors.New("agent status watch ended unexpectedl
 type SnapshotHandler interface {
 	HandleSnapshot(ctx context.Context, sessions []aht.Session) error
 
+	ReconcileFocus(ctx context.Context) error
+
 	ClearAll(ctx context.Context) error
 }
 
@@ -36,6 +39,7 @@ type WatchOptions struct {
 	MaxBackoff     time.Duration
 	BackoffFactor  float64
 	Quiet          bool
+	FocusServer    *gotmux.Server
 }
 
 type watchHealth struct {
@@ -52,6 +56,7 @@ func DefaultWatchOptions() WatchOptions {
 		MaxBackoff:     DefaultMaxBackoff,
 		BackoffFactor:  DefaultBackoffFactor,
 		Quiet:          false,
+		FocusServer:    nil,
 	}
 }
 
@@ -202,7 +207,15 @@ func RunStatusTracker(
 	opts WatchOptions,
 	clearOnShutdown bool,
 ) error {
+	var focusGroup sync.WaitGroup
+	if opts.FocusServer != nil {
+		focusGroup.Go(func() {
+			RunFocusWatch(ctx, opts.FocusServer, handler.ReconcileFocus, opts)
+		})
+	}
+
 	RunWatchLoop(ctx, source, handler, opts)
+	focusGroup.Wait()
 
 	if !clearOnShutdown {
 		return nil

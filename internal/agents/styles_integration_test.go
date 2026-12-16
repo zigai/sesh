@@ -428,6 +428,191 @@ func TestTrackerPreservesUserManualOptionEditsDuringTracking(t *testing.T) {
 	}
 }
 
+func TestTrackerFocusWatchClearsUnreadOnWindowAndSessionSwitch(t *testing.T) {
+	server, _, first := newTmuxFixture(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	mainSession, err := server.Session(ctx, gotmux.SessionID(first.SessionID))
+	if err != nil {
+		t.Fatalf("main session handle: %v", err)
+	}
+
+	secondLink, err := mainSession.NewWindow(ctx, gotmux.NewWindowOptions{
+		Name:    "unread-tab",
+		Dir:     "",
+		Program: gotmux.Exec("sleep", "300"),
+		Env:     nil,
+		Select:  false,
+	})
+	if err != nil {
+		t.Fatalf("creating second window: %v", err)
+	}
+
+	secondWindow := secondLink.Window()
+
+	secondActivePane, err := secondWindow.ActivePane(ctx)
+	if err != nil {
+		t.Fatalf("reading second window active pane: %v", err)
+	}
+
+	secondPane := livePaneFor(t, ctx, server, string(secondActivePane.ID()))
+
+	bgSession, err := server.NewSession(ctx, gotmux.NewSessionOptions{
+		Name:    "bg",
+		Dir:     "",
+		Window:  "",
+		Program: gotmux.Exec("sleep", "300"),
+		Env:     nil,
+		TmuxEnv: nil,
+		Size:    gotmux.Size{Width: 120, Height: 40},
+		Start:   gotmux.StartPolicyExistingOnly,
+		Group:   "",
+	})
+	if err != nil {
+		t.Fatalf("creating background session: %v", err)
+	}
+
+	bgWindows, _, err := bgSession.WindowInfos(ctx)
+	if err != nil || len(bgWindows) == 0 {
+		t.Fatalf("listing background windows: %v", err)
+	}
+
+	bgActivePane, err := bgWindows[0].Handle().ActivePane(ctx)
+	if err != nil {
+		t.Fatalf("reading background active pane: %v", err)
+	}
+
+	bgPane := livePaneFor(t, ctx, server, string(bgActivePane.ID()))
+	bgWindow := windowFor(t, ctx, server, bgPane.WindowID)
+
+	clientName := attachTestClient(t, ctx, server, mainSession)
+
+	styles := agents.NewTmuxStyleController(server, true, true)
+	tracker := agents.NewTracker(styles, agents.DefaultTrackerOptions())
+
+	running := []aht.Session{
+		trackerSessionForPane(secondPane, string(aht.ActivityRunning)),
+		trackerSessionForPane(bgPane, string(aht.ActivityRunning)),
+	}
+	if err := tracker.HandleSnapshot(ctx, running); err != nil {
+		t.Fatalf("running snapshot failed: %v", err)
+	}
+
+	idle := []aht.Session{
+		trackerSessionForPane(secondPane, string(aht.ActivityIdle)),
+		trackerSessionForPane(bgPane, string(aht.ActivityIdle)),
+	}
+	if err := tracker.HandleSnapshot(ctx, idle); err != nil {
+		t.Fatalf("idle snapshot failed: %v", err)
+	}
+
+	wantUnread := agents.DefaultPalette[string(agents.StateUnread)]
+	if style, ok := localOption(t, ctx, secondWindow, testStatusStyleOption); !ok ||
+		style != wantUnread {
+		t.Fatalf("inactive window style = %q (present %t), want %q", style, ok, wantUnread)
+	}
+
+	if style, ok := localOption(t, ctx, bgWindow, testStatusStyleOption); !ok ||
+		style != wantUnread {
+		t.Fatalf(
+			"detached session active window style = %q (present %t), want %q",
+			style,
+			ok,
+			wantUnread,
+		)
+	}
+
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	watchDone := make(chan struct{})
+
+	go func() {
+		agents.RunFocusWatch(watchCtx, server, tracker.ReconcileFocus, agents.DefaultWatchOptions())
+		close(watchDone)
+	}()
+
+	waitForFocusHook(t, ctx, server, "session-window-changed")
+
+	if err := secondLink.Select(ctx); err != nil {
+		t.Fatalf("selecting unread window: %v", err)
+	}
+
+	waitForWindowStyleUnset(t, ctx, secondWindow)
+
+	client, err := server.Client(ctx, gotmux.ClientName(clientName))
+	if err != nil {
+		t.Fatalf("client handle: %v", err)
+	}
+
+	if err := client.Switch(ctx, bgSession, gotmux.SwitchOptions{}); err != nil {
+		t.Fatalf("switching client to background session: %v", err)
+	}
+
+	waitForWindowStyleUnset(t, ctx, bgWindow)
+
+	cancelWatch()
+
+	select {
+	case <-watchDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunFocusWatch did not exit after cancellation")
+	}
+
+	hooks, err := server.GlobalHooks().List(ctx)
+	if err != nil {
+		t.Fatalf("listing global hooks after shutdown: %v", err)
+	}
+
+	for _, hook := range hooks {
+		if hook.Index == 7502 {
+			t.Fatalf(
+				"focus hook %s[%d] remained after RunFocusWatch stopped",
+				hook.Name,
+				hook.Index,
+			)
+		}
+	}
+}
+
+func waitForFocusHook(t *testing.T, ctx context.Context, server *gotmux.Server, name string) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		hooks, err := server.GlobalHooks().List(ctx)
+		if err != nil {
+			t.Fatalf("listing global hooks: %v", err)
+		}
+
+		for _, hook := range hooks {
+			if hook.Name == name && hook.Index == 7502 {
+				return
+			}
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	t.Fatalf("focus hook %s[7502] was not installed", name)
+}
+
+func waitForWindowStyleUnset(t *testing.T, ctx context.Context, window gotmux.Window) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := localOption(t, ctx, window, testStatusStyleOption); !ok {
+			return
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	style, ok := localOption(t, ctx, window, testStatusStyleOption)
+	t.Fatalf("window style remained %q (present %t), want unset", style, ok)
+}
+
 func trackerSessionForPane(pane agents.PaneLocation, activity string) aht.Session {
 	return aht.Session{
 		ID:       "agent-" + pane.PaneID,

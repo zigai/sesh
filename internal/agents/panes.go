@@ -183,6 +183,94 @@ func PaneLocationFromInfo(pane gotmux.PaneInfo) PaneLocation {
 	return location
 }
 
+func ActivePanesFromSnapshot(
+	panes []gotmux.PaneInfo,
+	clients []gotmux.ClientInfo,
+) map[string]ActivePane {
+	viewedWindows := make(map[string]bool, len(clients))
+	attachedSessions := make(map[string]bool, len(clients))
+
+	for _, client := range clients {
+		if client.Control {
+			continue
+		}
+
+		if raw, ok := client.Raw("window_id"); ok {
+			if windowID := strings.TrimSpace(string(raw)); windowID != "" {
+				viewedWindows[windowID] = true
+			}
+		}
+
+		if sessionID, ok := client.SessionID.Get(); ok && sessionID != "" {
+			attachedSessions[string(sessionID)] = true
+		}
+	}
+
+	active := make(map[string]ActivePane, len(panes))
+
+	for _, info := range panes {
+		loc := PaneLocationFromInfo(info)
+		if tmuxserver.IsInternalSession(loc.SessionName) {
+			continue
+		}
+
+		viewed := viewedWindows[loc.WindowID] ||
+			(loc.WindowActive && attachedSessions[loc.SessionID])
+
+		if existing, ok := active[loc.PaneID]; ok {
+			existing.PaneActive = existing.PaneActive || loc.PaneActive
+			existing.WindowActive = existing.WindowActive || viewed
+			active[loc.PaneID] = existing
+
+			continue
+		}
+
+		active[loc.PaneID] = ActivePane{
+			PaneID:       loc.PaneID,
+			WindowID:     loc.WindowID,
+			PaneActive:   loc.PaneActive,
+			WindowActive: viewed,
+		}
+	}
+
+	return active
+}
+
+func ReadActivePanes(ctx context.Context, server *gotmux.Server) (map[string]ActivePane, error) {
+	if server == nil {
+		return nil, oops.In("agents").
+			Code("endpoint_required").
+			With("operation", "list_panes").
+			Wrap(ErrServerRequired)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, oops.In("agents").
+			Code("operation_canceled").
+			With("operation", "list_panes").
+			Wrap(err)
+	}
+
+	result, err := server.Read(
+		ctx,
+		gotmux.ReadRequest{
+			Panes: gotmux.PresentValue(gotmux.QueryOptions{
+				Filter:      "",
+				ExtraFields: []string{"window_active"},
+			}),
+			Clients: gotmux.PresentValue(gotmux.QueryOptions{
+				Filter:      "",
+				ExtraFields: []string{"window_id"},
+			}),
+		},
+	)
+	if err != nil {
+		return nil, oops.In("agents").Code("tmux_failed").With("operation", "list_panes").Wrap(err)
+	}
+
+	return ActivePanesFromSnapshot(result.Panes, result.Clients), nil
+}
+
 func FindPane(panes []PaneLocation, paneID string, serverSocket string) (PaneLocation, bool) {
 	links := FindPanes(panes, paneID, serverSocket)
 	if len(links) == 0 {
