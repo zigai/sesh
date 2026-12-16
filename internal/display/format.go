@@ -165,7 +165,10 @@ type Part struct {
 	Separator   bool
 	Role        string
 	State       layout.State
-	StateKnown  bool
+	// StateKnown reports that State came from the resolver or a widget.
+	// Literal text and parts rendered without a resolver leave it false, and
+	// their presence follows Value.
+	StateKnown bool
 }
 
 type Line struct {
@@ -173,12 +176,16 @@ type Line struct {
 	Right []Part
 }
 
+// Resolver supplies the values one row renders.
 type Resolver interface {
-	ResolveSessionFormatField(field string) string
-}
-
-type CellResolver interface {
+	// ResolveSessionFormatCell returns a field's value and layout state.
+	// Pending and unsupported cells may have an empty value.
 	ResolveSessionFormatCell(field string) (string, layout.State)
+	// WidgetWorking reports whether the row's agent is working; the spinner
+	// widget draws only while it is.
+	WidgetWorking() bool
+	// WidgetFrame selects the spinner frame; any integer is valid.
+	WidgetFrame() int
 }
 
 type Template struct {
@@ -936,20 +943,17 @@ func renderToken(item token, resolver Resolver) Part {
 
 	state, stateKnown := layout.Absent, false
 	if item.field != "" && resolver != nil {
-		value, state, stateKnown = resolveCell(resolver, item.field)
+		value, state = resolver.ResolveSessionFormatCell(item.field)
 		if value == "" && item.fallback != "" {
-			value, state, stateKnown = resolveCell(resolver, item.fallback)
+			value, state = resolver.ResolveSessionFormatCell(item.fallback)
 		}
+
+		stateKnown = true
 
 		value = applyTokenTransforms(value, item.pipes)
 		if item.widget != "" {
 			value, role, state = renderWidget(item, resolver, value, state)
-			stateKnown = true
 		}
-	}
-
-	if !stateKnown {
-		state = layout.Absent
 	}
 
 	return Part{
@@ -1027,22 +1031,6 @@ func separatorHasNeighbors(parts []Part, index int) bool {
 	}
 
 	return before && after
-}
-
-func resolveCell(resolver Resolver, field string) (string, layout.State, bool) {
-	if cells, ok := resolver.(CellResolver); ok {
-		value, state := cells.ResolveSessionFormatCell(field)
-		return value, state, true
-	}
-
-	value := resolver.ResolveSessionFormatField(field)
-
-	state := layout.Absent
-	if value != "" {
-		state = layout.Present
-	}
-
-	return value, state, false
 }
 
 func truncateLeft(value string, width int) string {

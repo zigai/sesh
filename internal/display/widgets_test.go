@@ -20,10 +20,25 @@ func TestBarWidgetStaysWithinDeclaredWidth(t *testing.T) {
 	})
 }
 
+type spinnerResolver struct {
+	testResolver
+
+	working bool
+	frame   int
+}
+
+func (r spinnerResolver) WidgetWorking() bool {
+	return r.working
+}
+
+func (r spinnerResolver) WidgetFrame() int {
+	return r.frame
+}
+
 func TestWidgetsRenderValuesAndStates(t *testing.T) {
 	for _, tc := range []struct {
 		source   string
-		values   testResolver
+		values   Resolver
 		want     string
 		wantRole string
 	}{
@@ -33,7 +48,14 @@ func TestWidgetsRenderValuesAndStates(t *testing.T) {
 			values: testResolver{FieldAgentTodoDone: "3", FieldAgentTodoTotal: "7"},
 			want:   " 3/ 7 ▰▰▱▱▱",
 		},
-		{source: "{spinner}", values: testResolver{FieldStatus: "running"}, want: "⠋"},
+		{source: "{spinner}", values: spinnerResolver{working: true, frame: 0}, want: "⠋"},
+		{source: "{spinner}", values: spinnerResolver{working: true, frame: 5}, want: "⠙"},
+		{source: "{spinner}", values: spinnerResolver{working: true, frame: -1}, want: "⠸"},
+		{
+			source: "{spinner}",
+			values: spinnerResolver{testResolver: testResolver{FieldStatus: "running"}},
+			want:   "",
+		},
 		{
 			source:   "{badge:subagent_count@warn>0}",
 			values:   testResolver{FieldSubagentCount: "101"},

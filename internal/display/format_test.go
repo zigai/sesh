@@ -7,12 +7,26 @@ import (
 	"testing"
 
 	"github.com/samber/oops"
+
+	"github.com/zigai/sesh/internal/display/layout"
 )
 
 type testResolver map[string]string
 
-func (r testResolver) ResolveSessionFormatField(field string) string {
-	return r[field]
+func (r testResolver) ResolveSessionFormatCell(field string) (string, layout.State) {
+	if r[field] == "" {
+		return "", layout.Absent
+	}
+
+	return r[field], layout.Present
+}
+
+func (testResolver) WidgetWorking() bool {
+	return false
+}
+
+func (testResolver) WidgetFrame() int {
+	return 0
 }
 
 func byteWidth(value string) int {
@@ -134,6 +148,8 @@ func TestCompileRendersFieldsAlignmentAndEscapedBraces(t *testing.T) {
 			Width:       0,
 			MaxWidth:    0,
 			HasMaxWidth: false,
+			State:       layout.Present,
+			StateKnown:  true,
 		},
 		{
 			Field:       "",
@@ -150,6 +166,8 @@ func TestCompileRendersFieldsAlignmentAndEscapedBraces(t *testing.T) {
 			Width:       0,
 			MaxWidth:    0,
 			HasMaxWidth: false,
+			State:       layout.Present,
+			StateKnown:  true,
 		},
 	}
 	wantRight := []Part{
@@ -160,6 +178,8 @@ func TestCompileRendersFieldsAlignmentAndEscapedBraces(t *testing.T) {
 			Width:       0,
 			MaxWidth:    0,
 			HasMaxWidth: false,
+			State:       layout.Present,
+			StateKnown:  true,
 		},
 		{
 			Field:       "",

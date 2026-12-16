@@ -15,14 +15,6 @@ const (
 	barSubcells         = 8
 )
 
-type WidgetFrameResolver interface {
-	WidgetFrame() int
-}
-
-type WidgetActivityResolver interface {
-	WidgetWorking() bool
-}
-
 func renderWidget(
 	item token,
 	resolver Resolver,
@@ -39,7 +31,7 @@ func renderWidget(
 	case "todo_progress":
 		return renderTodoWidget(item, resolver, value, state)
 	case "spinner":
-		return renderSpinnerWidget(item, resolver, value)
+		return renderSpinnerWidget(item, resolver)
 	case "badge":
 		return renderBadgeWidget(item, value, state)
 	default:
@@ -70,7 +62,7 @@ func renderTodoWidget(
 	value string,
 	state layout.State,
 ) (string, string, layout.State) {
-	other, otherState, _ := resolveCell(resolver, item.secondary)
+	other, otherState := resolver.ResolveSessionFormatCell(item.secondary)
 	if otherState == layout.Unsupported {
 		return "", "", layout.Unsupported
 	}
@@ -104,25 +96,12 @@ func renderTodoWidget(
 	), item.role, layout.Present
 }
 
-func renderSpinnerWidget(
-	item token,
-	resolver Resolver,
-	value string,
-) (string, string, layout.State) {
-	working := value == "running" || value == "RUNNING" || value == "WORKING"
-	if source, ok := resolver.(WidgetActivityResolver); ok {
-		working = source.WidgetWorking()
-	}
-
-	if !working {
+func renderSpinnerWidget(item token, resolver Resolver) (string, string, layout.State) {
+	if !resolver.WidgetWorking() {
 		return "", "", layout.Absent
 	}
 
-	frame := 0
-	if source, ok := resolver.(WidgetFrameResolver); ok {
-		frame = source.WidgetFrame()
-	}
-
+	frame := resolver.WidgetFrame()
 	frames := []string{"⠋", "⠙", "⠹", "⠸"}
 
 	return frames[((frame%len(frames))+len(frames))%len(frames)], item.role, layout.Present
