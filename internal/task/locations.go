@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -102,7 +103,7 @@ func (s *Service) Offer(ctx context.Context, place Place, describe bool) (Offer,
 
 	state := ledger.Project(root)
 	offer := emptyOffer()
-	offer.Harnesses = Harnesses(s.cfg, s.lookPath)
+	offer.Harnesses = Harnesses(s.cfg, exec.LookPath)
 	offer.Project = root
 
 	if root == "" {

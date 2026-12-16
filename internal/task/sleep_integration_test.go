@@ -480,8 +480,6 @@ func newSleepFixtureWith(t *testing.T, prepareWorktree func(dir string)) sleepFi
 		Config:      cfg,
 		Windows:     full.TaskWindowFor,
 		WorktreeDir: f.worktreeDir,
-		LookPath:    exec.LookPath,
-		Now:         time.Now,
 		Agents:      agents,
 		SleepingAgentCommand: func(string) []string {
 			return []string{"sh", "-c", "echo shown > " + placeholderMarker + "; exec sleep 300"}

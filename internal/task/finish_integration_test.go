@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	gotmux "github.com/zigai/gotmux/tmux"
 
@@ -730,8 +729,6 @@ func newFinishFixture(t *testing.T) *finishFixture {
 		Config:               cfg,
 		Windows:              full.TaskWindowFor,
 		WorktreeDir:          f.worktreeDir,
-		LookPath:             exec.LookPath,
-		Now:                  time.Now,
 		Agents:               nil,
 		SleepingAgentCommand: nil,
 		PRs:                  f.prs,

@@ -36,7 +36,12 @@ type FinishOptions struct {
 }
 
 type PRFinder interface {
-	FindPR(ctx context.Context, dir, branch string) (PullRequest, string, bool, error)
+	// FindPR returns the repository's own pull request for branch; found is false when there is
+	// none. headOID is the pull request's head commit, empty when the host does not report it.
+	FindPR(
+		ctx context.Context,
+		dir, branch string,
+	) (pr PullRequest, headOID string, found bool, err error)
 }
 
 type GitHub struct{}

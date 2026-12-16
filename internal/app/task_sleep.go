@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/samber/oops"
 	"github.com/zigai/aht/v2/pkg/aht"
@@ -152,8 +151,6 @@ func (local *Local) taskService() (*task.Service, error) {
 		Config:      local.cfg.Tasks,
 		Windows:     local.cfg.TaskWindowFor,
 		WorktreeDir: local.worktreeDir,
-		LookPath:    exec.LookPath,
-		Now:         time.Now,
 		Agents: paneAgents{
 			source: local.agentSource,
 			socket: agents.NormalizeServerSocket(socket),

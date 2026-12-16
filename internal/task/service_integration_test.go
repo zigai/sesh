@@ -1214,8 +1214,6 @@ func newFixture(t *testing.T) fixture {
 		Config:      cfg,
 		Windows:     full.TaskWindowFor,
 		WorktreeDir: worktreeDir,
-		LookPath:    exec.LookPath,
-		Now:         time.Now,
 	})
 
 	return fixture{

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -65,8 +66,6 @@ type Options struct {
 	Config               config.TasksConfig
 	Windows              func(project string) config.TaskWindow
 	WorktreeDir          string
-	LookPath             func(string) (string, error)
-	Now                  func() time.Time
 	Agents               AgentFinder
 	SleepingAgentCommand func(id string) []string
 	PRs                  PRFinder
@@ -81,8 +80,6 @@ type Service struct {
 	cfg                  config.TasksConfig
 	windows              func(project string) config.TaskWindow
 	worktreeDir          string
-	lookPath             func(string) (string, error)
-	now                  func() time.Time
 	agents               AgentFinder
 	sleepingAgentCommand func(id string) []string
 	prs                  PRFinder
@@ -98,8 +95,6 @@ func NewService(opts Options) *Service {
 		cfg:                  opts.Config,
 		windows:              opts.Windows,
 		worktreeDir:          opts.WorktreeDir,
-		lookPath:             opts.LookPath,
-		now:                  opts.Now,
 		agents:               opts.Agents,
 		sleepingAgentCommand: opts.SleepingAgentCommand,
 		prs:                  opts.PRs,
@@ -292,7 +287,7 @@ func (s *Service) startLoose(
 		record.Directory = place.Dir
 		record.Title = cmp.Or(request.Title, filepath.Base(place.Dir))
 		record.WindowName = windowTitle(record.Title)
-		record.CreatedAt = s.now().Unix()
+		record.CreatedAt = time.Now().Unix()
 
 		return record, nil
 	})
@@ -368,7 +363,7 @@ func (s *Service) reserveProjectTask(
 		record.OwnsBranch = location.createsBranch()
 		record.Title = cmp.Or(request.Title, filepath.Base(directory))
 		record.WindowName = windowTitle(record.Title)
-		record.CreatedAt = s.now().Unix()
+		record.CreatedAt = time.Now().Unix()
 
 		switch {
 		case location.Where == WhereNew:
@@ -587,7 +582,7 @@ func (s *Service) failKeepingResources(ctx context.Context, record Record, cause
 }
 
 func (s *Service) harness(name string) (Harness, error) {
-	offered, found := Find(Harnesses(s.cfg, s.lookPath), name)
+	offered, found := Find(Harnesses(s.cfg, exec.LookPath), name)
 	if !found {
 		return offered, fmt.Errorf("%w: %s", ErrUnknownHarness, name)
 	}
