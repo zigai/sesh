@@ -308,10 +308,10 @@ func ValidatePopupConfig(popup PopupConfig) error {
 
 func ValidateAgentSessionsConfig(agentSessions AgentSessionsConfig) error {
 	switch strings.ToLower(strings.TrimSpace(agentSessions.PopupSort)) {
-	case "", "position", "name", "attention":
+	case "", "position", "name", "attention", "recent":
 	default:
 		return fmt.Errorf(
-			"%w %q: expected position, name, or attention",
+			"%w %q: expected position, name, attention, or recent",
 			errAgentPopupSortInvalid,
 			agentSessions.PopupSort,
 		)

@@ -188,9 +188,20 @@ func (m *Model) viewActions(keys actionKeyMap) []boundAction {
 		}
 
 		descriptor := entry.Describe()
-		if m.displayMode == displayModeInbox ||
-			(!descriptor.InPicker && descriptor.Subject != action.SubjectTask) {
+
+		switch m.displayMode {
+		case displayModeInbox:
 			actions = append(actions, bound)
+		case displayModeAgents:
+			if !descriptor.InPicker && descriptor.Subject != action.SubjectTask {
+				actions = append(actions, bound)
+			}
+		case displayModeSesh:
+			if !descriptor.InPicker &&
+				descriptor.Subject != action.SubjectTask &&
+				descriptor.Subject != action.SubjectAgentPane {
+				actions = append(actions, bound)
+			}
 		}
 	}
 

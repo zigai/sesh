@@ -127,8 +127,14 @@ func TestAgentSortCyclingPreservesSelectionAndSearch(t *testing.T) {
 
 	updateTestModel(t, model, keyCtrl('s'))
 
+	if model.dialog != dialogNone || model.agentSort != agentSortRecent {
+		t.Fatal("third ctrl+s did not cycle to Recent")
+	}
+
+	updateTestModel(t, model, keyCtrl('s'))
+
 	if model.dialog != dialogNone || model.agentSort != agentSortPosition {
-		t.Fatal("third ctrl+s did not cycle back to Position")
+		t.Fatal("fourth ctrl+s did not cycle back to Position")
 	}
 
 	assertAgentNames(t, model.filtered[0].Agents, []string{"Zebra", "Alpha"})
@@ -561,7 +567,13 @@ func TestAgentSortCycleWrapsThroughChoices(t *testing.T) {
 
 	model.displayMode = displayModeAgents
 
-	expected := []agentSort{agentSortName, agentSortAttention, agentSortPosition, agentSortName}
+	expected := []agentSort{
+		agentSortName,
+		agentSortAttention,
+		agentSortRecent,
+		agentSortPosition,
+		agentSortName,
+	}
 	for _, want := range expected {
 		if !model.cycleAgentSort() {
 			t.Fatal("cycleAgentSort() = false, want true")
@@ -653,4 +665,103 @@ func TestAgentPositionPollingContinuesWithQuietBroker(t *testing.T) {
 	if next == nil {
 		t.Fatal("position refresh did not schedule its next tick")
 	}
+}
+
+func TestAgentSortRecentOrdersByStateAndRecencyPerSession(t *testing.T) {
+	now := time.Now()
+	model := newTestModel()
+
+	t.Cleanup(func() { model.Close(t.Context()) })
+
+	model.displayMode = displayModeAgents
+	model.setAgentSort(agentSortRecent)
+	model.sessions = []session.Session{
+		{
+			ID:   "$1",
+			Name: "alpha",
+			Kind: session.KindLive,
+			Agents: []session.AgentSession{
+				{
+					RegistryID:     "run-old",
+					HarnessSession: "RunOld",
+					Status:         session.AgentStatusRunning,
+					StatusSince:    now.Add(-15 * time.Minute),
+				},
+				{
+					RegistryID:     "unknown",
+					HarnessSession: "Unknown",
+					Status:         session.AgentStatusUnknown,
+				},
+				{
+					RegistryID:     "idle-zero",
+					HarnessSession: "IdleZero",
+					Status:         session.AgentStatusIdle,
+				},
+				{
+					RegistryID:     "idle-old",
+					HarnessSession: "IdleOld",
+					Status:         session.AgentStatusIdle,
+					StatusSince:    now.Add(-10 * time.Minute),
+				},
+				{
+					RegistryID:     "run-new",
+					HarnessSession: "RunNew",
+					Status:         session.AgentStatusRunning,
+					StatusSince:    now.Add(-30 * time.Second),
+				},
+				{
+					RegistryID:     "idle-new",
+					HarnessSession: "IdleNew",
+					Status:         session.AgentStatusIdle,
+					StatusSince:    now.Add(-20 * time.Second),
+				},
+				{
+					RegistryID:     "waiting",
+					HarnessSession: "Waiting",
+					Status:         session.AgentStatusWaiting,
+					StatusSince:    now.Add(-2 * time.Minute),
+				},
+			},
+		},
+		{
+			ID:   "$2",
+			Name: "beta",
+			Kind: session.KindLive,
+			Agents: []session.AgentSession{
+				{
+					RegistryID:     "b-run",
+					HarnessSession: "BetaRun",
+					Status:         session.AgentStatusRunning,
+					StatusSince:    now.Add(-5 * time.Second),
+				},
+				{
+					RegistryID:     "b-idle",
+					HarnessSession: "BetaIdle",
+					Status:         session.AgentStatusIdle,
+					StatusSince:    now.Add(-5 * time.Minute),
+				},
+			},
+		},
+	}
+
+	model.refreshDisplaySessions()
+	model.filterSessions()
+
+	if len(model.filtered) != 2 {
+		t.Fatalf("filtered sessions = %d, want 2", len(model.filtered))
+	}
+
+	assertAgentNames(t, model.filtered[0].Agents, []string{
+		"Waiting",
+		"IdleNew",
+		"IdleOld",
+		"IdleZero",
+		"RunNew",
+		"RunOld",
+		"Unknown",
+	})
+	assertAgentNames(t, model.filtered[1].Agents, []string{
+		"BetaIdle",
+		"BetaRun",
+	})
 }

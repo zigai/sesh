@@ -74,7 +74,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: true,
-		Remote:      RemoteOffByDefault,
+		Remote:      RemoteOnByDefault,
 		InPicker:    false,
 		check:       refuseAttached,
 	}, func(subject Subject, values Values) (KillSession, error) {

@@ -16,36 +16,42 @@ const (
 	WakeOnRestorePrevious = "previous"
 	WakeOnRestoreNone     = "none"
 
-	MenuDivider  = "-"
-	MenuItems    = "items"
-	MenuGo       = "go"
-	MenuSnooze   = "snooze"
-	MenuUnsnooze = "unsnooze"
-	MenuSeen     = "seen"
-	MenuUnseen   = "unseen"
-	MenuPin      = "pin"
-	MenuUnpin    = "unpin"
-	MenuEvidence = "evidence"
-	MenuPR       = "pr"
-	MenuLink     = "link"
-	MenuUnlink   = "unlink"
-	MenuMerge    = "merge"
-	MenuMove     = "move"
-	MenuSleep    = "sleep"
-	MenuWake     = "wake"
-	MenuOpen     = "open"
-	MenuFinish   = "finish"
-	MenuTask     = "task"
-	MenuRename   = "rename"
-	MenuSnapshot = "snapshot"
-	MenuKill     = "kill"
-	MenuDelete   = "delete"
+	MenuDivider      = "-"
+	MenuItems        = "items"
+	MenuGo           = "go"
+	MenuSnooze       = "snooze"
+	MenuUnsnooze     = "unsnooze"
+	MenuSeen         = "seen"
+	MenuUnseen       = "unseen"
+	MenuPin          = "pin"
+	MenuUnpin        = "unpin"
+	MenuEvidence     = "evidence"
+	MenuPR           = "pr"
+	MenuLink         = "link"
+	MenuUnlink       = "unlink"
+	MenuMerge        = "merge"
+	MenuMove         = "move"
+	MenuRenameWindow = "rename-window"
+	MenuStop         = "stop"
+	MenuClose        = "close"
+	MenuSleep        = "sleep"
+	MenuWake         = "wake"
+	MenuOpen         = "open"
+	MenuFinish       = "finish"
+	MenuTask         = "task"
+	MenuRename       = "rename"
+	MenuSnapshot     = "snapshot"
+	MenuKill         = "kill"
+	MenuDelete       = "delete"
 )
 
 var (
 	AgentMenuEntries = []string{
 		MenuGo,
 		MenuMove,
+		MenuRenameWindow,
+		MenuStop,
+		MenuClose,
 		MenuSnooze,
 		MenuUnsnooze,
 		MenuSeen,

@@ -202,6 +202,28 @@ func NewCommand() *cobra.Command {
 			},
 		),
 		actioncli.Command(
+			action.AgentStop,
+			actioncli.Options[action.StopAgent, action.StoppedAgent]{
+				Operation:    "",
+				SuccessOwned: false,
+				Configure:    nil,
+				Prepare:      nil,
+				Frontend:     nil,
+				Render:       nil,
+			},
+		),
+		actioncli.Command(
+			action.AgentClose,
+			actioncli.Options[action.CloseAgent, action.ClosedAgent]{
+				Operation:    "",
+				SuccessOwned: false,
+				Configure:    nil,
+				Prepare:      nil,
+				Frontend:     nil,
+				Render:       nil,
+			},
+		),
+		actioncli.Command(
 			action.AgentWindowStatusClear,
 			actioncli.Options[action.ClearWindowStatus, action.ClearedWindowStatus]{
 				Operation:    "",

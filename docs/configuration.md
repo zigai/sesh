@@ -193,6 +193,9 @@ Default bindings:
 | --------- | ------ | ---------------------------------- |
 | `alt+c`   | picker | `session.create`                   |
 | `alt+r`   | picker | `session.rename`                   |
+| `alt+R`   | picker | `session.rename-window`            |
+| `alt+k`   | picker | `agent.stop`                       |
+| `alt+w`   | picker | `agent.close`                      |
 | `alt+x`   | picker | `session.kill`                     |
 | `alt+X`   | picker | `session.delete`                   |
 | `alt+s`   | picker | `snapshot.save`                    |
@@ -254,7 +257,7 @@ The newest five snapshots are always kept. Snapshots older than 24 hours are thi
 Agent rows in the popup.
 
 - `enabled` `(bool: true)` - Show agents and enable agent navigation.
-- `popup_sort` `(string: "position")` - Agent order within a session: `position`, `name`, or `attention`.
+- `popup_sort` `(string: "position")` - Agent order within a session: `position`, `name`, `attention`, or `recent`.
 - `session_order` `(list: [])` - Rules placing session groups in Agents view; see below. Does not change agent order within a session or ordering in other views.
 - `popup_show_empty_sessions` `(bool: true)` - Show tmux sessions without agents in Agents view. Set to `false` to hide them. They remain available as destinations in move mode.
 - `popup_counts` `(bool: false)` - Show agent counts on sesh mode rows.
@@ -499,7 +502,7 @@ Policy for one action.
 - `confirm` `(bool)` - Ask before the popup runs the action.
 - `allow_remote` `(bool)` - Let remote machines run the action here.
 
-By default, `session.kill`, `session.delete`, and `task.finish` ask first and refuse remote use. `task.new`, `task.offer`, `task.sleep`, `task.wake`, and `task.run` allow remote use. `session.switch` never runs remotely.
+By default, `session.delete` and `task.finish` ask first and refuse remote use; `session.kill`, `agent.stop`, and `agent.close` ask first and allow remote use. `session.rename-window`, `task.new`, `task.offer`, `task.sleep`, `task.wake`, and `task.run` allow remote use. `session.switch` never runs remotely.
 
 ```toml
 [actions.session.kill]

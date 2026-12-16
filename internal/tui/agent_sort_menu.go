@@ -10,7 +10,7 @@ type footerBadge struct {
 }
 
 func agentSortChoices() []agentSort {
-	return []agentSort{agentSortPosition, agentSortName, agentSortAttention}
+	return []agentSort{agentSortPosition, agentSortName, agentSortAttention, agentSortRecent}
 }
 
 func (m *Model) cycleAgentSort() bool {
@@ -53,7 +53,7 @@ func (m *Model) renderAgentSortBadge() string {
 
 func (m *Model) showsFooterBadges() bool {
 	return m.tabMove != nil || m.showsDisplayModeIndicator() || m.showsAgentSortIndicator() ||
-		m.displayMode == displayModeInbox ||
+		m.displayMode == displayModeInbox || m.liveMarkedAgentCount() > 0 ||
 		m.hasStatusBadge()
 }
 
@@ -98,6 +98,10 @@ func (m *Model) footerBadges() []footerBadge {
 
 	if m.tabMove != nil {
 		return append(badges, footerBadge{text: m.renderModeBadge(), click: nil})
+	}
+
+	if badge, ok := m.markedAgentsFooterBadge(); ok {
+		badges = append(badges, badge)
 	}
 
 	if m.showsAgentSortBadge() {

@@ -27,6 +27,7 @@ func NewCommand() *cobra.Command {
 		newSessionSwitchCommand(),
 		newSessionRenameCommand(),
 		newSessionMoveWindowCommand(),
+		newSessionRenameWindowCommand(),
 		newSessionKillCommand(),
 		newSessionDeleteCommand(),
 		newScrollbackCommand(),

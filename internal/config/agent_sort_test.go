@@ -7,7 +7,7 @@ import (
 )
 
 func TestAgentSortConfigValidation(t *testing.T) {
-	for _, value := range []string{"", "position", "name", "attention", " Attention "} {
+	for _, value := range []string{"", "position", "name", "attention", " Attention ", "recent", " Recent "} {
 		if err := config.ValidateAgentSessionsConfig(
 			config.AgentSessionsConfig{PopupSort: value},
 		); err != nil {
@@ -15,7 +15,7 @@ func TestAgentSortConfigValidation(t *testing.T) {
 		}
 	}
 
-	for _, value := range []string{"harness", "recent", "unknown"} {
+	for _, value := range []string{"harness", "bogus", "unknown"} {
 		if err := config.ValidateAgentSessionsConfig(
 			config.AgentSessionsConfig{PopupSort: value},
 		); err == nil {

@@ -114,6 +114,9 @@ func defaultBindings() []Binding {
 	return []Binding{
 		picker("alt+c", SessionCreate),
 		picker("alt+r", SessionRename),
+		picker(config.PickerKeyName("alt+shift+r"), SessionRenameWindow),
+		picker("alt+k", AgentStop),
+		picker("alt+w", AgentClose),
 		picker("alt+x", SessionKill),
 		picker(config.PickerKeyName("alt+shift+x"), SessionDelete),
 		picker("alt+s", SnapshotSave),

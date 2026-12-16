@@ -11,6 +11,13 @@ func (m *Model) handleNavigationKeys(msg tea.KeyPressMsg) func() (tea.Model, tea
 
 	switch {
 	case bubbleskey.Matches(pressed, keys.close):
+		if pressed == "esc" && m.liveMarkedAgentCount() > 0 {
+			m.clearAgentMarks()
+			m.clearStatus()
+
+			return func() (tea.Model, tea.Cmd) { return m, nil }
+		}
+
 		return func() (tea.Model, tea.Cmd) { return m, tea.Quit }
 	case bubbleskey.Matches(pressed, keys.handoff):
 		m.replayKey = ReplayKeyFloatingTerminal

@@ -299,7 +299,7 @@ func TestSessionKeyOpensSessionHiddenByFilter(t *testing.T) {
 	model := newTestModel()
 	model.mode = modePopup
 	model.state.SessionKeys = []session.KeyAssignment{
-		{Session: session.Identity{Name: "web"}, Key: "w"},
+		{Session: session.Identity{Name: "web"}, Key: "b"},
 	}
 	model.sessions = []session.Session{
 		{Name: "api", Kind: session.KindLive},
@@ -308,9 +308,9 @@ func TestSessionKeyOpensSessionHiddenByFilter(t *testing.T) {
 	model.filtered = model.sessions[:1]
 	holdAltForSessionKeys(model)
 
-	handler := model.handleActionKeys(keyAlt("w"))
+	handler := model.handleActionKeys(keyAlt("b"))
 	if handler == nil {
-		t.Fatal("handleActionKeys(alt+w) returned nil")
+		t.Fatal("handleActionKeys(alt+b) returned nil")
 	}
 
 	_, cmd := handler()
@@ -432,7 +432,7 @@ func indentKeyModel(t *testing.T, cfg *config.Config) *Model {
 	model.width = 60
 	model.height = 10
 	model.state.SessionKeys = []session.KeyAssignment{
-		{Session: session.Identity{Name: "web"}, Key: "w"},
+		{Session: session.Identity{Name: "web"}, Key: "b"},
 	}
 	model.filtered = []session.Session{{Name: "web"}, {Name: "api"}}
 
@@ -450,7 +450,7 @@ func TestIndentShortcutStyleShowsSessionKeysAfterTab(t *testing.T) {
 	pressKey(model, keyCode(tea.KeyTab))
 
 	lines = strings.Split(stripANSI(model.renderList(60, 2)), "\n")
-	if !strings.HasPrefix(lines[0], "w   web") {
+	if !strings.HasPrefix(lines[0], "b   web") {
 		t.Errorf("keyed row after tab = %q, want the key in the first column", lines[0])
 	}
 
@@ -462,7 +462,7 @@ func TestIndentShortcutStyleShowsSessionKeysAfterTab(t *testing.T) {
 func TestIndentShortcutStyleShowsAltSessionKeysAlways(t *testing.T) {
 	model := indentKeyModel(t, altSessionKeyConfig())
 
-	if line := stripANSI(model.renderList(60, 2)); !strings.HasPrefix(line, "w   web") {
+	if line := stripANSI(model.renderList(60, 2)); !strings.HasPrefix(line, "b   web") {
 		t.Errorf("keyed row = %q, want key before the name", line)
 	}
 }

@@ -724,7 +724,7 @@ func (m *Model) writePlannedAgentCells(
 	left := strings.Join(painted[:table.agentRows.rightStart], "")
 	right := strings.Join(painted[table.agentRows.rightStart:], "")
 
-	out.WriteString(rowPrefix(styles, m.rowKey(row, agent, true), selected))
+	out.WriteString(m.agentRowPrefix(styles, row, agent, true, selected))
 	m.writeAgentText(out, left, selected, styles)
 
 	if selected {

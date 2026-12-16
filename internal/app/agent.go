@@ -32,6 +32,8 @@ func (local *Local) registerAgentHandlers() {
 	handle(local, action.AgentUnread, local.advanceUnreadAgent)
 	handle(local, action.AgentBack, local.agentBack)
 	handle(local, action.AgentFocus, local.focusAgent)
+	handle(local, action.AgentStop, local.stopAgent)
+	handle(local, action.AgentClose, local.closeAgent)
 	handle(local, action.AgentWindowStatusClear, local.clearWindowStatus)
 	handle(local, action.AgentMerge, local.mergeAgentBranch)
 	handle(local, action.AgentResume, local.resumeAgent)
@@ -156,6 +158,88 @@ func (local *Local) focusAgent(
 	local.recordAgentView(ctx, focused)
 
 	return focusedPane(focused), nil
+}
+
+func (local *Local) stopAgent(
+	ctx context.Context,
+	_ action.Caller,
+	input action.StopAgent,
+) (action.StoppedAgent, error) {
+	result := action.StoppedAgent{
+		Session: input.Session,
+		Pane:    input.Pane,
+		Harness: "",
+		Stopped: false,
+	}
+
+	target, err := local.liveTarget(ctx, input.Session)
+	if err != nil {
+		return result, err
+	}
+
+	if local.server == nil {
+		return result, action.Wrap(action.CodeUnavailable, ErrServerRequired)
+	}
+
+	outcome, err := agents.StopPane(ctx, agents.StopPaneOptions{
+		Server:    local.server,
+		Source:    local.agentSource,
+		SessionID: target.ID,
+		PaneID:    input.Pane,
+	})
+	result.Session = action.RefOf(target)
+	result.Harness = outcome.Harness
+	result.Stopped = outcome.Stopped
+
+	if err != nil {
+		return result, oops.In("app").With("operation", "agent_stop").Wrap(err)
+	}
+
+	return result, nil
+}
+
+func (local *Local) closeAgent(
+	ctx context.Context,
+	_ action.Caller,
+	input action.CloseAgent,
+) (action.ClosedAgent, error) {
+	result := action.ClosedAgent{
+		Session: input.Session,
+		Pane:    input.Pane,
+		Window:  "",
+		Closed:  false,
+	}
+
+	target, err := local.liveTarget(ctx, input.Session)
+	if err != nil {
+		return result, err
+	}
+
+	if local.server == nil {
+		return result, action.Wrap(action.CodeUnavailable, ErrServerRequired)
+	}
+
+	result.Session = action.RefOf(target)
+
+	_, stopErr := agents.StopPane(ctx, agents.StopPaneOptions{
+		Server:    local.server,
+		Source:    local.agentSource,
+		SessionID: target.ID,
+		PaneID:    input.Pane,
+	})
+	if stopErr != nil && !input.Force && !errors.Is(stopErr, agents.ErrPaneNotLive) {
+		return result, oops.In("app").With("operation", "agent_close").Wrap(stopErr)
+	}
+
+	outcome, err := local.workflow.ClosePaneTarget(ctx, target, input.Pane, input.Force)
+	result.Window = outcome.WindowID
+	result.Closed = outcome.Closed
+
+	if err != nil {
+		return result, oops.In("app").With("operation", "agent_close").Wrap(err)
+	}
+
+	return result, nil
 }
 
 func (local *Local) clearWindowStatus(

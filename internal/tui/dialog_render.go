@@ -10,6 +10,7 @@ import (
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/display"
+	"github.com/zigai/sesh/internal/session"
 )
 
 const (
@@ -67,6 +68,7 @@ func (m *Model) helpBindings(keys actionKeyMap) []helpBinding {
 		bindings = append(
 			bindings,
 			helpBinding{keys.agentSort.Help().Key, keys.agentSort.Help().Desc},
+			helpBinding{"shift+tab", "Mark/unmark agent for batch stop/close"},
 			helpBinding{"ctrl+↑/ctrl+↓", "Move between tmux sessions"},
 		)
 	case displayModeInbox:
@@ -185,7 +187,13 @@ func (m *Model) renderDialog() string {
 	switch m.dialog {
 	case dialogConfirm:
 		question := descriptor.Title + "?"
-		if names := m.subjectNames(m.pending.subject); names != "" {
+		if len(m.pending.batchSubjects) > 0 {
+			question = fmt.Sprintf(
+				"%s (%d marked)?",
+				descriptor.Title,
+				len(m.pending.batchSubjects),
+			)
+		} else if names := m.subjectNames(m.pending.subject); names != "" {
 			question = descriptor.Title + " " + names + "?"
 		}
 
@@ -220,10 +228,35 @@ func (m *Model) subjectNames(subject action.Subject) string {
 
 	names := make([]string, 0, len(subject.Sessions))
 	for _, target := range subject.Sessions {
-		names = append(names, SanitizeTerminalText(target.Name))
+		label := SanitizeTerminalText(target.Name)
+		if subject.Pane != "" {
+			label = m.agentPaneLabel(target, subject.Pane)
+		}
+
+		names = append(names, label)
 	}
 
 	return strings.Join(names, ", ")
+}
+
+func (m *Model) agentPaneLabel(target session.Session, paneID string) string {
+	base := SanitizeTerminalText(target.Name)
+	for _, agent := range target.Agents {
+		if agent.PaneID == paneID {
+			if agent.Harness != "" {
+				return fmt.Sprintf(
+					"%s · %s (%s)",
+					base,
+					SanitizeTerminalText(agent.Harness),
+					paneID,
+				)
+			}
+
+			break
+		}
+	}
+
+	return fmt.Sprintf("%s (%s)", base, SanitizeTerminalText(paneID))
 }
 
 func enteredValues(descriptor action.Descriptor, request pendingAction) []string {

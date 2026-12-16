@@ -34,10 +34,11 @@ var actionOperations = map[action.ID]tuiLogOperation{
 }
 
 type pendingAction struct {
-	entry   action.Entry
-	subject action.Subject
-	values  action.Values
-	param   action.Param
+	entry         action.Entry
+	subject       action.Subject
+	batchSubjects []action.Subject
+	values        action.Values
+	param         action.Param
 }
 
 type actionResultMsg struct {
@@ -65,14 +66,30 @@ func (m *Model) invokeAction(id action.ID, values action.Values) func() (tea.Mod
 
 	descriptor := entry.Describe()
 
-	subject, ok := m.actionSubject(descriptor)
+	var batchSubjects []action.Subject
+	if supportsBatchAgentAction(id) && m.displayMode == displayModeAgents &&
+		len(m.markedAgents) > 0 {
+		batchSubjects = m.markedAgentSubjects(descriptor)
+	}
+
+	var (
+		subject    action.Subject
+		hasSubject bool
+	)
+
+	if len(batchSubjects) > 0 {
+		subject, hasSubject = batchSubjects[0], true
+	} else {
+		subject, hasSubject = m.actionSubject(descriptor)
+	}
+
 	if descriptor.InPicker {
 		if err := m.pickerActionError(id); err != nil {
 			m.setErrorStatusf("%s unavailable: %v", descriptor.Title, err)
 
 			return func() (tea.Model, tea.Cmd) { return m, nil }
 		}
-	} else if !ok {
+	} else if !hasSubject {
 		return nil
 	} else if err := m.actionAvailable(descriptor, subject); err != nil {
 		m.setErrorStatusf("%s unavailable: %v", descriptor.Title, err)
@@ -81,10 +98,11 @@ func (m *Model) invokeAction(id action.ID, values action.Values) func() (tea.Mod
 	}
 
 	request := pendingAction{
-		entry:   entry,
-		subject: subject,
-		values:  maps.Clone(values),
-		param:   emptyParam(),
+		entry:         entry,
+		subject:       subject,
+		batchSubjects: batchSubjects,
+		values:        maps.Clone(values),
+		param:         emptyParam(),
 	}
 	if request.values == nil {
 		request.values = action.Values{}
@@ -114,7 +132,13 @@ func (m *Model) runAction(
 	}
 
 	return m.dispatchAction(
-		pendingAction{entry: definition, subject: subject, values: values, param: emptyParam()},
+		pendingAction{
+			entry:         definition,
+			subject:       subject,
+			batchSubjects: nil,
+			values:        values,
+			param:         emptyParam(),
+		},
 	)
 }
 
@@ -342,6 +366,10 @@ func (m *Model) dispatchAction(request pendingAction) func() (tea.Model, tea.Cmd
 		return m.runPickerAction(request)
 	}
 
+	if len(request.batchSubjects) > 0 {
+		return m.dispatchBatchAction(request)
+	}
+
 	input, err := request.entry.BindAny(request.subject, request.values)
 	if err != nil {
 		logTUIFailure(
@@ -509,6 +537,109 @@ func (m *Model) followAction(msg actionResultMsg) tea.Cmd {
 	}
 
 	return m.refreshSessions()
+}
+
+func (m *Model) dispatchBatchAction(request pendingAction) func() (tea.Model, tea.Cmd) {
+	subjects := slices.Clone(request.batchSubjects)
+	values := maps.Clone(request.values)
+
+	m.clearStatus()
+
+	ctx := m.operationContext()
+
+	return func() (tea.Model, tea.Cmd) {
+		return m, func() tea.Msg {
+			if !m.lifecycle.BeginWorker() {
+				return nil
+			}
+			defer m.lifecycle.EndWorker()
+
+			return m.runBatchSubjects(ctx, request, subjects, values)
+		}
+	}
+}
+
+func (m *Model) runBatchSubjects(
+	ctx context.Context,
+	request pendingAction,
+	subjects []action.Subject,
+	values action.Values,
+) batchActionResultMsg {
+	descriptor := request.entry.Describe()
+	result := batchActionResultMsg{
+		request:   request,
+		succeeded: 0,
+		failed:    0,
+		firstErr:  nil,
+	}
+
+	for _, subject := range subjects {
+		if err := m.runOneBatchSubject(
+			ctx,
+			request.entry,
+			descriptor.ID,
+			subject,
+			values,
+		); err != nil {
+			result.failed++
+
+			if result.firstErr == nil {
+				result.firstErr = err
+			}
+
+			continue
+		}
+
+		result.succeeded++
+	}
+
+	return result
+}
+
+func (m *Model) runOneBatchSubject(
+	ctx context.Context,
+	entry action.Entry,
+	id action.ID,
+	subject action.Subject,
+	values action.Values,
+) error {
+	input, err := entry.BindAny(subject, values)
+	if err != nil {
+		return fmt.Errorf("bind %s: %w", id, err)
+	}
+
+	if _, err := action.RunAny(ctx, m.deps.Actions, action.Invocation{
+		Action: id,
+		At:     subject.At,
+		Caller: action.Caller{Client: "", Pane: "", Session: "", Width: "", Height: ""},
+		Input:  input,
+	}); err != nil {
+		return fmt.Errorf("run %s: %w", id, err)
+	}
+
+	return nil
+}
+
+func (m *Model) handleBatchActionResult(msg batchActionResultMsg) (tea.Model, tea.Cmd) {
+	descriptor := msg.request.entry.Describe()
+
+	m.clearAgentMarks()
+
+	if msg.failed > 0 {
+		m.setErrorStatusf(
+			"%s: %d ok, %d failed (%v)",
+			descriptor.Title,
+			msg.succeeded,
+			msg.failed,
+			msg.firstErr,
+		)
+	} else {
+		m.clearStatus()
+	}
+
+	cmd := m.refreshSessions()
+
+	return m, cmd
 }
 
 func (m *Model) recordActionState(update func(*session.State)) {

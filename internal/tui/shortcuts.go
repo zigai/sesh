@@ -25,7 +25,7 @@ func (m *Model) handleActionKeys(msg tea.KeyPressMsg) func() (tea.Model, tea.Cmd
 		return func() (tea.Model, tea.Cmd) { return m, nil }
 	}
 
-	for _, bound := range keys.actions {
+	for _, bound := range m.viewActions(keys) {
 		if bubbleskey.Matches(pressed, bound.key) {
 			return m.invokeAction(bound.binding.Action, bound.binding.Values)
 		}
@@ -41,6 +41,7 @@ func (m *Model) handleDisplayActionKeys(
 	switch {
 	case bubbleskey.Matches(pressed, keys.cycleMode):
 		if m.cycleDisplayMode() {
+			m.clearAgentMarks()
 			m.clearStatus()
 
 			return func() (tea.Model, tea.Cmd) {
@@ -65,6 +66,12 @@ func (m *Model) handleDisplayActionKeys(
 		return func() (tea.Model, tea.Cmd) { return m, nil }, true
 	case bubbleskey.Matches(pressed, keys.inboxGroup) && m.displayMode == displayModeInbox:
 		if m.cycleInboxGroup() {
+			m.clearStatus()
+		}
+
+		return func() (tea.Model, tea.Cmd) { return m, nil }, true
+	case pressed == "shift+tab" && m.displayMode == displayModeAgents:
+		if m.toggleSelectedAgentMark() {
 			m.clearStatus()
 		}
 

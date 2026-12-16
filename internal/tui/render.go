@@ -757,7 +757,7 @@ func (m *Model) writeFormattedSessionRow(
 		left += strings.Repeat(" ", leftWidth-width)
 	}
 
-	out.WriteString(rowPrefix(styles, m.rowKey(row, agent, hasAgent), selected))
+	out.WriteString(m.agentRowPrefix(styles, row, agent, hasAgent, selected))
 
 	if gutter != "" && selected {
 		writeStyledWithBackground(out, gutter, styles.selectedBgSeq)

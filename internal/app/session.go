@@ -34,6 +34,7 @@ func (local *Local) registerSessionHandlers() {
 	handle(local, action.SessionDelete, local.deleteSession)
 	handle(local, action.SessionSwitch, local.switchSession)
 	handle(local, action.SessionMoveWindow, local.moveWindow)
+	handle(local, action.SessionRenameWindow, local.renameWindow)
 }
 
 func (local *Local) createSession(
@@ -90,6 +91,36 @@ func (local *Local) renameSession(
 
 	if err != nil {
 		return result, oops.In("app").With("operation", "rename_session").Wrap(err)
+	}
+
+	return result, nil
+}
+
+func (local *Local) renameWindow(
+	ctx context.Context,
+	_ action.Caller,
+	input action.RenameWindow,
+) (action.RenamedWindow, error) {
+	result := action.RenamedWindow{
+		Session:      input.Session,
+		Window:       "",
+		PreviousName: "",
+		Name:         input.Name,
+	}
+
+	target, err := local.liveTarget(ctx, input.Session)
+	if err != nil {
+		return result, err
+	}
+
+	outcome, err := local.workflow.RenameWindowTarget(ctx, target, input.Pane, input.Name)
+	result.Session = action.RefOf(target)
+	result.Window = outcome.WindowID
+	result.PreviousName = outcome.PreviousName
+	result.Name = outcome.Name
+
+	if err != nil {
+		return result, oops.In("app").With("operation", "rename_window").Wrap(err)
 	}
 
 	return result, nil

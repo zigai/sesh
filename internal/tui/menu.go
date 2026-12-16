@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -29,26 +30,32 @@ var sessionMenuActions = map[string]action.ID{
 }
 
 var agentMenuActions = map[string]action.ID{
-	config.MenuSnooze:   action.InboxSnooze.ID,
-	config.MenuUnsnooze: action.InboxUnsnooze.ID,
-	config.MenuSeen:     action.InboxSeen.ID,
-	config.MenuUnseen:   action.InboxUnseen.ID,
-	config.MenuPin:      action.InboxPin.ID,
-	config.MenuUnpin:    action.InboxUnpin.ID,
-	config.MenuEvidence: action.InboxEvidence.ID,
-	config.MenuPR:       action.InboxPR.ID,
-	config.MenuLink:     action.InboxLink.ID,
-	config.MenuUnlink:   action.InboxUnlink.ID,
-	config.MenuMerge:    action.TaskMerge.ID,
-	config.MenuSleep:    action.TaskSleep.ID,
-	config.MenuWake:     action.TaskWake.ID,
-	config.MenuOpen:     action.TaskOpen.ID,
-	config.MenuFinish:   action.InboxFinish.ID,
-	config.MenuTask:     action.InboxTask.ID,
+	config.MenuRenameWindow: action.SessionRenameWindow.ID,
+	config.MenuStop:         action.AgentStop.ID,
+	config.MenuClose:        action.AgentClose.ID,
+	config.MenuSnooze:       action.InboxSnooze.ID,
+	config.MenuUnsnooze:     action.InboxUnsnooze.ID,
+	config.MenuSeen:         action.InboxSeen.ID,
+	config.MenuUnseen:       action.InboxUnseen.ID,
+	config.MenuPin:          action.InboxPin.ID,
+	config.MenuUnpin:        action.InboxUnpin.ID,
+	config.MenuEvidence:     action.InboxEvidence.ID,
+	config.MenuPR:           action.InboxPR.ID,
+	config.MenuLink:         action.InboxLink.ID,
+	config.MenuUnlink:       action.InboxUnlink.ID,
+	config.MenuMerge:        action.TaskMerge.ID,
+	config.MenuSleep:        action.TaskSleep.ID,
+	config.MenuWake:         action.TaskWake.ID,
+	config.MenuOpen:         action.TaskOpen.ID,
+	config.MenuFinish:       action.InboxFinish.ID,
+	config.MenuTask:         action.InboxTask.ID,
 }
 
 var menuLabels = map[string]string{
-	config.MenuTask: "new task",
+	config.MenuRenameWindow: "rename window",
+	config.MenuStop:         "stop agent",
+	config.MenuClose:        "close pane",
+	config.MenuTask:         "new task",
 }
 
 type rowMenu struct {
@@ -534,7 +541,20 @@ func (m *Model) agentActionMenuEntries(name string) []menuEntry {
 		}
 	}
 
-	if entry, ok := m.actionMenuEntry(menuLabel(name), id, action.Values{}); ok {
+	label := menuLabel(name)
+
+	if supportsBatchAgentAction(id) {
+		if count := m.liveMarkedAgentCount(); count > 0 {
+			switch id {
+			case action.AgentStop.ID:
+				label = fmt.Sprintf("stop %d agents", count)
+			case action.AgentClose.ID:
+				label = fmt.Sprintf("close %d panes", count)
+			}
+		}
+	}
+
+	if entry, ok := m.actionMenuEntry(label, id, action.Values{}); ok {
 		return []menuEntry{entry}
 	}
 

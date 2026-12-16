@@ -94,6 +94,20 @@ func newSessionMoveWindowCommand() *cobra.Command {
 	)
 }
 
+func newSessionRenameWindowCommand() *cobra.Command {
+	return actioncli.Command(
+		action.SessionRenameWindow,
+		actioncli.Options[action.RenameWindow, action.RenamedWindow]{
+			Operation:    "rename-window",
+			SuccessOwned: false,
+			Configure:    nil,
+			Prepare:      nil,
+			Frontend:     nil,
+			Render:       nil,
+		},
+	)
+}
+
 func newSessionKillCommand() *cobra.Command {
 	return actioncli.Command(
 		action.SessionKill,

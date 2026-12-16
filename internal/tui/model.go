@@ -175,6 +175,7 @@ type Model struct {
 	pathSuggestionTop            int
 	pathState                    pathState
 	deletingSessions             []session.Session
+	markedAgents                 map[agentMarkKey]bool
 	statusMessage                string
 	statusLevel                  statusLevel
 	degradedSources              map[string]string
@@ -378,6 +379,7 @@ func buildModel(
 		tabMove:                      nil,
 		movedAgentSelection:          nil,
 		agentRelocations:             nil,
+		markedAgents:                 nil,
 		tabMoveObservation:           0,
 		state:                        st,
 		config:                       cfg,
@@ -1125,6 +1127,10 @@ func (m *Model) handleResultMessage(msg tea.Msg) func() (tea.Model, tea.Cmd) {
 	case actionResultMsg:
 		return func() (tea.Model, tea.Cmd) {
 			return m.handleActionResult(msg)
+		}
+	case batchActionResultMsg:
+		return func() (tea.Model, tea.Cmd) {
+			return m.handleBatchActionResult(msg)
 		}
 	case sessionKeysSavedMsg:
 		return func() (tea.Model, tea.Cmd) {

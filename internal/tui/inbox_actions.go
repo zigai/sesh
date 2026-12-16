@@ -325,10 +325,11 @@ func (m *Model) snoozeItem(key string, until string) func() (tea.Model, tea.Cmd)
 		param, _ := action.InboxSnooze.Describe().Param("until")
 		subject, _ := m.actionSubject(action.InboxSnooze.Describe())
 		request := pendingAction{
-			entry:   action.InboxSnooze,
-			subject: subject,
-			values:  action.Values{},
-			param:   emptyParam(),
+			entry:         action.InboxSnooze,
+			subject:       subject,
+			batchSubjects: nil,
+			values:        action.Values{},
+			param:         emptyParam(),
 		}
 
 		entries = append(

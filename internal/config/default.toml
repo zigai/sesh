@@ -81,8 +81,9 @@
 # Requires the aht runtime and `sesh setup agents`.
 [agent_sessions]
 
-# Order agents within each tmux session: "position", "name", or "attention".
+# Order agents within each tmux session: "position", "name", "attention", or "recent".
 # Position follows window index, then panes left to right and top to bottom.
+# Recent lists idle agents (most recently idle first) before working agents (most recently started first).
 # popup_sort = "position"
 
 # Order session groups in Agents view using case-sensitive globs (first match wins).
@@ -327,7 +328,7 @@
 # menu items not named elsewhere.
 [menu]
 
-# agent = ["go", "move", "snooze", "unsnooze", "seen", "unseen", "pin", "unpin", "evidence", "pr", "link", "unlink", "merge", "sleep", "wake", "open", "finish", "task", "-", "items"]
+# agent = ["go", "move", "rename-window", "stop", "close", "snooze", "unsnooze", "seen", "unseen", "pin", "unpin", "evidence", "pr", "link", "unlink", "merge", "sleep", "wake", "open", "finish", "task", "-", "items"]
 # session = ["go", "rename", "snapshot", "kill", "delete"]
 
 # Menu items run headless in the task worktree, in a window of the task's popup session. The
@@ -375,8 +376,9 @@
 # tmux_startup_post = []
 
 # Per-action policy, keyed by action ID. confirm asks before the popup runs the action;
-# allow_remote lets remote peers run it on this machine. session.kill and session.delete
-# confirm and refuse remote use by default; session.switch never runs remotely.
+# allow_remote lets remote peers run it on this machine. session.delete confirms and refuses
+# remote use by default; session.kill, agent.stop, and agent.close confirm and allow remote use;
+# session.switch never runs remotely.
 #   [actions.session.kill]
 #   confirm = false
 #   allow_remote = true
