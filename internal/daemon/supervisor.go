@@ -25,19 +25,19 @@ var (
 	ErrSupervisorUsed = errors.New("foreground process supervisor is single-use")
 )
 
-type Process interface {
+type foregroundProcess interface {
 	Start() error
 	Wait() error
 	Signal(signal os.Signal) error
 	Kill() error
 }
 
-type PrepareProcess func(ctx context.Context) (Process, error)
+type prepareForegroundProcess func(ctx context.Context) (foregroundProcess, error)
 
 type commandProcess struct{ command *exec.Cmd }
 
 type Supervisor struct {
-	prepare    PrepareProcess
+	prepare    prepareForegroundProcess
 	stopGrace  time.Duration
 	binary     string
 	socket     string
@@ -91,7 +91,7 @@ func (p *commandProcess) Kill() error {
 	return nil
 }
 
-func NewSupervisor(prepare PrepareProcess, stopGrace time.Duration) (*Supervisor, error) {
+func newSupervisor(prepare prepareForegroundProcess, stopGrace time.Duration) (*Supervisor, error) {
 	if prepare == nil {
 		return nil, oops.In("daemon").
 			Code("supervisor_failed").
@@ -160,7 +160,7 @@ func NewTmuxSupervisor(
 			Wrap(err)
 	}
 
-	supervisor, err := NewSupervisor(func(ctx context.Context) (Process, error) {
+	supervisor, err := newSupervisor(func(ctx context.Context) (foregroundProcess, error) {
 		if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
 			return nil, oops.In("daemon").
 				Code("supervisor_failed").
@@ -282,7 +282,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 }
 
-func (s *Supervisor) logStarted(ctx context.Context, process Process) {
+func (s *Supervisor) logStarted(ctx context.Context, process foregroundProcess) {
 	event := zerolog.Ctx(ctx).Info().
 		Str("component", "daemon").
 		Str("operation", "start").

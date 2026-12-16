@@ -64,12 +64,12 @@ func TestSupervisorReturnsNaturalExit(t *testing.T) {
 	process := &fakeProcess{wait: make(chan error, 1)}
 	process.wait <- nil
 
-	supervisor, err := NewSupervisor(
-		func(context.Context) (Process, error) { return process, nil },
+	supervisor, err := newSupervisor(
+		func(context.Context) (foregroundProcess, error) { return process, nil },
 		time.Second,
 	)
 	if err != nil {
-		t.Fatalf("NewSupervisor failed: %v", err)
+		t.Fatalf("newSupervisor failed: %v", err)
 	}
 
 	if err := supervisor.Run(t.Context()); err != nil {
@@ -85,13 +85,13 @@ func TestSupervisorRejectsSecondRun(t *testing.T) {
 
 	var preparations atomic.Int64
 
-	supervisor, err := NewSupervisor(func(context.Context) (Process, error) {
+	supervisor, err := newSupervisor(func(context.Context) (foregroundProcess, error) {
 		preparations.Add(1)
 
 		return process, nil
 	}, time.Second)
 	if err != nil {
-		t.Fatalf("NewSupervisor failed: %v", err)
+		t.Fatalf("newSupervisor failed: %v", err)
 	}
 
 	if err := supervisor.Run(t.Context()); err != nil {
@@ -113,11 +113,11 @@ func TestSupervisorRejectsConcurrentRun(t *testing.T) {
 	process := &fakeProcess{wait: make(chan error, 1)}
 	started := make(chan struct{})
 
-	supervisor, err := NewSupervisor(func(context.Context) (Process, error) {
+	supervisor, err := newSupervisor(func(context.Context) (foregroundProcess, error) {
 		return process, nil
 	}, time.Second)
 	if err != nil {
-		t.Fatalf("NewSupervisor failed: %v", err)
+		t.Fatalf("newSupervisor failed: %v", err)
 	}
 
 	first := make(chan error, 1)
@@ -156,12 +156,12 @@ func TestSupervisorCancelsSignalsAndJoins(t *testing.T) {
 
 	process := &fakeProcess{wait: make(chan error, 1)}
 
-	supervisor, err := NewSupervisor(
-		func(context.Context) (Process, error) { return process, nil },
+	supervisor, err := newSupervisor(
+		func(context.Context) (foregroundProcess, error) { return process, nil },
 		time.Second,
 	)
 	if err != nil {
-		t.Fatalf("NewSupervisor failed: %v", err)
+		t.Fatalf("newSupervisor failed: %v", err)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -210,12 +210,12 @@ func TestSupervisorReportsForcedStopIncomplete(t *testing.T) {
 
 	process := &fakeProcess{wait: make(chan error, 1)}
 
-	supervisor, err := NewSupervisor(
-		func(context.Context) (Process, error) { return process, nil },
+	supervisor, err := newSupervisor(
+		func(context.Context) (foregroundProcess, error) { return process, nil },
 		time.Millisecond,
 	)
 	if err != nil {
-		t.Fatalf("NewSupervisor failed: %v", err)
+		t.Fatalf("newSupervisor failed: %v", err)
 	}
 
 	var logs bytes.Buffer
