@@ -160,6 +160,9 @@ func OpenParkedRunWindow(
 		return "", taskError("open_task_action", err)
 	}
 
+	sessions := res.Sessions
+	closedPrevious := false
+
 	for _, win := range res.Windows {
 		if win.Name == windowName {
 			if killErr := win.Handle().
@@ -170,13 +173,26 @@ func OpenParkedRunWindow(
 					fmt.Errorf("close previous run: %w", killErr),
 				)
 			}
+
+			closedPrevious = true
+		}
+	}
+
+	// Closing the parking session's last window destroys the session.
+	if closedPrevious {
+		sessions, err = server.SessionsWith(ctx, gotmux.QueryOptions{
+			Filter:      parkingFilter,
+			ExtraFields: nil,
+		})
+		if err != nil {
+			return "", taskError("open_task_action", err)
 		}
 	}
 
 	program := shellProgram(shell, argv)
 	tmuxEnv := Env(record)
 
-	if len(res.Sessions) == 0 {
+	if len(sessions) == 0 {
 		paneID, createErr := createParkingSessionWindow(
 			ctx,
 			server,
@@ -196,7 +212,7 @@ func OpenParkedRunWindow(
 	paneID, createErr := createParkingWindow(
 		ctx,
 		server,
-		res.Sessions[0].Handle(),
+		sessions[0].Handle(),
 		windowName,
 		record.Directory,
 		program,

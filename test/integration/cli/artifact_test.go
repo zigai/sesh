@@ -114,9 +114,15 @@ func newTaskActionArtifactFixture(
 	t.Setenv("TMUX_TMPDIR", tmuxDir)
 	fixture.env = append(fixture.env, "TMUX_TMPDIR="+tmuxDir, "SHELL=/bin/sh")
 
+	// A tmux build with popup attach runs actions in a window on this server, so its panes need
+	// the fixture's state and config directories too.
 	for _, entry := range fixture.env {
 		name, value, _ := strings.Cut(entry, "=")
 		t.Setenv(name, value)
+
+		if err := server.Environment().Set(t.Context(), name, value); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	popup, err := tmuxserver.OpenNamed(server.Endpoint().SocketPath, "actions", "/dev/null")
@@ -216,15 +222,15 @@ func runConfiguredTaskAction(
 		t.Fatalf("start task action: %v\n%s", err, output)
 	}
 
-	waitForTaskActionResult(t, popup, store, record, marker)
+	waitForTaskActionResult(t, store, record, marker, server, popup)
 }
 
 func waitForTaskActionResult(
 	t *testing.T,
-	popup *gotmux.Server,
 	store task.Store,
 	record task.Record,
 	marker string,
+	servers ...*gotmux.Server,
 ) {
 	t.Helper()
 
@@ -257,17 +263,18 @@ func waitForTaskActionResult(
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
-			panes, _ := popup.Panes(t.Context())
-
 			var output []byte
 
-			for _, pane := range panes {
-				captured, _ := pane.Handle().Capture(t.Context(), gotmux.CaptureOptions{})
-				output = append(output, captured...)
+			for _, server := range servers {
+				panes, _ := server.Panes(t.Context())
+				for _, pane := range panes {
+					captured, _ := pane.Handle().Capture(t.Context(), gotmux.CaptureOptions{})
+					output = append(output, captured...)
+				}
 			}
 
 			t.Fatalf(
-				"spawned task action did not finish: runs=%+v; popup output:\n%s",
+				"spawned task action did not finish: runs=%+v; pane output:\n%s",
 				finished.Runs,
 				output,
 			)
