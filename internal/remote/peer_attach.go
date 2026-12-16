@@ -35,20 +35,11 @@ type AttachPrepareResult struct {
 	ExpiresAt    time.Time `json:"expiresAt"`
 }
 
-type PaneOwner interface {
-	PaneSession(ctx context.Context, paneID string) (string, error)
-}
-
 type PeerAttachOptions struct {
 	PeerID    string
 	BridgeDir string
 	Live      LiveServer
-	PaneOwner PaneOwner
 	Now       func() time.Time
-}
-
-type OriginAttacher interface {
-	AttachWithOrigin(ctx context.Context, record StoredCapability, streams AttachStreams) error
 }
 
 func (result AttachPrepareResult) Validate() error {
@@ -240,14 +231,7 @@ func attachPeerTerminal(
 	record StoredCapability,
 	streams AttachStreams,
 ) error {
-	var err error
-	if attacher, ok := live.(OriginAttacher); ok {
-		err = attacher.AttachWithOrigin(ctx, record, streams)
-	} else {
-		err = live.Attach(ctx, record.Target.SessionID, streams)
-	}
-
-	if err != nil {
+	if err := live.Attach(ctx, record, streams); err != nil {
 		return oops.In("remote").With("operation", "attach_peer_terminal").Wrap(err)
 	}
 
@@ -298,7 +282,7 @@ func peerBridgeSocketPath(bridgeDir string, bootstrap AttachBootstrap) (string, 
 
 func validatePaneOwnership(
 	ctx context.Context,
-	owner PaneOwner,
+	live LiveServer,
 	validated session.Session,
 	paneID string,
 ) error {
@@ -306,32 +290,18 @@ func validatePaneOwnership(
 		return nil
 	}
 
-	if owner != nil {
-		resolved, err := owner.PaneSession(ctx, paneID)
-		if err != nil {
-			return oops.In("remote").With("operation", "validate_pane_ownership").Wrap(err)
-		}
-
-		if resolved != validated.ID {
-			return oops.In("remote").
-				With("operation", "validate_pane_ownership").
-				Wrap(ErrTargetChanged)
-		}
-
-		return nil
+	resolved, err := live.PaneSession(ctx, paneID)
+	if err != nil {
+		return oops.In("remote").With("operation", "validate_pane_ownership").Wrap(err)
 	}
 
-	if validated.ActivePaneID == paneID {
-		return nil
+	if resolved != validated.ID {
+		return oops.In("remote").
+			With("operation", "validate_pane_ownership").
+			Wrap(ErrTargetChanged)
 	}
 
-	for _, agent := range validated.Agents {
-		if agent.PaneID == paneID {
-			return nil
-		}
-	}
-
-	return oops.In("remote").With("operation", "validate_pane_ownership").Wrap(ErrTargetChanged)
+	return nil
 }
 
 func validateAttachPreflight(
@@ -374,5 +344,5 @@ func validateTargetAndPane(ctx context.Context, opts PeerAttachOptions, target A
 		return err
 	}
 
-	return validatePaneOwnership(ctx, opts.PaneOwner, validated, target.PaneID)
+	return validatePaneOwnership(ctx, opts.Live, validated, target.PaneID)
 }

@@ -145,7 +145,7 @@ func TestOriginAttachmentRefusesExistingTerminalBinding(t *testing.T) {
 	}, Grant: BridgeGrant{AttachmentID: "new-attachment"}}
 	if err := NewGotmuxLiveServer(
 		server,
-	).AttachWithOrigin(t.Context(), record, AttachStreams{In: terminal, Out: terminal, Err: terminal}); err == nil {
+	).Attach(t.Context(), record, AttachStreams{In: terminal, Out: terminal, Err: terminal}); err == nil {
 		t.Fatal("attachment proceeded despite another binding")
 	}
 

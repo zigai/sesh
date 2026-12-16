@@ -529,7 +529,6 @@ func runRemotePeerAttachPrepare(cmd *cobra.Command, _ []string) error {
 			PeerID:    runtime.peerID,
 			BridgeDir: runtime.bridgeDir,
 			Live:      runtime.live,
-			PaneOwner: runtime.live,
 			Now:       nil,
 		},
 		bootstrap,
@@ -580,7 +579,6 @@ func runRemotePeerAttach(cmd *cobra.Command, args []string) error {
 			PeerID:    runtime.peerID,
 			BridgeDir: runtime.bridgeDir,
 			Live:      runtime.live,
-			PaneOwner: runtime.live,
 			Now:       nil,
 		}, args[0], remote.AttachStreams{In: in, Out: out, Err: errFile}),
 	)

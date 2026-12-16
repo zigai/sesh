@@ -247,7 +247,6 @@ func TestRunPeerAttachPrepareValidatesPaneOwnership(t *testing.T) {
 	}
 
 	live.paneOwners["%7"] = "$1"
-	options.PaneOwner = live
 
 	if _, err := RunPeerAttachPrepare(t.Context(), options, bootstrap); err != nil {
 		t.Fatalf("RunPeerAttachPrepare(owned pane) error = %v", err)
@@ -270,6 +269,9 @@ func TestRunPeerAttachPrepareValidatesPaneOwnership(t *testing.T) {
 func TestRunPeerAttachConsumesAndRevokesCapability(t *testing.T) {
 	options, bootstrap, live, bridgePath := attachFixture(t)
 
+	bootstrap.Target.PaneID = "%7"
+	live.paneOwners["%7"] = "$1"
+
 	if _, err := RunPeerAttachPrepare(t.Context(), options, bootstrap); err != nil {
 		t.Fatal(err)
 	}
@@ -286,11 +288,12 @@ func TestRunPeerAttachConsumesAndRevokesCapability(t *testing.T) {
 	}
 
 	live.mu.Lock()
-	attached := append([]string(nil), live.attached...)
+	attached := append([]StoredCapability(nil), live.attached...)
 	live.mu.Unlock()
 
-	if len(attached) != 1 || attached[0] != "$1" {
-		t.Fatalf("attached sessions = %#v, want the validated session", attached)
+	if len(attached) != 1 || attached[0].Target != bootstrap.Target ||
+		attached[0].Grant.AttachmentID != bootstrap.Capability.AttachmentID {
+		t.Fatalf("attached records = %#v, want the validated capability record", attached)
 	}
 
 	dir, err := openPrivateDir(bridgePath, false)
@@ -321,6 +324,40 @@ func TestRunPeerAttachConsumesAndRevokesCapability(t *testing.T) {
 		os.ErrNotExist,
 	) {
 		t.Fatalf("RunPeerAttach(revoked) error = %v, want not-exist", err)
+	}
+}
+
+func TestRunPeerAttachFailureRevokesCapability(t *testing.T) {
+	options, bootstrap, live, bridgePath := attachFixture(t)
+
+	if _, err := RunPeerAttachPrepare(t.Context(), options, bootstrap); err != nil {
+		t.Fatal(err)
+	}
+
+	live.attachErr = ErrCapabilityMismatch
+
+	if err := RunPeerAttach(
+		t.Context(),
+		options,
+		bootstrap.Capability.AttachmentID,
+		AttachStreams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr},
+	); !errors.Is(err, ErrCapabilityMismatch) {
+		t.Fatalf("RunPeerAttach() error = %v, want %v", err, ErrCapabilityMismatch)
+	}
+
+	dir, err := openPrivateDir(bridgePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = dir.Close() }()
+
+	if _, err := ReadCapability(
+		dir,
+		bootstrap.Capability.AttachmentID,
+		options.Now(),
+	); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("capability survived a failed attach: %v", err)
 	}
 }
 
@@ -510,7 +547,7 @@ type fakeLiveServer struct {
 	sessionsErr error
 	attachErr   error
 	paneOwners  map[string]string
-	attached    []string
+	attached    []StoredCapability
 }
 
 func (server *fakeLiveServer) Sessions(context.Context) ([]session.Session, error) {
@@ -520,11 +557,15 @@ func (server *fakeLiveServer) Sessions(context.Context) ([]session.Session, erro
 	return append([]session.Session(nil), server.sessions...), server.sessionsErr
 }
 
-func (server *fakeLiveServer) Attach(_ context.Context, sessionID string, _ AttachStreams) error {
+func (server *fakeLiveServer) Attach(
+	_ context.Context,
+	record StoredCapability,
+	_ AttachStreams,
+) error {
 	server.mu.Lock()
 	defer server.mu.Unlock()
 
-	server.attached = append(server.attached, sessionID)
+	server.attached = append(server.attached, record)
 
 	return server.attachErr
 }

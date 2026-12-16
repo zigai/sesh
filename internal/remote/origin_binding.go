@@ -38,7 +38,7 @@ func OriginAttachmentOption(terminal *os.File) (string, error) {
 	return fmt.Sprintf("%s%x", originBindingPrefix, stat.Rdev), nil
 }
 
-func (live *GotmuxLiveServer) AttachWithOrigin(
+func (live *GotmuxLiveServer) Attach(
 	ctx context.Context,
 	record StoredCapability,
 	streams AttachStreams,

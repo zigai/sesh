@@ -12,9 +12,18 @@ import (
 	"github.com/zigai/sesh/internal/session"
 )
 
+// LiveServer is the peer's tmux server as seen by a remote attachment.
 type LiveServer interface {
 	Sessions(ctx context.Context) ([]session.Session, error)
-	Attach(ctx context.Context, sessionID string, streams AttachStreams) error
+	// PaneSession returns the ID of the session that owns paneID.
+	PaneSession(ctx context.Context, paneID string) (string, error)
+	// Attach hands streams to the session named by record.Target, selecting
+	// its pane first when one is named. It refuses a different server
+	// incarnation (ErrTargetChanged) and an origin terminal bound to another
+	// attachment (ErrCapabilityMismatch). Once it starts binding the terminal,
+	// it tries on return to clear the binding only while it still names this
+	// attachment, and reports a failed cleanup in its error.
+	Attach(ctx context.Context, record StoredCapability, streams AttachStreams) error
 }
 
 type GotmuxLiveServer struct {
@@ -42,36 +51,6 @@ func (live *GotmuxLiveServer) Sessions(ctx context.Context) ([]session.Session, 
 	}
 
 	return sessions, nil
-}
-
-func (live *GotmuxLiveServer) Attach(
-	ctx context.Context,
-	sessionID string,
-	streams AttachStreams,
-) error {
-	handle, err := live.session(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-
-	if err := handle.Attach(
-		ctx,
-		gotmux.Streams{In: streams.In, Out: streams.Out, Err: streams.Err},
-		gotmux.AttachOptions{
-			ReadOnly:            false,
-			PreserveEnvironment: false,
-			Detach:              gotmux.DetachModeNone,
-			Dir:                 "",
-			Flags:               nil,
-		},
-	); err != nil {
-		return oops.In("remote").
-			Code("remote_tmux_failed").
-			With("operation", "attach_session").
-			Wrap(err)
-	}
-
-	return nil
 }
 
 func (live *GotmuxLiveServer) PaneSession(ctx context.Context, paneID string) (string, error) {
