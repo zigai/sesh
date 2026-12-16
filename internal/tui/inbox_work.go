@@ -285,9 +285,7 @@ func (m *Model) attachPendingResumeWhenListed() tea.Cmd {
 	}
 
 	m.pendingResume = nil
-	m.deferredRemoteAttach = m.sessions[index]
-	m.remoteAttachPane = pending.pane
-	m.hasDeferredRemoteAttach = true
+	m.result = Result{Action: AttachRemote, Target: m.sessions[index], PaneID: pending.pane}
 
 	return tea.Quit
 }

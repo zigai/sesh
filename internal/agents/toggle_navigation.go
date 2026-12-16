@@ -162,19 +162,6 @@ func encodeTogglePair(pair togglePair) (string, error) {
 	return string(encoded), nil
 }
 
-func (n *Navigator) writeTogglePair(ctx context.Context, clientKey string, pair togglePair) error {
-	next, err := encodeTogglePair(pair)
-	if err != nil {
-		return err
-	}
-
-	if err := n.controller.SetHistory(ctx, toggleHistoryKey(clientKey), next); err != nil {
-		return oops.In("agents").Code("tmux_failed").With("operation", "write_toggle").Wrap(err)
-	}
-
-	return nil
-}
-
 func (n *Navigator) stageToggleAndActivate(
 	ctx context.Context,
 	current CurrentContext,

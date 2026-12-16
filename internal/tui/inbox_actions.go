@@ -103,7 +103,7 @@ func (m *Model) markedUnseen(item inboxItem) bool {
 		return false
 	}
 
-	return m.state.GetLastAgentView(item.owner.SemanticIdentity(), item.agent.PaneID) < mark.At
+	return m.state.GetLastAgentView(item.owner.HistoryIdentity(), item.agent.PaneID) < mark.At
 }
 
 func (m *Model) selectedTaskLive() task.Live {
@@ -284,7 +284,7 @@ func (m *Model) runPickerAction(request pendingAction) func() (tea.Model, tea.Cm
 		action.InboxUnlink.ID:
 		return m.runWorkAction(id, item, request.values)
 	case action.InboxTask.ID:
-		m.taskProject = rowProject(item)
+		m.result = Result{Action: OpenTaskProject, Project: rowProject(item)}
 
 		return func() (tea.Model, tea.Cmd) { return m, tea.Quit }
 	}
@@ -296,7 +296,7 @@ func (m *Model) markSeen(id action.ID, item inboxItem, key string) func() (tea.M
 	if id == action.InboxSeen.ID {
 		if item.owner.ID != "" {
 			m.recordActionState(func(current *session.State) {
-				current.RecordAgentView(item.owner.SemanticIdentity(), item.agent.PaneID)
+				current.RecordAgentView(item.owner.HistoryIdentity(), item.agent.PaneID)
 			})
 		}
 
@@ -428,7 +428,7 @@ func (m *Model) inboxLiveness() inboxLiveness {
 			var viewedAt int64
 			if item.owner.ID != "" && m.state != nil {
 				viewedAt = m.state.GetLastAgentView(
-					item.owner.SemanticIdentity(),
+					item.owner.HistoryIdentity(),
 					item.agent.PaneID,
 				)
 			}

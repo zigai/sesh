@@ -10,12 +10,21 @@ import (
 	"github.com/samber/oops"
 )
 
-func (w *Workflow) RenameSessionTargetOutcome(
-	ctx context.Context,
-	oldName string,
-	newName string,
-	expectedSessionID string,
-) (RenameOutcome, error) {
+type RenameRequest struct {
+	Session NamedSession
+	NewName string
+}
+
+// KillRequest refuses to kill an attached session unless Force is set.
+type KillRequest struct {
+	Session NamedSession
+	Force   bool
+}
+
+func (w *Workflow) Rename(ctx context.Context, req RenameRequest) (RenameOutcome, error) {
+	oldName, newName := req.Session.Name, req.NewName
+	expectedSessionID := req.Session.ExpectedID
+
 	out := RenameOutcome{
 		PreviousName:   oldName,
 		Name:           newName,
@@ -134,18 +143,16 @@ func (w *Workflow) renameHistory(ctx context.Context, oldName string, newName st
 		return nil
 	}
 
-	_, err := UpdateState(ctx, w.historyPath, func(st *State) {
+	_, err := w.history.Update(ctx, func(st *State) {
 		st.RenameSession(oldIdent, newIdent)
 	})
 
 	return err
 }
 
-func (w *Workflow) KillSessionTarget(
-	ctx context.Context,
-	name string, expectedSessionID string,
-	force bool,
-) error {
+func (w *Workflow) Kill(ctx context.Context, req KillRequest) error {
+	name, expectedSessionID, force := req.Session.Name, req.Session.ExpectedID, req.Force
+
 	if w.server == nil {
 		return oops.In("session").Code("endpoint_required").Wrap(errServerRequired)
 	}

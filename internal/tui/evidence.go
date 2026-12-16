@@ -21,11 +21,10 @@ import (
 
 const pager = "less"
 
-var errEvidenceUnreadable = errors.New("the latest reports of some agents could not be read")
-
-type EvidenceSource interface {
-	LastReport(ctx context.Context, agent session.AgentSession) (string, error)
-}
+var (
+	errEvidenceUnreadable    = errors.New("the latest reports of some agents could not be read")
+	errRemoteOpenUnavailable = errors.New("remote files cannot be opened without remote access")
+)
 
 type ExecRequestMsg struct {
 	Cmd      *exec.Cmd
@@ -65,7 +64,7 @@ func (m *Model) evidenceWanted(agent session.AgentSession) bool {
 }
 
 func (m *Model) loadEvidenceCommand() tea.Cmd {
-	if m.deps.Evidence == nil || m.evidenceLoading || m.displayMode != displayModeInbox {
+	if m.deps.Agents == nil || m.evidenceLoading || m.displayMode != displayModeInbox {
 		return nil
 	}
 
@@ -82,7 +81,7 @@ func (m *Model) loadEvidenceCommand() tea.Cmd {
 	}
 
 	m.evidenceLoading = true
-	source := m.deps.Evidence
+	source := m.deps.Agents
 	ctx := m.operationContext()
 
 	return func() tea.Msg {
@@ -99,7 +98,7 @@ func (m *Model) loadEvidenceCommand() tea.Cmd {
 
 func readReports(
 	ctx context.Context,
-	source EvidenceSource,
+	source AgentService,
 	wanted map[string]session.AgentSession,
 ) (map[string]evidenceEntry, error) {
 	entries := make(map[string]evidenceEntry, len(wanted))
@@ -249,23 +248,25 @@ func (m *Model) openEvidence(
 			return m.runOpener("", "xdg-open", target)
 		}
 
-		if m.deps.RemoteOpen != nil {
-			opener := m.deps.RemoteOpen
-			ctx := m.operationContext()
-
+		remote := m.deps.Remote
+		if remote == nil {
 			return func() (tea.Model, tea.Cmd) {
-				return m, func() tea.Msg {
-					if !m.lifecycle.BeginWorker() {
-						return nil
-					}
-					defer m.lifecycle.EndWorker()
-
-					return openedMsg{err: opener.OpenRemote(ctx, host, target)}
-				}
+				return m, func() tea.Msg { return openedMsg{err: errRemoteOpenUnavailable} }
 			}
 		}
 
-		return m.runOpener("", "xdg-open", target)
+		ctx := m.operationContext()
+
+		return func() (tea.Model, tea.Cmd) {
+			return m, func() tea.Msg {
+				if !m.lifecycle.BeginWorker() {
+					return nil
+				}
+				defer m.lifecycle.EndWorker()
+
+				return openedMsg{err: remote.Open(ctx, host, target)}
+			}
+		}
 	}
 
 	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(target, "~/") {

@@ -386,7 +386,7 @@ func runPickerInteractive(
 	)
 
 	stateWG.Go(func() {
-		state, stateErr = session.LoadState(workspace.History)
+		state, stateErr = session.NewHistoryStore(workspace.History).Load()
 	})
 
 	remote, err := configurePickerRemote(
@@ -493,6 +493,7 @@ func finishPickerInteractive(
 	}
 
 	completed := runErr == nil && ctx.Err() == nil
+	result := finalModel.Result()
 
 	var (
 		handoff    popupHandoff
@@ -504,6 +505,7 @@ func finishPickerInteractive(
 			ctx,
 			cmd,
 			finalModel,
+			result,
 			services,
 			runtime.workspace,
 			runtime.state,
@@ -517,7 +519,6 @@ func finishPickerInteractive(
 		openHandoffErr = handoff.open(
 			ctx,
 			cmd,
-			services.server,
 			runtime.workspace.Config,
 			remoteFactory,
 		)
@@ -532,7 +533,7 @@ func finishPickerInteractive(
 			cmd.InOrStdin(),
 			cmd.OutOrStdout(),
 			cmd.ErrOrStderr(),
-			finalModel,
+			result,
 			services,
 		)
 	}
@@ -553,9 +554,7 @@ func configurePickerRemote(
 	remoteFactory RemoteFactory,
 ) (RemoteServices, error) {
 	if remoteFactory == nil {
-		return RemoteServices{
-			Catalog: nil, Watcher: nil, Peer: nil, Attach: nil, OriginBridge: nil, Origin: nil,
-		}, nil
+		return RemoteServices{Remote: nil, Peer: nil, OriginBridge: nil, Origin: nil}, nil
 	}
 
 	remote, err := remoteFactory(ctx, cfg, socketPath)
@@ -700,7 +699,7 @@ func openPickerPopup(
 	)
 
 	stateWG.Go(func() {
-		state, stateErr = session.LoadState(workspace.History)
+		state, stateErr = session.NewHistoryStore(workspace.History).Load()
 	})
 
 	server, err := tmuxserver.OpenInteractive(workspace.Socket)
@@ -1211,56 +1210,62 @@ func runPickerDeferred(
 	ctx context.Context,
 	stdin io.Reader,
 	stdout io.Writer, stderr io.Writer,
-	model *tui.Model,
+	result tui.Result,
 	services *services,
 ) error {
-	if model == nil || services == nil {
+	if services == nil {
 		return nil
 	}
 
-	if target, ok := model.DeferredSwitchTarget(); ok {
-		return services.performDeferredSwitch(ctx, target, model.DeferredSwitchPane())
-	}
-
-	if target, ok := model.DeferredAttachTarget(); ok {
-		return services.performDeferredAttach(ctx, target)
-	}
-
-	if target, paneID, ok := model.DeferredRemoteAttach(); ok {
-		if services.remote.Attach == nil {
-			return oops.In("cli").
-				With("operation", "prepare_remote_attach").
-				Wrap(errRemoteAttachUnavailable)
-		}
-
-		command, err := services.remote.Attach.AttachRemoteSession(
-			services.withInvokingClient(ctx),
-			target,
-			paneID,
-		)
-		if err != nil {
-			return oops.In("cli").With("operation", "prepare_remote_attach").Wrap(err)
-		}
-
-		if command == nil {
-			return oops.In("cli").
-				With("operation", "prepare_remote_attach").
-				Wrap(errRemoteAttachCommandUnavailable)
-		}
-
-		command.SetStdin(stdin)
-		command.SetStdout(stdout)
-		command.SetStderr(stderr)
-
-		if err := command.Run(); err != nil {
-			return oops.In("cli").With("operation", "run_remote_attach").Wrap(err)
-		}
-
-		return nil
-	}
-
-	if model.DeferredOriginDetach() {
+	switch result.Action {
+	case tui.SwitchSession:
+		return services.performDeferredSwitch(ctx, result.Target, result.PaneID)
+	case tui.AttachLocal:
+		return services.performDeferredAttach(ctx, result.Target)
+	case tui.AttachRemote:
+		return runRemoteAttach(ctx, stdin, stdout, stderr, result, services)
+	case tui.DetachOrigin:
 		return services.detachInvokingClient(ctx)
+	case tui.NoAction, tui.ReplayKey, tui.OpenTaskProject:
+	}
+
+	return nil
+}
+
+func runRemoteAttach(
+	ctx context.Context,
+	stdin io.Reader,
+	stdout io.Writer, stderr io.Writer,
+	result tui.Result,
+	services *services,
+) error {
+	if services.remote.Remote == nil {
+		return oops.In("cli").
+			With("operation", "prepare_remote_attach").
+			Wrap(errRemoteAttachUnavailable)
+	}
+
+	command, err := services.remote.Remote.Attach(
+		services.withInvokingClient(ctx),
+		result.Target,
+		result.PaneID,
+	)
+	if err != nil {
+		return oops.In("cli").With("operation", "prepare_remote_attach").Wrap(err)
+	}
+
+	if command == nil {
+		return oops.In("cli").
+			With("operation", "prepare_remote_attach").
+			Wrap(errRemoteAttachCommandUnavailable)
+	}
+
+	command.SetStdin(stdin)
+	command.SetStdout(stdout)
+	command.SetStderr(stderr)
+
+	if err := command.Run(); err != nil {
+		return oops.In("cli").With("operation", "run_remote_attach").Wrap(err)
 	}
 
 	return nil

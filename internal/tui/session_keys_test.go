@@ -13,8 +13,8 @@ import (
 	"github.com/zigai/sesh/internal/session"
 )
 
-func localKeyIdentity(name string) session.Identity {
-	return session.Identity{Origin: string(session.OriginLocal), Name: name}
+func localKeyIdentity(name string) session.ShortcutIdentity {
+	return session.ShortcutIdentity{Origin: string(session.OriginLocal), Name: name}
 }
 
 func keyEntry(name string, key string) session.KeyAssignment {
@@ -43,7 +43,7 @@ func keyOf(entries []session.KeyAssignment, name string) string {
 }
 
 func TestAssignSessionKeysPrefersLettersOfTheName(t *testing.T) {
-	listed := []session.Identity{
+	listed := []session.ShortcutIdentity{
 		localKeyIdentity("web"),
 		localKeyIdentity("wiki"),
 		localKeyIdentity("notes"),
@@ -72,7 +72,7 @@ func TestAssignSessionKeysSkipsLettersOfPickerActionsWithAlt(t *testing.T) {
 
 	assigned, _ := assignSessionKeys(
 		nil,
-		[]session.Identity{localKeyIdentity("scratch")},
+		[]session.ShortcutIdentity{localKeyIdentity("scratch")},
 		newSessionKeyRules(cfg, testBindings(cfg)),
 		true,
 	)
@@ -85,7 +85,7 @@ func TestAssignSessionKeysSkipsLettersOfPickerActionsWithAlt(t *testing.T) {
 func TestAssignSessionKeysUsesLettersOfPickerActionsWithTab(t *testing.T) {
 	assigned, _ := assignSessionKeys(
 		nil,
-		[]session.Identity{localKeyIdentity("scratch")},
+		[]session.ShortcutIdentity{localKeyIdentity("scratch")},
 		defaultSessionKeyRules(),
 		true,
 	)
@@ -96,7 +96,7 @@ func TestAssignSessionKeysUsesLettersOfPickerActionsWithTab(t *testing.T) {
 }
 
 func TestAssignSessionKeysDoesNotDependOnListOrder(t *testing.T) {
-	listed := []session.Identity{
+	listed := []session.ShortcutIdentity{
 		localKeyIdentity("web"),
 		localKeyIdentity("wiki"),
 		localKeyIdentity("www"),
@@ -119,7 +119,7 @@ func TestAssignSessionKeysKeepsKeysOfUnlistedSessions(t *testing.T) {
 
 	assigned, _ := assignSessionKeys(
 		entries,
-		[]session.Identity{localKeyIdentity("wiki")},
+		[]session.ShortcutIdentity{localKeyIdentity("wiki")},
 		defaultSessionKeyRules(),
 		false,
 	)
@@ -146,7 +146,7 @@ func fullKeyAssignments(rules sessionKeyRules) []session.KeyAssignment {
 }
 
 func TestAssignSessionKeysKeepsUnlistedKeysWhileLettersRemain(t *testing.T) {
-	remote := session.Identity{
+	remote := session.ShortcutIdentity{
 		Origin:       string(session.OriginSSH),
 		ConnectionID: "box",
 		Name:         "remote",
@@ -162,7 +162,7 @@ func TestAssignSessionKeysKeepsUnlistedKeysWhileLettersRemain(t *testing.T) {
 func TestAssignSessionKeysReclaimsOldestUnlistedKeyWhenLettersRunOut(t *testing.T) {
 	rules := defaultSessionKeyRules()
 	entries := fullKeyAssignments(rules)
-	listed := make([]session.Identity, 0, len(entries))
+	listed := make([]session.ShortcutIdentity, 0, len(entries))
 	listed = append(listed, localKeyIdentity("new"))
 
 	for _, entry := range entries[1:] {
@@ -190,7 +190,7 @@ func TestAssignSessionKeysReclaimsNothingFromIncompleteListing(t *testing.T) {
 
 	assigned, _ := assignSessionKeys(
 		entries,
-		[]session.Identity{localKeyIdentity("new")},
+		[]session.ShortcutIdentity{localKeyIdentity("new")},
 		rules,
 		false,
 	)
@@ -218,7 +218,7 @@ func TestAssignSessionKeysReportsUnchangedKeys(t *testing.T) {
 
 	assigned, changed := assignSessionKeys(
 		entries,
-		[]session.Identity{localKeyIdentity("web")},
+		[]session.ShortcutIdentity{localKeyIdentity("web")},
 		defaultSessionKeyRules(),
 		true,
 	)
@@ -233,7 +233,7 @@ func TestAssignSessionKeysYieldsToOverrides(t *testing.T) {
 	rules := newSessionKeyRules(cfg, testBindings(cfg))
 
 	entries := []session.KeyAssignment{keyEntry("wiki", "w"), keyEntry("web", "e")}
-	listed := []session.Identity{
+	listed := []session.ShortcutIdentity{
 		localKeyIdentity("wiki"),
 		localKeyIdentity("web"),
 		localKeyIdentity("api"),
@@ -258,7 +258,7 @@ func TestAssignSessionKeysReassignsKeysTakenByActions(t *testing.T) {
 
 	assigned, _ := assignSessionKeys(
 		entries,
-		[]session.Identity{localKeyIdentity("web")},
+		[]session.ShortcutIdentity{localKeyIdentity("web")},
 		newSessionKeyRules(cfg, testBindings(cfg)),
 		true,
 	)
@@ -270,7 +270,7 @@ func TestAssignSessionKeysReassignsKeysTakenByActions(t *testing.T) {
 func TestAssignSessionKeysFallsBackToAnyLetter(t *testing.T) {
 	assigned, _ := assignSessionKeys(
 		nil,
-		[]session.Identity{localKeyIdentity("123")},
+		[]session.ShortcutIdentity{localKeyIdentity("123")},
 		defaultSessionKeyRules(),
 		true,
 	)
@@ -280,7 +280,7 @@ func TestAssignSessionKeysFallsBackToAnyLetter(t *testing.T) {
 }
 
 func TestAssignSessionKeysLeavesSessionsWithoutKeysWhenLettersRunOut(t *testing.T) {
-	listed := make([]session.Identity, 0, 30)
+	listed := make([]session.ShortcutIdentity, 0, 30)
 	for index := range 30 {
 		listed = append(
 			listed,
@@ -299,7 +299,7 @@ func TestSessionKeyOpensSessionHiddenByFilter(t *testing.T) {
 	model := newTestModel()
 	model.mode = modePopup
 	model.state.SessionKeys = []session.KeyAssignment{
-		{Session: session.Identity{Name: "web"}, Key: "b"},
+		{Session: session.ShortcutIdentity{Name: "web"}, Key: "b"},
 	}
 	model.sessions = []session.Session{
 		{Name: "api", Kind: session.KindLive},
@@ -317,15 +317,15 @@ func TestSessionKeyOpensSessionHiddenByFilter(t *testing.T) {
 
 	model.Update(cmd())
 
-	if model.DeferredSwitchSession() != "web" {
-		t.Fatalf("switch target = %q, want web", model.DeferredSwitchSession())
+	if switchedSession(model) != "web" {
+		t.Fatalf("switch target = %q, want web", switchedSession(model))
 	}
 }
 
 func TestSessionKeyRestoresSavedSession(t *testing.T) {
 	model := newTestModel()
 	model.state.SessionKeys = []session.KeyAssignment{
-		{Session: session.Identity{Name: "archive"}, Key: "v"},
+		{Session: session.ShortcutIdentity{Name: "archive"}, Key: "v"},
 	}
 	model.sessions = []session.Session{{Name: "archive", Kind: session.KindSaved}}
 	holdAltForSessionKeys(model)
@@ -410,7 +410,7 @@ func TestSessionLoadAssignsAndPersistsSessionKeys(t *testing.T) {
 func TestSessionKeyField(t *testing.T) {
 	model := newTestModel()
 	model.state.SessionKeys = []session.KeyAssignment{
-		{Session: session.Identity{Name: "web"}, Key: "w"},
+		{Session: session.ShortcutIdentity{Name: "web"}, Key: "w"},
 	}
 
 	keyed := sessionFormatValues{model: model, row: session.Session{Name: "web"}}
@@ -432,7 +432,7 @@ func indentKeyModel(t *testing.T, cfg *config.Config) *Model {
 	model.width = 60
 	model.height = 10
 	model.state.SessionKeys = []session.KeyAssignment{
-		{Session: session.Identity{Name: "web"}, Key: "b"},
+		{Session: session.ShortcutIdentity{Name: "web"}, Key: "b"},
 	}
 	model.filtered = []session.Session{{Name: "web"}, {Name: "api"}}
 
@@ -472,7 +472,7 @@ func TestSessionKeysStayHiddenWithoutIndentStyle(t *testing.T) {
 	model.width = 60
 	model.height = 10
 	model.state.SessionKeys = []session.KeyAssignment{
-		{Session: session.Identity{Name: "web"}, Key: "w"},
+		{Session: session.ShortcutIdentity{Name: "web"}, Key: "w"},
 	}
 	model.filtered = []session.Session{{Name: "web"}}
 

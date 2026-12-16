@@ -25,7 +25,7 @@ func initialAttachOutcome(name string) EnterOutcome {
 	}
 }
 
-func (w *Workflow) AttachSession(ctx context.Context, name string) (EnterOutcome, error) {
+func (w *Workflow) Attach(ctx context.Context, name string) (EnterOutcome, error) {
 	out := initialAttachOutcome(name)
 	ctx = withSessionLog(ctx, name, "")
 

@@ -26,7 +26,7 @@ func TestPickerAgentSnapshotsCarryPanesObservedWithAgents(t *testing.T) {
 		paneAgent(server, "vanished-agent", "%999"),
 	}}
 
-	loaded, err := services.LoadAgentSummaries(t.Context())
+	loaded, err := services.LoadSummaries(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestPickerAgentSnapshotsCarryPanesObservedWithAgents(t *testing.T) {
 
 	published := 0
 
-	err = services.WatchAgentSummaries(
+	err = services.WatchSummaries(
 		t.Context(),
 		func(_ uint64, watched tui.AgentSnapshot, publishErr error) error {
 			if publishErr != nil {
@@ -72,7 +72,7 @@ func TestPickerAgentSnapshotLeavesPanesUnobservedWhenTmuxFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snapshot, err := services.LoadAgentSummaries(t.Context())
+	snapshot, err := services.LoadSummaries(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

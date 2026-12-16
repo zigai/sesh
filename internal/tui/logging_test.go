@@ -73,7 +73,6 @@ func loggingTestModel(t *testing.T, output *bytes.Buffer) *Model {
 		},
 		TmuxSessionExists:   func(context.Context, string) (bool, error) { return false, nil },
 		TmuxCreateSession:   func(context.Context, string, string) error { return nil },
-		TmuxSwitchSession:   func(context.Context, string) error { return nil },
 		TmuxActivatePane:    func(context.Context, string, string) error { return nil },
 		TmuxRenameSession:   func(context.Context, string, string) error { return nil },
 		TmuxKillSession:     func(context.Context, string) error { return nil },

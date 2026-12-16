@@ -9,6 +9,7 @@ import (
 
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/project"
+	"github.com/zigai/sesh/internal/session"
 )
 
 func (local *Local) registerProjectHandlers() {
@@ -92,17 +93,12 @@ func (local *Local) enterProject(
 	result.Created = opened.How == project.OpenedCreated
 	result.Adopted = opened.How == project.OpenedAdopted
 
-	if caller.Client != "" && caller.Session != "" {
-		_, err = local.workflow.SwitchSessionOutcomeForClient(
-			ctx,
-			opened.Session.Name,
-			caller.Client,
-			caller.Session,
-		)
-	} else {
-		_, err = local.workflow.SwitchSessionOutcome(ctx, opened.Session.Name)
+	req := session.SwitchRequest{Name: opened.Session.Name, Target: nil, Client: nil}
+	if client, ok := invokingClient(caller); ok {
+		req.Client = &client
 	}
 
+	_, err = local.workflow.Switch(ctx, req)
 	if err != nil {
 		return result, oops.In("app").With("operation", "enter_project").Wrap(err)
 	}

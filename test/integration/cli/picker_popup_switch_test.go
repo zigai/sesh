@@ -287,7 +287,7 @@ func prepareAgentPickerPopup(
 	}
 
 	state := &session.State{Version: session.CurrentHistoryVersion, PopupDisplayMode: "agents"}
-	if err := session.SaveState(t.Context(), fixture.historyPath, state); err != nil {
+	if err := session.NewHistoryStore(fixture.historyPath).Save(t.Context(), state); err != nil {
 		t.Fatal(err)
 	}
 

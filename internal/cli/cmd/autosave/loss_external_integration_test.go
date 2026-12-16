@@ -21,9 +21,8 @@ func TestAutosaveSkipReportsSavedSessionsOnceWhenNoServerIsRunning(t *testing.T)
 
 	snapfixture.CommitOneSession(t, repoPath)
 
-	if _, err := session.UpdateState(
+	if _, err := session.NewHistoryStore(historyPath).Update(
 		t.Context(),
-		historyPath,
 		func(state *session.State) { state.LastAutosaveUnix = 1 },
 	); err != nil {
 		t.Fatal(err)

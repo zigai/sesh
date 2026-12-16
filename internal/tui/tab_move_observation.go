@@ -25,7 +25,7 @@ func (m *Model) tabMoveCandidates(subject action.Subject) []session.AgentSession
 	source := subject.Sessions[0]
 	for _, owner := range m.sessions {
 		if action.LocationOf(owner).Kind == action.LocationLocal && owner.ID == source.ID &&
-			sameConfirmedSocket(owner.SemanticIdentity().Socket, source.SemanticIdentity().Socket) {
+			sameConfirmedSocket(owner.HistoryIdentity().Socket, source.HistoryIdentity().Socket) {
 			return slices.Clone(owner.Agents)
 		}
 	}

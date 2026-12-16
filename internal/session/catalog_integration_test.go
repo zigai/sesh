@@ -283,12 +283,11 @@ func TestConcurrentUpdatesUnderLock(t *testing.T) {
 	tempDir := t.TempDir()
 	statePath := filepath.Join(tempDir, "history", "state.json")
 
-	svc := session.NewService(session.ServiceDeps{})
+	historyStore := session.NewHistoryStore(statePath)
 	ctx := t.Context()
 
-	if err := svc.SaveState(
+	if err := historyStore.Save(
 		ctx,
-		statePath,
 		&session.State{Version: session.CurrentHistoryVersion},
 	); err != nil {
 		t.Fatalf("initial save failed: %v", err)
@@ -311,8 +310,8 @@ func TestConcurrentUpdatesUnderLock(t *testing.T) {
 			for i := range iterations {
 				sessName := "sess-" + strconv.Itoa(workerID) + "-" + strconv.Itoa(i)
 
-				_, err := svc.UpdateState(ctx, statePath, func(current *session.State) {
-					current.RecordSwitch(session.Identity{Name: sessName})
+				_, err := historyStore.Update(ctx, func(current *session.State) {
+					current.RecordSwitch(session.HistoryIdentity{Name: sessName})
 				})
 				if err != nil {
 					errs <- err
@@ -327,11 +326,11 @@ func TestConcurrentUpdatesUnderLock(t *testing.T) {
 
 	for err := range errs {
 		if err != nil {
-			t.Fatalf("concurrent UpdateState failed: %v", err)
+			t.Fatalf("concurrent Update failed: %v", err)
 		}
 	}
 
-	final, err := svc.LoadState(statePath)
+	final, err := historyStore.Load()
 	if err != nil {
 		t.Fatalf("loading final state: %v", err)
 	}
@@ -339,7 +338,7 @@ func TestConcurrentUpdatesUnderLock(t *testing.T) {
 	for w := range workerCount {
 		for i := range iterations {
 			sessName := "sess-" + strconv.Itoa(w) + "-" + strconv.Itoa(i)
-			if final.GetLastSwitch(session.Identity{Name: sessName}) == 0 {
+			if final.GetLastSwitch(session.HistoryIdentity{Name: sessName}) == 0 {
 				t.Fatalf("missing record for %s", sessName)
 			}
 		}
@@ -349,7 +348,7 @@ func TestConcurrentUpdatesUnderLock(t *testing.T) {
 func TestLockCancellationPrompt(t *testing.T) {
 	tempDir := t.TempDir()
 	statePath := filepath.Join(tempDir, "history", "state.json")
-	svc := session.NewService(session.ServiceDeps{})
+	historyStore := session.NewHistoryStore(statePath)
 
 	blockLock := make(chan struct{})
 	lockAcquired := make(chan struct{})
@@ -357,7 +356,7 @@ func TestLockCancellationPrompt(t *testing.T) {
 	holderDone := make(chan error, 1)
 
 	go func() {
-		_, err := svc.UpdateState(t.Context(), statePath, func(*session.State) {
+		_, err := historyStore.Update(t.Context(), func(*session.State) {
 			close(lockAcquired)
 			<-blockLock
 		})
@@ -374,8 +373,8 @@ func TestLockCancellationPrompt(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, err := svc.UpdateState(cancelCtx, statePath, func(current *session.State) {
-		current.RecordSwitch(session.Identity{Name: "should-not-run"})
+	_, err := historyStore.Update(cancelCtx, func(current *session.State) {
+		current.RecordSwitch(session.HistoryIdentity{Name: "should-not-run"})
 	})
 	elapsed := time.Since(start)
 
@@ -449,7 +448,7 @@ func TestHistoryProcessWorker(t *testing.T) {
 		t.Fatal("missing isolated state path")
 	}
 
-	svc := session.NewService(session.ServiceDeps{})
+	historyStore := session.NewHistoryStore(statePath)
 
 	if mode == "cancel_waiter" {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -457,7 +456,7 @@ func TestHistoryProcessWorker(t *testing.T) {
 
 		called := false
 
-		state, err := svc.UpdateState(ctx, statePath, func(*session.State) { called = true })
+		state, err := historyStore.Update(ctx, func(*session.State) { called = true })
 		if !errors.Is(err, context.DeadlineExceeded) || called || state != nil {
 			t.Fatalf("lock waiter outcome: %v, callback=%v, state=%v", err, called, state)
 		}
@@ -472,8 +471,8 @@ func TestHistoryProcessWorker(t *testing.T) {
 	for i := range historyProcessIterations {
 		name := fmt.Sprintf("proc-%s-%d", os.Getenv(envWorkerID), i)
 
-		_, err := svc.UpdateState(t.Context(), statePath, func(s *session.State) {
-			s.RecordSwitch(session.Identity{Name: name})
+		_, err := historyStore.Update(t.Context(), func(s *session.State) {
+			s.RecordSwitch(session.HistoryIdentity{Name: name})
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -483,14 +482,13 @@ func TestHistoryProcessWorker(t *testing.T) {
 
 func TestMultiProcessConcurrentUpdatesUnderLock(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "history", "state.json")
-	svc := session.NewService(session.ServiceDeps{})
+	historyStore := session.NewHistoryStore(statePath)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 
-	if err := svc.SaveState(
+	if err := historyStore.Save(
 		ctx,
-		statePath,
 		&session.State{Version: session.CurrentHistoryVersion},
 	); err != nil {
 		t.Fatal(err)
@@ -538,7 +536,7 @@ func TestMultiProcessConcurrentUpdatesUnderLock(t *testing.T) {
 		return
 	}
 
-	final, err := svc.LoadState(statePath)
+	final, err := historyStore.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +548,7 @@ func TestMultiProcessConcurrentUpdatesUnderLock(t *testing.T) {
 	for p := range processCount {
 		for i := range historyProcessIterations {
 			name := fmt.Sprintf("proc-%d-%d", p, i)
-			if final.GetLastSwitch(session.Identity{Name: name}) == 0 {
+			if final.GetLastSwitch(session.HistoryIdentity{Name: name}) == 0 {
 				t.Fatalf("missing worker update: %s", name)
 			}
 		}

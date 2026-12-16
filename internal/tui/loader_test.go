@@ -16,20 +16,6 @@ import (
 	"github.com/zigai/sesh/internal/session"
 )
 
-func loaderTestServices(deps Dependencies) Services {
-	services := testServices(deps)
-
-	adapter, ok := services.Catalog.(*testServiceAdapter)
-	if !ok {
-		panic("loader test services catalog source is not a test service adapter")
-	}
-
-	services.Remote = adapter
-	services.RemoteWatcher = adapter
-
-	return services
-}
-
 func loaderTestModel(t *testing.T, cfg *config.Config, deps Dependencies) *Model {
 	t.Helper()
 
@@ -37,7 +23,7 @@ func loaderTestModel(t *testing.T, cfg *config.Config, deps Dependencies) *Model
 		context.Background(),
 		cfg,
 		testState(),
-		loaderTestServices(deps),
+		testServices(deps),
 	)
 	if err != nil {
 		t.Fatalf("newModelWithContext() error = %v", err)
@@ -160,7 +146,7 @@ func TestLoadSessionRowsSortsLocalCatalogByNativeIdentityHistoryAndActivity(t *t
 		{ID: "$3", Name: "visited", Kind: session.KindLive, Activity: now.Add(-3 * time.Hour)},
 	}
 	state := &session.State{SwitchHistory: []session.SwitchHistoryEntry{{
-		Session:        rows[2].SemanticIdentity(),
+		Session:        rows[2].HistoryIdentity(),
 		LastSwitchUnix: now.Unix(),
 	}}}
 	model := newTestModelWithDeps(

@@ -12,7 +12,7 @@ import (
 const markedAgentGlyph = "✓ "
 
 type agentMarkKey struct {
-	session session.Identity
+	session session.HistoryIdentity
 	paneID  string
 }
 
@@ -48,7 +48,7 @@ func (m *Model) toggleSelectedAgentMark() bool {
 		m.markedAgents = make(map[agentMarkKey]bool)
 	}
 
-	key := agentMarkKey{session: target.SemanticIdentity(), paneID: agent.PaneID}
+	key := agentMarkKey{session: target.HistoryIdentity(), paneID: agent.PaneID}
 	if m.markedAgents[key] {
 		delete(m.markedAgents, key)
 	} else {
@@ -65,7 +65,7 @@ func (m *Model) isAgentMarked(row session.Session, agent session.AgentSession) b
 		return false
 	}
 
-	return m.markedAgents[agentMarkKey{session: row.SemanticIdentity(), paneID: agent.PaneID}]
+	return m.markedAgents[agentMarkKey{session: row.HistoryIdentity(), paneID: agent.PaneID}]
 }
 
 func (m *Model) clearAgentMarks() {
@@ -80,7 +80,7 @@ func (m *Model) liveMarkedAgentCount() int {
 	count := 0
 
 	for _, target := range m.sessions {
-		ident := target.SemanticIdentity()
+		ident := target.HistoryIdentity()
 		for _, agent := range target.Agents {
 			if agent.PaneID != "" &&
 				m.markedAgents[agentMarkKey{session: ident, paneID: agent.PaneID}] {
@@ -100,7 +100,7 @@ func (m *Model) markedAgentSubjects(descriptor action.Descriptor) []action.Subje
 	subjects := make([]action.Subject, 0, len(m.markedAgents))
 
 	for _, target := range m.sessions {
-		ident := target.SemanticIdentity()
+		ident := target.HistoryIdentity()
 		for _, agent := range target.Agents {
 			if agent.PaneID == "" ||
 				!m.markedAgents[agentMarkKey{session: ident, paneID: agent.PaneID}] {

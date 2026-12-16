@@ -149,7 +149,7 @@ func prepareOrdinaryHoverSessions(
 	}
 
 	historyPath := filepath.Join(root, "history.json")
-	if err := session.SaveState(t.Context(), historyPath, &session.State{
+	if err := session.NewHistoryStore(historyPath).Save(t.Context(), &session.State{
 		Version: session.CurrentHistoryVersion, PopupDisplayMode: "agents",
 	}); err != nil {
 		t.Fatal(err)

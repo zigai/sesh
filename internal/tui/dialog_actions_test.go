@@ -226,26 +226,17 @@ func TestSubmitCreateDirCreatesSessionWithEditedDirectory(t *testing.T) {
 	dependenciesForTest(model).TmuxIsInsideTmux = func() bool {
 		return true
 	}
-	switched := ""
-	dependenciesForTest(model).TmuxSwitchSession = func(_ context.Context, name string) error {
-		switched = name
-		return nil
-	}
-
 	_, cmd := model.handlePathDialogInput(keyCode(tea.KeyEnter))()
 	trace := runActionTrace(t, model, cmd)
 
 	if trace.entered == nil || trace.entered.err != nil || !trace.entered.quit ||
-		trace.entered.deferred {
-		t.Fatalf("create entry = %+v, want successful quit", trace.entered)
+		trace.entered.exit.Action != SwitchSession ||
+		trace.entered.exit.Target.Name != "new-session" {
+		t.Fatalf("create entry = %+v, want a quit that switches to new-session", trace.entered)
 	}
 
 	if createdName != "new-session" || createdDir != "/work/new" {
 		t.Fatalf("created session = %q/%q, want new-session /work/new", createdName, createdDir)
-	}
-
-	if switched != "new-session" {
-		t.Fatalf("switched session = %q, want new-session", switched)
 	}
 
 	if model.dialog != dialogNone || model.textInput.Value() != "new-session" {
@@ -273,9 +264,6 @@ func TestSubmitCreateDirAllowsEmptyDirectory(t *testing.T) {
 	}
 	dependenciesForTest(model).TmuxIsInsideTmux = func() bool {
 		return true
-	}
-	dependenciesForTest(model).TmuxSwitchSession = func(_ context.Context, name string) error {
-		return nil
 	}
 
 	_, cmd := model.handlePathDialogInput(keyCode(tea.KeyEnter))()
@@ -449,9 +437,6 @@ func TestCreateDirDialogEnterAppliesSelectedSuggestionBeforeSubmit(t *testing.T)
 	}
 	dependenciesForTest(model).TmuxIsInsideTmux = func() bool {
 		return true
-	}
-	dependenciesForTest(model).TmuxSwitchSession = func(_ context.Context, name string) error {
-		return nil
 	}
 
 	if cmd := model.handlePathDialogInput(keyCode(tea.KeyDown)); cmd == nil {

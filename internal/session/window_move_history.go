@@ -2,10 +2,14 @@ package session
 
 import "slices"
 
-// MoveAgentViews changes only the semantic session owner of the moved panes.
+// MoveAgentViews changes only the history owner of the moved panes.
 // Missing entries remain unseen; timestamps are never advanced by a move.
 // If a destination entry already exists, retain the newer acknowledgment.
-func (s *State) MoveAgentViews(source Identity, destination Identity, paneIDs []string) {
+func (s *State) MoveAgentViews(
+	source HistoryIdentity,
+	destination HistoryIdentity,
+	paneIDs []string,
+) {
 	if source.Name == "" || destination.Name == "" || source == destination {
 		return
 	}

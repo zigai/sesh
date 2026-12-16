@@ -156,7 +156,7 @@ func (local *Local) restoreSnapshot(
 ) (action.RestoredSnapshot, error) {
 	var result engine.RestoreResult
 
-	repo, found, err := local.useRepository(ctx, false)
+	repo, found, err := local.repository.open(ctx, false)
 	if err != nil {
 		return restoredSnapshot(result, nil), err
 	}

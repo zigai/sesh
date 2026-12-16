@@ -20,6 +20,28 @@ const (
 	switchVerifyDelay    = 20 * time.Millisecond
 )
 
+// SwitchRequest selects the session to show by exactly one of Name and Target; any other
+// combination is refused as an invalid argument.
+type SwitchRequest struct {
+	// Name is resolved when the switch runs, whichever session incarnation has it.
+	Name string
+	// Target must be a local live session, and requires Client. When no live session still
+	// matches its RuntimeKey (gone, renamed or replaced), the switch fails with
+	// ErrSessionNotFound.
+	Target *Session
+	// Client nil means the invoking client is inferred from the ambient TMUX and TMUX_PANE:
+	// the only attached client displaying that pane's session.
+	Client *InvokingClient
+}
+
+// InvokingClient is the tmux client that asked for a switch. The switch is refused with
+// ErrInvokingClientUnavailable when either field is empty or the client no longer displays
+// the origin session.
+type InvokingClient struct {
+	Name            string
+	OriginSessionID string
+}
+
 type PopupSwitchRequest struct {
 	Target          Session
 	ClientName      string
@@ -41,7 +63,7 @@ type previousSession struct {
 	ID   string
 }
 
-func (w *Workflow) CreateSession(
+func (w *Workflow) Create(
 	ctx context.Context,
 	name string,
 	dir string,
@@ -63,7 +85,7 @@ func (w *Workflow) CreateSession(
 	return sess, nil
 }
 
-func (w *Workflow) EnterOrCreateSession(
+func (w *Workflow) EnterOrCreate(
 	ctx context.Context,
 	name string, dir string,
 ) (EnterOutcome, error) {
@@ -117,7 +139,7 @@ func (w *Workflow) EnterOrCreateSession(
 		out.Created = true
 	}
 
-	entered, enterErr := w.EnterSession(ctx, name)
+	entered, enterErr := w.Enter(ctx, name)
 	if entered.SessionName == "" {
 		entered.SessionName = name
 	}
@@ -127,44 +149,43 @@ func (w *Workflow) EnterOrCreateSession(
 	return entered, enterErr
 }
 
-func (w *Workflow) EnterSession(ctx context.Context, name string) (EnterOutcome, error) {
+// Enter switches to the named session inside tmux and attaches to it outside tmux.
+func (w *Workflow) Enter(ctx context.Context, name string) (EnterOutcome, error) {
 	if w.insideTmux() {
-		return w.SwitchSessionOutcome(ctx, name)
+		return w.Switch(ctx, SwitchRequest{Name: name, Target: nil, Client: nil})
 	}
 
-	return w.AttachSession(ctx, name)
+	return w.Attach(ctx, name)
 }
 
-func (w *Workflow) SwitchSessionOutcome(ctx context.Context, name string) (EnterOutcome, error) {
-	return w.switchSessionOutcome(ctx, name, "", "")
-}
-
-func (w *Workflow) SwitchSessionOutcomeForClient(
-	ctx context.Context,
-	name string, clientName string, originSessionID string,
-) (EnterOutcome, error) {
-	if clientName == "" || originSessionID == "" {
+func (w *Workflow) Switch(ctx context.Context, req SwitchRequest) (EnterOutcome, error) {
+	if (req.Name == "") == (req.Target == nil) {
 		return EnterOutcome{}, oops.In("session").
-			Code("client_unavailable").
-			With("operation", "select_client").
-			Wrap(ErrInvokingClientUnavailable)
+			Code("invalid_argument").
+			With("operation", "select_target").
+			Wrap(gotmux.ErrInvalidArgument)
 	}
 
-	return w.switchSessionOutcome(ctx, name, clientName, originSessionID)
+	if req.Client != nil && (req.Client.Name == "" || req.Client.OriginSessionID == "") {
+		return EnterOutcome{}, invokingClientUnavailable()
+	}
+
+	if req.Target == nil {
+		return w.switchSessionOutcome(ctx, req.Name, req.Client)
+	}
+
+	if req.Client == nil {
+		return EnterOutcome{}, invokingClientUnavailable()
+	}
+
+	return w.switchTarget(ctx, *req.Target, *req.Client)
 }
 
-func (w *Workflow) SwitchSessionOutcomeForClientTarget(
+func (w *Workflow) switchTarget(
 	ctx context.Context,
 	expected Session,
-	clientName string, originSessionID string,
+	invoking InvokingClient,
 ) (EnterOutcome, error) {
-	if clientName == "" || originSessionID == "" {
-		return EnterOutcome{}, oops.In("session").
-			Code("client_unavailable").
-			With("operation", "select_client").
-			Wrap(ErrInvokingClientUnavailable)
-	}
-
 	out := newSessionSwitchOutcome(expected.Name)
 	ctx = withSessionLog(ctx, expected.Name, expected.ID)
 
@@ -183,8 +204,8 @@ func (w *Workflow) SwitchSessionOutcomeForClientTarget(
 	target, client, previous, _, err := w.validateClientSwitchTarget(
 		ctx,
 		expected,
-		clientName,
-		originSessionID,
+		invoking.Name,
+		invoking.OriginSessionID,
 		"",
 	)
 	if err != nil {
@@ -192,6 +213,13 @@ func (w *Workflow) SwitchSessionOutcomeForClientTarget(
 	}
 
 	return w.switchSessionOutcomeWithClient(ctx, out, target, client, previous)
+}
+
+func invokingClientUnavailable() error {
+	return oops.In("session").
+		Code("client_unavailable").
+		With("operation", "select_client").
+		Wrap(ErrInvokingClientUnavailable)
 }
 
 func (w *Workflow) SwitchPopupClient(
@@ -511,7 +539,8 @@ func newSessionSwitchOutcome(name string) EnterOutcome {
 
 func (w *Workflow) switchSessionOutcome(
 	ctx context.Context,
-	name string, clientName string, originSessionID string,
+	name string,
+	invoking *InvokingClient,
 ) (EnterOutcome, error) {
 	out := newSessionSwitchOutcome(name)
 	ctx = withSessionLog(ctx, name, "")
@@ -529,23 +558,13 @@ func (w *Workflow) switchSessionOutcome(
 		return out, w.fail(ctx, "switch", lookupSessionError(err))
 	}
 
-	return w.switchSessionOutcomeWithTarget(ctx, out, sess, clientName, originSessionID)
-}
-
-func (w *Workflow) switchSessionOutcomeWithTarget(
-	ctx context.Context,
-	out EnterOutcome,
-	sess gotmux.Session,
-	clientName string, originSessionID string,
-) (EnterOutcome, error) {
 	var (
 		client   gotmux.ClientInfo
 		previous previousSession
-		err      error
 	)
 
-	if clientName != "" && originSessionID != "" {
-		client, previous, err = w.clientForSession(ctx, clientName, originSessionID)
+	if invoking != nil {
+		client, previous, err = w.clientForSession(ctx, invoking.Name, invoking.OriginSessionID)
 	} else {
 		client, previous, err = w.invokingClient(ctx)
 	}
@@ -871,7 +890,7 @@ func (w *Workflow) recordSwitch(ctx context.Context, name string) error {
 		return nil
 	}
 
-	_, err := UpdateState(ctx, w.historyPath, func(st *State) {
+	_, err := w.history.Update(ctx, func(st *State) {
 		st.RecordSwitch(ident)
 	})
 
@@ -898,10 +917,7 @@ func (w *Workflow) validatePopupSwitchRequest(
 	req PopupSwitchRequest,
 ) error {
 	if req.ClientName == "" || req.OriginSessionID == "" {
-		return oops.In("session").
-			Code("client_unavailable").
-			With("operation", "select_client").
-			Wrap(ErrInvokingClientUnavailable)
+		return invokingClientUnavailable()
 	}
 
 	if err := validateLiveSwitchTarget(req.Target); err != nil {

@@ -31,7 +31,7 @@ type LocalOptions struct {
 	Repository         *Repository
 	LeaseRoot          string
 	HistoryPath        string
-	AgentSource        agents.SnapshotSource
+	AgentSource        agents.SessionSource
 	Streams            gotmux.Streams
 	Source             string
 	DeferSwitchHistory bool
@@ -46,14 +46,12 @@ type Local struct {
 	repository  *Repository
 	leaseRoot   string
 	historyPath string
-	agentSource agents.SnapshotSource
+	agentSource agents.SessionSource
 	taskLedger  string
 	workState   string
 	worktreeDir string
 	workflow    *session.Workflow
-	//exhaustruct:optional
-	attachRepo sync.Once
-	handlers   map[action.ID]handler
+	handlers    map[action.ID]handler
 	//exhaustruct:optional
 	taskPRs work.PRLookupLog
 }
@@ -85,14 +83,11 @@ func NewLocal(opts LocalOptions) *Local {
 		taskLedger:  opts.TaskLedger,
 		workState:   opts.WorkState,
 		worktreeDir: opts.WorktreeDir,
-		workflow: session.NewWorkflowWithOptions(session.WorkflowOptions{
+		workflow: session.NewWorkflow(session.WorkflowOptions{
 			Server:             opts.Server,
-			Repository:         nil,
 			LeaseRoot:          opts.LeaseRoot,
 			HistoryPath:        opts.HistoryPath,
 			Hooks:              cfg.Hooks,
-			HookRunner:         nil,
-			Getenv:             nil,
 			Streams:            opts.Streams,
 			Source:             opts.Source,
 			DeferSwitchHistory: opts.DeferSwitchHistory,
@@ -226,21 +221,6 @@ func (repository *Repository) open(
 	}
 
 	repository.repo = repo
-
-	return repo, true, nil
-}
-
-func (local *Local) useRepository(
-	ctx context.Context,
-	create bool,
-) (*store.Repository, bool, error) {
-	repo, found, err := local.repository.open(ctx, create)
-	if err != nil || !found {
-		return nil, false, err
-	}
-
-	// Actions may run concurrently, so the shared workflow is given the repository once.
-	local.attachRepo.Do(func() { local.workflow.SetRepository(repo) })
 
 	return repo, true, nil
 }

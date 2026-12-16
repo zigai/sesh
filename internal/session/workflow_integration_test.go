@@ -64,20 +64,22 @@ func testHistoryPath(t *testing.T) string {
 
 func (f *workflowFixture) workflow(
 	getenv func(string) string,
-	repo *store.Repository,
 	hooks config.HookConfig,
 ) *session.Workflow {
-	return session.NewWorkflowWithOptions(session.WorkflowOptions{
-		Server:      f.server,
-		Repository:  repo,
-		LeaseRoot:   f.leaseRoot,
-		HistoryPath: f.historyPath,
-		Hooks:       hooks,
-		HookRunner:  nil,
-		Getenv:      getenv,
-		Streams:     gotmux.Streams{},
-		Source:      "test",
-	})
+	opts := session.WorkflowOptions{
+		Server:             f.server,
+		LeaseRoot:          f.leaseRoot,
+		HistoryPath:        f.historyPath,
+		Hooks:              hooks,
+		Streams:            gotmux.Streams{},
+		Source:             "test",
+		DeferSwitchHistory: false,
+	}
+	if getenv == nil {
+		return session.NewWorkflow(opts)
+	}
+
+	return session.NewWorkflowWithEnv(opts, getenv)
 }
 
 func (f *workflowFixture) endpointScope(t *testing.T) string {
@@ -410,8 +412,8 @@ func generationRetired(t *testing.T, repo *store.Repository, generation string) 
 	return true
 }
 
-func (f *workflowFixture) historyIdentity(name string) session.Identity {
-	return session.Identity{
+func (f *workflowFixture) historyIdentity(name string) session.HistoryIdentity {
+	return session.HistoryIdentity{
 		Origin:           "local",
 		ConnectionID:     "",
 		Socket:           f.server.Endpoint().SocketPath,
@@ -423,7 +425,7 @@ func (f *workflowFixture) historyIdentity(name string) session.Identity {
 func (f *workflowFixture) recordedSwitch(t *testing.T, name string) int64 {
 	t.Helper()
 
-	state, err := session.LoadState(f.historyPath)
+	state, err := session.NewHistoryStore(f.historyPath).Load()
 	if err != nil {
 		t.Fatalf("loading history: %v", err)
 	}
@@ -433,11 +435,11 @@ func (f *workflowFixture) recordedSwitch(t *testing.T, name string) int64 {
 
 func TestWorkflow_LiveSessionLifecycle(t *testing.T) {
 	fixture := newWorkflowFixture(t)
-	wf := fixture.workflow(nil, nil, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	sess, err := wf.CreateSession(t.Context(), "alpha-session", "/tmp")
+	sess, err := wf.Create(t.Context(), "alpha-session", "/tmp")
 	if err != nil {
-		t.Fatalf("CreateSession failed: %v", err)
+		t.Fatalf("Create failed: %v", err)
 	}
 
 	if sess.ID() == "" {
@@ -458,24 +460,21 @@ func TestWorkflow_LiveSessionLifecycle(t *testing.T) {
 		t.Fatalf("expected session name alpha-session, got %q", info.Name)
 	}
 
-	if _, err := wf.CreateSession(
-		t.Context(),
-		"alpha-session",
-		"/tmp",
-	); !errors.Is(
+	if _, err := wf.Create(t.Context(), "alpha-session", "/tmp"); !errors.Is(
 		err,
 		session.ErrSessionAlreadyExists,
 	) {
 		t.Fatalf("expected ErrSessionAlreadyExists, got %v", err)
 	}
 
-	if _, err := wf.RenameSessionTargetOutcome(
+	if _, err := wf.Rename(
 		t.Context(),
-		"alpha-session",
-		"beta-session",
-		"",
+		session.RenameRequest{
+			Session: session.NamedSession{Name: "alpha-session"},
+			NewName: "beta-session",
+		},
 	); err != nil {
-		t.Fatalf("RenameSessionTargetOutcome failed: %v", err)
+		t.Fatalf("Rename failed: %v", err)
 	}
 
 	if _, err := fixture.server.FindSession(
@@ -492,8 +491,11 @@ func TestWorkflow_LiveSessionLifecycle(t *testing.T) {
 		t.Fatalf("FindSession for renamed session failed: %v", err)
 	}
 
-	if err := wf.KillSessionTarget(t.Context(), "beta-session", "", false); err != nil {
-		t.Fatalf("KillSessionTarget failed: %v", err)
+	if err := wf.Kill(
+		t.Context(),
+		session.KillRequest{Session: session.NamedSession{Name: "beta-session"}},
+	); err != nil {
+		t.Fatalf("Kill failed: %v", err)
 	}
 
 	if _, err := fixture.server.FindSession(
@@ -509,11 +511,17 @@ func TestWorkflow_LiveSessionLifecycle(t *testing.T) {
 
 func TestWorkflow_RenameTargetRejectsReplacementIdentity(t *testing.T) {
 	fixture := newWorkflowFixture(t)
-	wf := fixture.workflow(nil, nil, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	_, err := wf.RenameSessionTargetOutcome(t.Context(), "fixture", "renamed", "$replacement")
+	_, err := wf.Rename(
+		t.Context(),
+		session.RenameRequest{
+			Session: session.NamedSession{Name: "fixture", ExpectedID: "$replacement"},
+			NewName: "renamed",
+		},
+	)
 	if !errors.Is(err, session.ErrSessionReplaced) {
-		t.Fatalf("RenameSessionTargetOutcome error = %v, want ErrSessionReplaced", err)
+		t.Fatalf("Rename error = %v, want ErrSessionReplaced", err)
 	}
 
 	if _, err := fixture.server.FindSession(t.Context(), "fixture"); err != nil {
@@ -533,11 +541,13 @@ func TestWorkflow_RenameTargetRejectsReplacementIdentity(t *testing.T) {
 
 func TestWorkflow_KillTargetRejectsReplacementIdentity(t *testing.T) {
 	fixture := newWorkflowFixture(t)
-	wf := fixture.workflow(nil, nil, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	err := wf.KillSessionTarget(t.Context(), "fixture", "$replacement", false)
+	err := wf.Kill(t.Context(), session.KillRequest{
+		Session: session.NamedSession{Name: "fixture", ExpectedID: "$replacement"},
+	})
 	if !errors.Is(err, session.ErrSessionReplaced) {
-		t.Fatalf("KillSessionTarget error = %v, want ErrSessionReplaced", err)
+		t.Fatalf("Kill error = %v, want ErrSessionReplaced", err)
 	}
 
 	if _, err := fixture.server.FindSession(t.Context(), "fixture"); err != nil {
@@ -551,11 +561,11 @@ func TestWorkflow_EnterOrCreateInsideTmuxCreatesAndSwitchesVerifiedClient(t *tes
 	origin := fixture.fixtureSession(t)
 	client := fixture.attachClient(t, origin.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	outcome, err := wf.EnterOrCreateSession(t.Context(), "created-session", "/tmp")
+	outcome, err := wf.EnterOrCreate(t.Context(), "created-session", "/tmp")
 	if err != nil {
-		t.Fatalf("EnterOrCreateSession failed: %v", err)
+		t.Fatalf("EnterOrCreate failed: %v", err)
 	}
 
 	if !outcome.Created || outcome.Action != session.EnterSwitch || !outcome.Started {
@@ -582,11 +592,11 @@ func TestWorkflow_EnterExistingSessionInsideTmuxSwitchesWithoutCreating(t *testi
 	target := fixture.newLiveSession(t, "existing-session")
 	client := fixture.attachClient(t, origin.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	outcome, err := wf.EnterOrCreateSession(t.Context(), "existing-session", "/tmp")
+	outcome, err := wf.EnterOrCreate(t.Context(), "existing-session", "/tmp")
 	if err != nil {
-		t.Fatalf("EnterOrCreateSession failed: %v", err)
+		t.Fatalf("EnterOrCreate failed: %v", err)
 	}
 
 	if outcome.Created {
@@ -606,16 +616,13 @@ func TestWorkflow_EnterExistingSessionOutsideTmuxAttaches(t *testing.T) {
 	master, slave := ptytest.Open(t)
 	_ = master
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflowWithEnv(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  nil,
 		HistoryPath: fixture.historyPath,
 		Hooks:       config.HookConfig{},
-		HookRunner:  nil,
-		Getenv:      func(string) string { return "" },
 		Streams:     gotmux.Streams{In: slave, Out: slave, Err: slave},
 		Source:      "test",
-	})
+	}, func(string) string { return "" })
 
 	attachCtx, cancelAttach := context.WithCancel(t.Context())
 	defer cancelAttach()
@@ -624,7 +631,7 @@ func TestWorkflow_EnterExistingSessionOutsideTmuxAttaches(t *testing.T) {
 	failures := make(chan error, 1)
 
 	go func() {
-		outcome, err := wf.EnterSession(attachCtx, "fixture")
+		outcome, err := wf.Enter(attachCtx, "fixture")
 		if err != nil {
 			failures <- err
 
@@ -686,16 +693,13 @@ func TestWorkflow_SwitchRefusesWithoutInvokingClient(t *testing.T) {
 	origin := fixture.fixtureSession(t)
 	target := fixture.newLiveSession(t, "switch-target")
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	if _, err := wf.SwitchSessionOutcome(
-		t.Context(),
-		"switch-target",
-	); !errors.Is(
+	if _, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "switch-target"}); !errors.Is(
 		err,
 		session.ErrInvokingClientUnavailable,
 	) {
-		t.Fatalf("SwitchSessionOutcome error = %v, want ErrInvokingClientUnavailable", err)
+		t.Fatalf("Switch error = %v, want ErrInvokingClientUnavailable", err)
 	}
 
 	if _, err := fixture.server.FindSession(t.Context(), target.Name); err != nil {
@@ -713,16 +717,13 @@ func TestWorkflow_SwitchRefusesOutsideTmux(t *testing.T) {
 		t.Fatalf("fixture must have no clients, got %d", len(clients))
 	}
 
-	wf := fixture.workflow(func(string) string { return "" }, nil, config.HookConfig{})
+	wf := fixture.workflow(func(string) string { return "" }, config.HookConfig{})
 
-	if _, err := wf.SwitchSessionOutcome(
-		t.Context(),
-		"switch-target",
-	); !errors.Is(
+	if _, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "switch-target"}); !errors.Is(
 		err,
 		session.ErrNotInsideTmux,
 	) {
-		t.Fatalf("SwitchSessionOutcome error = %v, want ErrNotInsideTmux", err)
+		t.Fatalf("Switch error = %v, want ErrNotInsideTmux", err)
 	}
 }
 
@@ -735,16 +736,13 @@ func TestWorkflow_SwitchRefusesAmbiguousInvokingClients(t *testing.T) {
 	first := fixture.attachClient(t, origin.ID)
 	second := fixture.attachClient(t, origin.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	if _, err := wf.SwitchSessionOutcome(
-		t.Context(),
-		"switch-target",
-	); !errors.Is(
+	if _, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "switch-target"}); !errors.Is(
 		err,
 		session.ErrInvokingClientAmbiguous,
 	) {
-		t.Fatalf("SwitchSessionOutcome error = %v, want ErrInvokingClientAmbiguous", err)
+		t.Fatalf("Switch error = %v, want ErrInvokingClientAmbiguous", err)
 	}
 
 	for _, client := range []string{first, second} {
@@ -764,11 +762,11 @@ func TestWorkflow_SwitchMovesOnlyInvokingClient(t *testing.T) {
 	invoking := fixture.attachClient(t, origin.ID)
 	bystander := fixture.attachClient(t, other.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	outcome, err := wf.SwitchSessionOutcome(t.Context(), "switch-target")
+	outcome, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "switch-target"})
 	if err != nil {
-		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+		t.Fatalf("Switch failed: %v", err)
 	}
 
 	if outcome.Client != invoking {
@@ -791,16 +789,18 @@ func TestWorkflow_SwitchWithDeferredHistoryLeavesRecordingToCaller(t *testing.T)
 	target := fixture.newLiveSession(t, "deferred-target")
 	client := fixture.attachClient(t, origin.ID)
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflowWithEnv(session.WorkflowOptions{
 		Server:             fixture.server,
 		HistoryPath:        fixture.historyPath,
-		Getenv:             fixture.ambientEnvironment(t, origin),
 		Source:             "test",
 		DeferSwitchHistory: true,
-	})
+	}, fixture.ambientEnvironment(t, origin))
 
-	if _, err := wf.SwitchSessionOutcome(t.Context(), "deferred-target"); err != nil {
-		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+	if _, err := wf.Switch(
+		t.Context(),
+		session.SwitchRequest{Name: "deferred-target"},
+	); err != nil {
+		t.Fatalf("Switch failed: %v", err)
 	}
 
 	if displayed := fixture.clientSession(t, client); displayed != target.ID {
@@ -828,16 +828,13 @@ func TestWorkflow_SwitchRefusesUnverifiedTargetSession(t *testing.T) {
 	origin := fixture.fixtureSession(t)
 	client := fixture.attachClient(t, origin.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	if _, err := wf.SwitchSessionOutcome(
-		t.Context(),
-		"missing-session",
-	); !errors.Is(
+	if _, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "missing-session"}); !errors.Is(
 		err,
 		session.ErrSessionNotFound,
 	) {
-		t.Fatalf("SwitchSessionOutcome error = %v, want ErrSessionNotFound", err)
+		t.Fatalf("Switch error = %v, want ErrSessionNotFound", err)
 	}
 
 	if displayed := fixture.clientSession(t, client); displayed != origin.ID {
@@ -852,12 +849,12 @@ func TestWorkflow_SwitchCancellationPreventsMutation(t *testing.T) {
 	fixture.newLiveSession(t, "switch-target")
 	client := fixture.attachClient(t, origin.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := wf.SwitchSessionOutcome(canceled, "switch-target"); err == nil {
+	if _, err := wf.Switch(canceled, session.SwitchRequest{Name: "switch-target"}); err == nil {
 		t.Fatal("canceled switch reported success")
 	}
 
@@ -881,16 +878,13 @@ func TestWorkflow_SwitchPreHookFailurePreventsSwitch(t *testing.T) {
 		SessionSwitchPre: []config.HookCommand{{ShellCommand: "true", Timeout: "0s"}},
 	}
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, hooks)
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), hooks)
 
-	if _, err := wf.SwitchSessionOutcome(
-		t.Context(),
-		"switch-target",
-	); !errors.Is(
+	if _, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "switch-target"}); !errors.Is(
 		err,
 		session.ErrHookTimeoutInvalid,
 	) {
-		t.Fatalf("SwitchSessionOutcome error = %v, want hook timeout failure", err)
+		t.Fatalf("Switch error = %v, want hook timeout failure", err)
 	}
 
 	if displayed := fixture.clientSession(t, client); displayed != origin.ID {
@@ -917,11 +911,11 @@ func TestWorkflow_SwitchHooksRunAroundVerifiedSwitch(t *testing.T) {
 		},
 	}
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, hooks)
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), hooks)
 
-	outcome, err := wf.SwitchSessionOutcome(t.Context(), "switch-target")
+	outcome, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "switch-target"})
 	if err != nil {
-		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+		t.Fatalf("Switch failed: %v", err)
 	}
 
 	if outcome.Hooks.Attempted != 2 || outcome.Hooks.Completed != 2 || outcome.Hooks.Failed != 0 {
@@ -953,16 +947,17 @@ func TestWorkflow_SwitchForClientHookReceivesOriginSessionName(t *testing.T) {
 			ShellCommand: `printf '%s:%s' "$SESH_PREV_SESSION" "$SESH_PREV_SESSION_ID" > "$SESH_TEST_HOOK_MARKER"`,
 		},
 	}}
-	wf := fixture.workflow(nil, nil, hooks)
+	wf := fixture.workflow(nil, hooks)
 
-	outcome, err := wf.SwitchSessionOutcomeForClient(
+	outcome, err := wf.Switch(
 		t.Context(),
-		"switch-target",
-		client,
-		string(origin.ID),
+		session.SwitchRequest{
+			Name:   "switch-target",
+			Client: &session.InvokingClient{Name: client, OriginSessionID: string(origin.ID)},
+		},
 	)
 	if err != nil {
-		t.Fatalf("SwitchSessionOutcomeForClient failed: %v", err)
+		t.Fatalf("Switch failed: %v", err)
 	}
 
 	if outcome.Client != client {
@@ -990,11 +985,11 @@ func TestWorkflow_SwitchPostHookFailureKeepsVerifiedSwitch(t *testing.T) {
 		SessionSwitchPost: []config.HookCommand{{ShellCommand: "true", Timeout: "0s"}},
 	}
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, hooks)
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), hooks)
 
-	outcome, err := wf.SwitchSessionOutcome(t.Context(), "switch-target")
+	outcome, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "switch-target"})
 	if !errors.Is(err, session.ErrHookTimeoutInvalid) {
-		t.Fatalf("SwitchSessionOutcome error = %v, want hook boundary failure", err)
+		t.Fatalf("Switch error = %v, want hook boundary failure", err)
 	}
 
 	if !outcome.Started {
@@ -1019,25 +1014,19 @@ func TestWorkflow_AttachRequiresTerminalStreams(t *testing.T) {
 		_ = writer.Close()
 	})
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflowWithEnv(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  nil,
 		HistoryPath: fixture.historyPath,
 		Hooks:       config.HookConfig{},
-		HookRunner:  nil,
-		Getenv:      func(string) string { return "" },
 		Streams:     gotmux.Streams{In: reader, Out: writer, Err: writer},
 		Source:      "test",
-	})
+	}, func(string) string { return "" })
 
-	if _, err := wf.AttachSession(
-		t.Context(),
-		"fixture",
-	); !errors.Is(
+	if _, err := wf.Attach(t.Context(), "fixture"); !errors.Is(
 		err,
 		session.ErrTerminalRequired,
 	) {
-		t.Fatalf("AttachSession error = %v, want ErrTerminalRequired", err)
+		t.Fatalf("Attach error = %v, want ErrTerminalRequired", err)
 	}
 
 	if clients := fixture.clients(t); len(clients) != 0 {
@@ -1058,25 +1047,19 @@ func TestWorkflow_AttachPreHookFailurePreventsAttach(t *testing.T) {
 		SessionAttachPre: []config.HookCommand{{ShellCommand: "true", Timeout: "0s"}},
 	}
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflowWithEnv(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  nil,
 		HistoryPath: fixture.historyPath,
 		Hooks:       hooks,
-		HookRunner:  nil,
-		Getenv:      func(string) string { return "" },
 		Streams:     gotmux.Streams{In: slave, Out: slave, Err: slave},
 		Source:      "test",
-	})
+	}, func(string) string { return "" })
 
-	if _, err := wf.AttachSession(
-		t.Context(),
-		"fixture",
-	); !errors.Is(
+	if _, err := wf.Attach(t.Context(), "fixture"); !errors.Is(
 		err,
 		session.ErrHookTimeoutInvalid,
 	) {
-		t.Fatalf("AttachSession error = %v, want hook boundary failure", err)
+		t.Fatalf("Attach error = %v, want hook boundary failure", err)
 	}
 
 	if clients := fixture.clients(t); len(clients) != 0 {
@@ -1104,16 +1087,13 @@ func TestWorkflow_AttachPostHookRunsAfterClientStart(t *testing.T) {
 		},
 	}
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflowWithEnv(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  nil,
 		HistoryPath: fixture.historyPath,
 		Hooks:       hooks,
-		HookRunner:  nil,
-		Getenv:      func(string) string { return "" },
 		Streams:     gotmux.Streams{In: slave, Out: slave, Err: slave},
 		Source:      "test",
-	})
+	}, func(string) string { return "" })
 
 	attachCtx, cancelAttach := context.WithCancel(t.Context())
 	defer cancelAttach()
@@ -1121,7 +1101,7 @@ func TestWorkflow_AttachPostHookRunsAfterClientStart(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		_, err := wf.AttachSession(attachCtx, "fixture")
+		_, err := wf.Attach(attachCtx, "fixture")
 		done <- err
 	}()
 
@@ -1169,11 +1149,15 @@ func TestWorkflow_DeleteRefusesPendingSaveBeforeMutation(t *testing.T) {
 
 	target := fixture.fixtureSession(t)
 
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	_, err := wf.DeleteSessionEverywhere(t.Context(), "fixture", false)
+	_, err := wf.Delete(
+		t.Context(),
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if !errors.Is(err, store.ErrRecoveryRequired) {
-		t.Fatalf("DeleteSessionEverywhere error = %v, want ErrRecoveryRequired", err)
+		t.Fatalf("Delete error = %v, want ErrRecoveryRequired", err)
 	}
 
 	if _, err := fixture.server.FindSession(t.Context(), target.Name); err != nil {
@@ -1191,11 +1175,15 @@ func TestWorkflow_DeleteRemovesSessionFromCurrentGenerationOnly(t *testing.T) {
 	second := commitSavedGeneration(t, repo, fixture.endpointScope(t), "fixture")
 	third := commitSavedGeneration(t, repo, fixture.endpointScope(t), "fixture", "unrelated")
 
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	outcome, err := wf.DeleteSessionEverywhere(t.Context(), "fixture", false)
+	outcome, err := wf.Delete(
+		t.Context(),
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if err != nil {
-		t.Fatalf("DeleteSessionEverywhere failed: %v", err)
+		t.Fatalf("Delete failed: %v", err)
 	}
 
 	if !outcome.LiveKilled || !outcome.SavedDeleted {
@@ -1248,11 +1236,15 @@ func TestWorkflow_DeleteOnlyRemovesSavedGenerationsForSelectedEndpoint(t *testin
 
 	other := commitSavedGeneration(t, repo, otherScope, "fixture")
 	matching := commitSavedGeneration(t, repo, fixture.endpointScope(t), "fixture")
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	outcome, err := wf.DeleteSessionEverywhere(t.Context(), "fixture", false)
+	outcome, err := wf.Delete(
+		t.Context(),
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if err != nil {
-		t.Fatalf("DeleteSessionEverywhere failed: %v", err)
+		t.Fatalf("Delete failed: %v", err)
 	}
 
 	if !outcome.LiveKilled || !outcome.SavedDeleted || outcome.SavedGenerations != 1 {
@@ -1280,11 +1272,15 @@ func TestWorkflow_DeleteRefusesUnscopedSavedSessionBeforeMutation(t *testing.T) 
 	var output bytes.Buffer
 
 	ctx := zerolog.New(&output).WithContext(t.Context())
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	outcome, err := wf.DeleteSessionEverywhere(ctx, "fixture", false)
+	outcome, err := wf.Delete(
+		ctx,
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if !errors.Is(err, session.ErrSavedSessionScopeConflict) {
-		t.Fatalf("DeleteSessionEverywhere error = %v, want ErrSavedSessionScopeConflict", err)
+		t.Fatalf("Delete error = %v, want ErrSavedSessionScopeConflict", err)
 	}
 
 	if outcome.LiveKilled || outcome.SavedDeleted || !outcome.SavedFound {
@@ -1300,137 +1296,6 @@ func TestWorkflow_DeleteRefusesUnscopedSavedSessionBeforeMutation(t *testing.T) 
 	}
 
 	assertSavedSessionScopeConflictLog(t, &output)
-}
-
-func TestWorkflow_DeleteSavedTargetReturnsDurableReceiptAndPreservesLiveSession(t *testing.T) {
-	fixture := newWorkflowFixture(t)
-	repo := openTestRepository(t)
-	generation := commitSavedGeneration(t, repo, fixture.endpointScope(t), "fixture", "archive")
-	live := fixture.fixtureSession(t)
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
-
-	var output bytes.Buffer
-
-	ctx := zerolog.New(&output).WithContext(t.Context())
-
-	rewriteID, err := wf.DeleteSavedSessionTarget(ctx, generation.ID, "s0")
-	if err != nil {
-		t.Fatalf("DeleteSavedSessionTarget failed: %v", err)
-	}
-
-	if rewriteID == "" {
-		t.Fatal("DeleteSavedSessionTarget returned an empty durable receipt")
-	}
-
-	reconciled, err := repo.ReconcileRewrite(t.Context(), rewriteID)
-	if err != nil {
-		t.Fatalf("reconciling saved deletion receipt: %v", err)
-	}
-
-	if reconciled.ID != rewriteID || !slices.Equal(reconciled.Removed, []string{"s0"}) {
-		t.Fatalf("reconciled rewrite = %+v", reconciled)
-	}
-
-	current, err := fixture.server.FindSession(t.Context(), "fixture")
-	if err != nil {
-		t.Fatalf("same-name live session was removed: %v", err)
-	}
-
-	if current.ID() != live.ID {
-		t.Fatalf("live identity changed: got %s, want %s", current.ID(), live.ID)
-	}
-
-	if names := currentSavedSessionNames(
-		t,
-		repo,
-	); slices.Contains(names, "fixture") ||
-		!slices.Contains(names, "archive") {
-		t.Fatalf("saved survivor names = %v", names)
-	}
-
-	assertSavedDeleteSuccessLog(t, &output, generation.ID, "s0")
-}
-
-func TestWorkflow_DeleteSavedTargetPreservesSameNameLiveReplacement(t *testing.T) {
-	fixture := newWorkflowFixture(t)
-	repo := openTestRepository(t)
-	generation := commitSavedGeneration(t, repo, fixture.endpointScope(t), "fixture")
-	fixture.newLiveSession(t, "keep-alive")
-
-	original, err := fixture.server.FindSession(t.Context(), "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := original.Kill(t.Context()); err != nil {
-		t.Fatalf("killing original live session: %v", err)
-	}
-
-	replacement, err := fixture.server.NewSession(
-		t.Context(),
-		gotmux.NewSessionOptions{Name: "fixture"},
-	)
-	if err != nil {
-		t.Fatalf("creating replacement live session: %v", err)
-	}
-
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
-	if _, err := wf.DeleteSavedSessionTarget(t.Context(), generation.ID, "s0"); err != nil {
-		t.Fatalf("DeleteSavedSessionTarget failed: %v", err)
-	}
-
-	current, err := fixture.server.FindSession(t.Context(), "fixture")
-	if err != nil {
-		t.Fatalf("same-name replacement was removed: %v", err)
-	}
-
-	if current.ID() != replacement.ID() {
-		t.Fatalf("replacement identity changed: got %s, want %s", current.ID(), replacement.ID())
-	}
-}
-
-func TestWorkflow_DeleteSavedTargetRejectsWrongSessionAndEndpoint(t *testing.T) {
-	fixture := newWorkflowFixture(t)
-	repo := openTestRepository(t)
-	matching := commitSavedGeneration(t, repo, fixture.endpointScope(t), "fixture")
-
-	otherScope, err := model.EndpointScope(filepath.Join(t.TempDir(), "other.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	other := commitSavedGeneration(t, repo, otherScope, "fixture")
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
-
-	if receipt, err := wf.DeleteSavedSessionTarget(
-		t.Context(),
-		matching.ID,
-		"missing",
-	); receipt != "" ||
-		!errors.Is(err, session.ErrSessionNotFound) {
-		t.Fatalf("wrong saved identity = %q, %v", receipt, err)
-	}
-
-	if receipt, err := wf.DeleteSavedSessionTarget(
-		t.Context(),
-		other.ID,
-		"s0",
-	); receipt != "" ||
-		!errors.Is(err, session.ErrSavedSessionScopeConflict) {
-		t.Fatalf("other endpoint identity = %q, %v", receipt, err)
-	}
-
-	if names := savedSessionNames(t, repo, matching.ID); !slices.Contains(names, "fixture") {
-		t.Fatalf("wrong identity modified matching generation: %v", names)
-	}
-
-	if names := savedSessionNames(t, repo, other.ID); !slices.Contains(names, "fixture") {
-		t.Fatalf("scope mismatch modified other generation: %v", names)
-	}
-
-	if _, err := fixture.server.FindSession(t.Context(), "fixture"); err != nil {
-		t.Fatalf("saved-only refusals changed live session: %v", err)
-	}
 }
 
 func assertSavedSessionScopeConflictLog(t *testing.T, output *bytes.Buffer) {
@@ -1456,27 +1321,6 @@ func assertSavedSessionScopeConflictLog(t *testing.T, output *bytes.Buffer) {
 	}
 }
 
-func assertSavedDeleteSuccessLog(
-	t *testing.T,
-	output *bytes.Buffer,
-	generationID string,
-	sessionID string,
-) {
-	t.Helper()
-
-	records := decodeWorkflowLogRecords(t, output)
-	if len(records) != 1 {
-		t.Fatalf("record count = %d, want 1: %v", len(records), records)
-	}
-
-	record := records[0]
-	if record["component"] != "session" || record["operation"] != "delete_saved" ||
-		record["status"] != "ok" || record["level"] != "info" ||
-		record["generation"] != generationID || record["session_id"] != sessionID {
-		t.Fatalf("saved-delete record = %#v", record)
-	}
-}
-
 func TestWorkflow_DeletePreservesProtectedGeneration(t *testing.T) {
 	fixture := newWorkflowFixture(t)
 	repo := openTestRepository(t)
@@ -1494,11 +1338,15 @@ func TestWorkflow_DeletePreservesProtectedGeneration(t *testing.T) {
 
 	target := fixture.fixtureSession(t)
 
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	outcome, err := wf.DeleteSessionEverywhere(t.Context(), "fixture", false)
+	outcome, err := wf.Delete(
+		t.Context(),
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if !errors.Is(err, session.ErrSavedGenerationsProtected) {
-		t.Fatalf("DeleteSessionEverywhere error = %v, want ErrSavedGenerationsProtected", err)
+		t.Fatalf("Delete error = %v, want ErrSavedGenerationsProtected", err)
 	}
 
 	if outcome.LiveKilled || outcome.SavedDeleted {
@@ -1525,17 +1373,17 @@ func TestWorkflow_DeleteRefusesAttachedSessionUnlessForced(t *testing.T) {
 
 	fixture.attachClient(t, origin.ID)
 
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	if _, err := wf.DeleteSessionEverywhere(
+	if _, err := wf.Delete(
 		t.Context(),
-		"fixture",
-		false,
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
 	); !errors.Is(
 		err,
 		session.ErrSessionAttached,
 	) {
-		t.Fatalf("DeleteSessionEverywhere error = %v, want ErrSessionAttached", err)
+		t.Fatalf("Delete error = %v, want ErrSessionAttached", err)
 	}
 
 	if _, err := fixture.server.FindSession(t.Context(), "fixture"); err != nil {
@@ -1546,9 +1394,13 @@ func TestWorkflow_DeleteRefusesAttachedSessionUnlessForced(t *testing.T) {
 		t.Fatalf("saved session was removed without force: %v", names)
 	}
 
-	outcome, err := wf.DeleteSessionEverywhere(t.Context(), "fixture", true)
+	outcome, err := wf.Delete(
+		t.Context(),
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}, Force: true},
+	)
 	if err != nil {
-		t.Fatalf("forced DeleteSessionEverywhere failed: %v", err)
+		t.Fatalf("forced Delete failed: %v", err)
 	}
 
 	if !outcome.LiveKilled || !outcome.SavedDeleted {
@@ -1566,11 +1418,15 @@ func TestWorkflow_DeleteSavedOnlySession(t *testing.T) {
 
 	commitSavedGeneration(t, repo, fixture.endpointScope(t), "archive", "fixture")
 
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	outcome, err := wf.DeleteSessionEverywhere(t.Context(), "archive", false)
+	outcome, err := wf.Delete(
+		t.Context(),
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "archive"}},
+	)
 	if err != nil {
-		t.Fatalf("DeleteSessionEverywhere failed: %v", err)
+		t.Fatalf("Delete failed: %v", err)
 	}
 
 	if outcome.LivePresent || outcome.LiveKilled || !outcome.SavedDeleted {
@@ -1590,17 +1446,17 @@ func TestWorkflow_DeleteMissingSession(t *testing.T) {
 	fixture := newWorkflowFixture(t)
 	repo := openTestRepository(t)
 
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	if _, err := wf.DeleteSessionEverywhere(
+	if _, err := wf.Delete(
 		t.Context(),
-		"missing-session",
-		false,
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "missing-session"}},
 	); !errors.Is(
 		err,
 		session.ErrSessionNotFound,
 	) {
-		t.Fatalf("DeleteSessionEverywhere error = %v, want ErrSessionNotFound", err)
+		t.Fatalf("Delete error = %v, want ErrSessionNotFound", err)
 	}
 }
 
@@ -1611,20 +1467,24 @@ func TestWorkflow_DeleteCleansHistoryAfterCompleteDeletion(t *testing.T) {
 
 	origin := fixture.attachClient(t, target.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, target), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, target), config.HookConfig{})
 
 	fixture.newLiveSession(t, "history-target")
 
-	if _, err := wf.SwitchSessionOutcome(t.Context(), "history-target"); err != nil {
-		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+	if _, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "history-target"}); err != nil {
+		t.Fatalf("Switch failed: %v", err)
 	}
 
 	if fixture.recordedSwitch(t, "history-target") == 0 {
 		t.Fatal("switch was not recorded")
 	}
 
-	if _, err := wf.DeleteSessionEverywhere(t.Context(), "history-target", true); err != nil {
-		t.Fatalf("DeleteSessionEverywhere failed: %v", err)
+	if _, err := wf.Delete(
+		t.Context(),
+		nil,
+		session.DeleteRequest{Session: session.NamedSession{Name: "history-target"}, Force: true},
+	); err != nil {
+		t.Fatalf("Delete failed: %v", err)
 	}
 
 	if fixture.recordedSwitch(t, "history-target") != 0 {
@@ -1655,25 +1515,32 @@ func TestWorkflow_DeleteWithUnusableHistoryLeavesTheSessionForARetry(t *testing.
 	target := fixture.fixtureSession(t)
 	_ = fixture.attachClient(t, target.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, target), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, target), config.HookConfig{})
 	fixture.newLiveSession(t, "retry-target")
 
-	if _, err := wf.SwitchSessionOutcome(t.Context(), "retry-target"); err != nil {
-		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+	if _, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "retry-target"}); err != nil {
+		t.Fatalf("Switch failed: %v", err)
 	}
 
-	_, err := unusableHistoryWorkflow(t, fixture).
-		DeleteSessionEverywhere(t.Context(), "retry-target", true)
+	_, err := unusableHistoryWorkflow(t, fixture).Delete(
+		t.Context(),
+		nil,
+		session.DeleteRequest{Session: session.NamedSession{Name: "retry-target"}, Force: true},
+	)
 	if err == nil || !strings.Contains(err.Error(), "history") {
-		t.Fatalf("DeleteSessionEverywhere error = %v, want a history failure", err)
+		t.Fatalf("Delete error = %v, want a history failure", err)
 	}
 
 	if _, err := fixture.server.FindSession(t.Context(), "retry-target"); err != nil {
 		t.Fatalf("session was deleted although its history was kept: %v", err)
 	}
 
-	if _, err := wf.DeleteSessionEverywhere(t.Context(), "retry-target", true); err != nil {
-		t.Fatalf("retried DeleteSessionEverywhere failed: %v", err)
+	if _, err := wf.Delete(
+		t.Context(),
+		nil,
+		session.DeleteRequest{Session: session.NamedSession{Name: "retry-target"}, Force: true},
+	); err != nil {
+		t.Fatalf("retried Delete failed: %v", err)
 	}
 
 	if fixture.recordedSwitch(t, "retry-target") != 0 {
@@ -1686,17 +1553,19 @@ func TestWorkflow_RenameWithUnusableHistoryKeepsTheOldNameForARetry(t *testing.T
 	target := fixture.fixtureSession(t)
 	_ = fixture.attachClient(t, target.ID)
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, target), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, target), config.HookConfig{})
 	fixture.newLiveSession(t, "rename-source")
 
-	if _, err := wf.SwitchSessionOutcome(t.Context(), "rename-source"); err != nil {
-		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+	if _, err := wf.Switch(t.Context(), session.SwitchRequest{Name: "rename-source"}); err != nil {
+		t.Fatalf("Switch failed: %v", err)
 	}
 
-	outcome, err := unusableHistoryWorkflow(t, fixture).
-		RenameSessionTargetOutcome(t.Context(), "rename-source", "rename-target", "")
+	outcome, err := unusableHistoryWorkflow(t, fixture).Rename(t.Context(), session.RenameRequest{
+		Session: session.NamedSession{Name: "rename-source"},
+		NewName: "rename-target",
+	})
 	if err == nil || !strings.Contains(err.Error(), "history") {
-		t.Fatalf("RenameSessionTargetOutcome error = %v, want a history failure", err)
+		t.Fatalf("Rename error = %v, want a history failure", err)
 	}
 
 	if outcome.Renamed {
@@ -1707,13 +1576,14 @@ func TestWorkflow_RenameWithUnusableHistoryKeepsTheOldNameForARetry(t *testing.T
 		t.Fatalf("session lost its old name: %v", err)
 	}
 
-	if _, err := wf.RenameSessionTargetOutcome(
+	if _, err := wf.Rename(
 		t.Context(),
-		"rename-source",
-		"rename-target",
-		"",
+		session.RenameRequest{
+			Session: session.NamedSession{Name: "rename-source"},
+			NewName: "rename-target",
+		},
 	); err != nil {
-		t.Fatalf("retried RenameSessionTargetOutcome failed: %v", err)
+		t.Fatalf("retried Rename failed: %v", err)
 	}
 
 	if fixture.recordedSwitch(t, "rename-source") != 0 ||
@@ -1730,14 +1600,11 @@ func unusableHistoryWorkflow(t *testing.T, fixture *workflowFixture) *session.Wo
 		t.Fatal(err)
 	}
 
-	return session.NewWorkflowWithOptions(session.WorkflowOptions{
+	return session.NewWorkflow(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  nil,
 		LeaseRoot:   fixture.leaseRoot,
 		HistoryPath: filepath.Join(unsafe, "history.json"),
 		Hooks:       config.HookConfig{},
-		HookRunner:  nil,
-		Getenv:      nil,
 		Streams:     gotmux.Streams{},
 		Source:      "test",
 	})
@@ -1782,10 +1649,10 @@ func TestWorkflow_LoggingRecordsOneOutcomePerOperation(t *testing.T) {
 
 	ctx := zerolog.New(&output).WithContext(t.Context())
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	if _, err := wf.SwitchSessionOutcome(ctx, "switch-target"); err != nil {
-		t.Fatalf("SwitchSessionOutcome failed: %v", err)
+	if _, err := wf.Switch(ctx, session.SwitchRequest{Name: "switch-target"}); err != nil {
+		t.Fatalf("Switch failed: %v", err)
 	}
 
 	records := decodeWorkflowLogRecords(t, &output)
@@ -1814,11 +1681,11 @@ func TestWorkflow_LoggingRecordsOneFailureNamingItsSession(t *testing.T) {
 
 	ctx := zerolog.New(&output).WithContext(t.Context())
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	_, err := wf.SwitchSessionOutcome(ctx, "switch-target")
+	_, err := wf.Switch(ctx, session.SwitchRequest{Name: "switch-target"})
 	if !errors.Is(err, session.ErrInvokingClientUnavailable) {
-		t.Fatalf("SwitchSessionOutcome error = %v, want ErrInvokingClientUnavailable", err)
+		t.Fatalf("Switch error = %v, want ErrInvokingClientUnavailable", err)
 	}
 
 	assertLoggedOutcomePreservesCode(t, err, "client_unavailable")
@@ -1865,11 +1732,11 @@ func TestWorkflow_LoggingKeepsCreateInsideEnterSilent(t *testing.T) {
 
 	ctx := zerolog.New(&output).WithContext(t.Context())
 
-	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), nil, config.HookConfig{})
+	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	outcome, err := wf.EnterOrCreateSession(ctx, "created-session", "/tmp")
+	outcome, err := wf.EnterOrCreate(ctx, "created-session", "/tmp")
 	if err != nil {
-		t.Fatalf("EnterOrCreateSession failed: %v", err)
+		t.Fatalf("EnterOrCreate failed: %v", err)
 	}
 
 	if !outcome.Created {
@@ -1910,14 +1777,11 @@ func TestWorkflow_DeleteEndpointLeaseExcludesConcurrentOperation(t *testing.T) {
 		_ = heldLease.Close()
 	})
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflow(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  repo,
 		LeaseRoot:   leaseRoot,
 		HistoryPath: fixture.historyPath,
 		Hooks:       config.HookConfig{},
-		HookRunner:  nil,
-		Getenv:      nil,
 		Streams:     gotmux.Streams{In: nil, Out: nil, Err: nil},
 		Source:      "test",
 	})
@@ -1925,9 +1789,13 @@ func TestWorkflow_DeleteEndpointLeaseExcludesConcurrentOperation(t *testing.T) {
 	timeoutCtx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 
-	_, err = wf.DeleteSessionEverywhere(timeoutCtx, "fixture", false)
+	_, err = wf.Delete(
+		timeoutCtx,
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if err == nil {
-		t.Fatal("DeleteSessionEverywhere succeeded while endpoint lease was held")
+		t.Fatal("Delete succeeded while endpoint lease was held")
 	}
 
 	if _, findErr := fixture.server.FindSession(t.Context(), "fixture"); findErr != nil {
@@ -1940,18 +1808,21 @@ func TestWorkflow_DeleteSavedStateRequiresSharedEndpointLease(t *testing.T) {
 	repo := openTestRepository(t)
 	gen := commitSavedGeneration(t, repo, fixture.endpointScope(t), "fixture")
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflow(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  repo,
 		LeaseRoot:   "",
 		HistoryPath: fixture.historyPath,
 		Hooks:       config.HookConfig{},
 		Source:      "test",
 	})
 
-	outcome, err := wf.DeleteSessionEverywhere(t.Context(), "fixture", false)
+	outcome, err := wf.Delete(
+		t.Context(),
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if !errors.Is(err, tmuxserver.ErrLeaseRoot) {
-		t.Fatalf("DeleteSessionEverywhere error = %v, want ErrLeaseRoot", err)
+		t.Fatalf("Delete error = %v, want ErrLeaseRoot", err)
 	}
 
 	if outcome.LiveKilled || outcome.SavedDeleted {
@@ -1971,11 +1842,13 @@ func TestWorkflow_DeleteExpectedSessionIdentityRejectsReplacementBeforeSavedMuta
 	fixture := newWorkflowFixture(t)
 	repo := openTestRepository(t)
 	gen := commitSavedGeneration(t, repo, fixture.endpointScope(t), "fixture")
-	wf := fixture.workflow(nil, repo, config.HookConfig{})
+	wf := fixture.workflow(nil, config.HookConfig{})
 
-	outcome, err := wf.DeleteSessionTargetEverywhere(t.Context(), "fixture", "$replacement", false)
+	outcome, err := wf.Delete(t.Context(), repo, session.DeleteRequest{
+		Session: session.NamedSession{Name: "fixture", ExpectedID: "$replacement"},
+	})
 	if !errors.Is(err, session.ErrSessionReplaced) {
-		t.Fatalf("DeleteSessionTargetEverywhere error = %v, want ErrSessionReplaced", err)
+		t.Fatalf("Delete error = %v, want ErrSessionReplaced", err)
 	}
 
 	if outcome.LiveKilled || outcome.SavedDeleted || outcome.SavedFound {
@@ -2002,21 +1875,22 @@ func TestWorkflow_DeleteRevalidatesAttachedClientBeforeLiveKill(t *testing.T) {
 
 	fixture.attachClient(t, target.ID)
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflow(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  repo,
 		LeaseRoot:   fixture.leaseRoot,
 		HistoryPath: fixture.historyPath,
 		Hooks:       config.HookConfig{},
-		HookRunner:  nil,
-		Getenv:      nil,
 		Streams:     gotmux.Streams{In: nil, Out: nil, Err: nil},
 		Source:      "test",
 	})
 
-	outcome, err := wf.DeleteSessionEverywhere(t.Context(), "fixture", false)
+	outcome, err := wf.Delete(
+		t.Context(),
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if !errors.Is(err, session.ErrSessionAttached) {
-		t.Fatalf("DeleteSessionEverywhere error = %v, want ErrSessionAttached", err)
+		t.Fatalf("Delete error = %v, want ErrSessionAttached", err)
 	}
 
 	if outcome.LiveKilled {
@@ -2038,14 +1912,11 @@ func TestWorkflow_DeleteCancellationBeforeLeasePreservesLiveAndSavedState(t *tes
 		t.Fatal(err)
 	}
 
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflow(session.WorkflowOptions{
 		Server:      fixture.server,
-		Repository:  repo,
 		LeaseRoot:   fixture.leaseRoot,
 		HistoryPath: fixture.historyPath,
 		Hooks:       config.HookConfig{},
-		HookRunner:  nil,
-		Getenv:      nil,
 		Streams:     gotmux.Streams{In: nil, Out: nil, Err: nil},
 		Source:      "test",
 	})
@@ -2053,9 +1924,13 @@ func TestWorkflow_DeleteCancellationBeforeLeasePreservesLiveAndSavedState(t *tes
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	outcome, err := wf.DeleteSessionEverywhere(canceledCtx, "fixture", false)
+	outcome, err := wf.Delete(
+		canceledCtx,
+		repo,
+		session.DeleteRequest{Session: session.NamedSession{Name: "fixture"}},
+	)
 	if err == nil {
-		t.Fatal("DeleteSessionEverywhere succeeded on a protected generation with canceled context")
+		t.Fatal("Delete succeeded on a protected generation with canceled context")
 	}
 
 	if outcome.LiveKilled || outcome.SavedDeleted {

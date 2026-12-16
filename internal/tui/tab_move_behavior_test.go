@@ -44,7 +44,7 @@ func TestTabMoveDestinationClickMovesRatherThanAttaches(t *testing.T) {
 
 				_ = cmd()
 
-				if calls != 1 || !model.tabMove.pending || model.switchAfterQuit != "" ||
+				if calls != 1 || !model.tabMove.pending || model.Result().Action != NoAction ||
 					model.menu != nil {
 					t.Fatal("destination click attached, opened menu, or did not move exactly once")
 				}
@@ -123,7 +123,7 @@ func TestTabMoveSuccessMigratesReadTimestampWithoutMarkingUnseenPanes(t *testing
 	model := newTabMoveTestModel(t, displayModeAgents)
 	source, destination := model.sessions[0], model.sessions[1]
 	viewed := time.Unix(50, 123)
-	model.state.RecordAgentViewAt(source.SemanticIdentity(), "%1", viewed)
+	model.state.RecordAgentViewAt(source.HistoryIdentity(), "%1", viewed)
 	beginTestTabMove(t, model)
 	selectTabMoveDestination(t, model, destination.ID)
 
@@ -141,14 +141,14 @@ func TestTabMoveSuccessMigratesReadTimestampWithoutMarkingUnseenPanes(t *testing
 	})
 
 	if got := model.state.GetLastAgentView(
-		destination.SemanticIdentity(),
+		destination.HistoryIdentity(),
 		"%1",
 	); got != viewed.UnixNano() {
 		t.Fatalf("view timestamp = %d, want %d", got, viewed.UnixNano())
 	}
 
-	if model.state.GetLastAgentView(source.SemanticIdentity(), "%1") != 0 ||
-		model.state.GetLastAgentView(destination.SemanticIdentity(), "%99") != 0 {
+	if model.state.GetLastAgentView(source.HistoryIdentity(), "%1") != 0 ||
+		model.state.GetLastAgentView(destination.HistoryIdentity(), "%99") != 0 {
 		t.Fatal("move retained stale ownership or marked an unseen pane viewed")
 	}
 }

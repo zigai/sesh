@@ -21,7 +21,7 @@ type agentPositionsMsg struct {
 
 func (m *Model) agentPositionTickCommand() tea.Cmd {
 	if m.mode != modePopup || m.displayMode != displayModeAgents || m.agentSort == agentSortName ||
-		m.deps.Panes == nil || !agentSummariesEnabled(m.config, m.deps) {
+		!agentSummariesEnabled(m.config, m.deps) {
 		return nil
 	}
 
@@ -32,13 +32,12 @@ func (m *Model) agentPositionTickCommand() tea.Cmd {
 }
 
 func (m *Model) loadAgentPositionsCommand() tea.Cmd {
-	if m.agentSort == agentSortName || m.displayMode != displayModeAgents || m.loadingSessions ||
-		m.deps.Panes == nil {
+	if m.agentSort == agentSortName || m.displayMode != displayModeAgents || m.loadingSessions {
 		return m.agentPositionTickCommand()
 	}
 
 	ctx := m.operationContext()
-	panes := m.deps.Panes
+	sessions := m.deps.Sessions
 
 	return func() tea.Msg {
 		if !m.lifecycle.BeginWorker() {
@@ -49,7 +48,7 @@ func (m *Model) loadAgentPositionsCommand() tea.Cmd {
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 
-		locations, err := panes.TmuxPaneLocations(ctx)
+		locations, err := sessions.PaneLocations(ctx)
 
 		return agentPositionsMsg{panes: locations, ready: err == nil, err: err}
 	}

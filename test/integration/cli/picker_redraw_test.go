@@ -40,7 +40,7 @@ func TestPickerSearchShrinkAndRegrowAvoidFullScreenErase(t *testing.T) {
 
 		// Rows otherwise sort by the second each session was created in.
 		history.SwitchHistory = append(history.SwitchHistory, session.SwitchHistoryEntry{
-			Session: session.Identity{
+			Session: session.HistoryIdentity{
 				Origin: string(session.OriginLocal),
 				Socket: server.Endpoint().SocketPath,
 				Name:   name,
@@ -50,7 +50,7 @@ func TestPickerSearchShrinkAndRegrowAvoidFullScreenErase(t *testing.T) {
 	}
 
 	historyPath := filepath.Join(root, "history.json")
-	if err := session.SaveState(t.Context(), historyPath, history); err != nil {
+	if err := session.NewHistoryStore(historyPath).Save(t.Context(), history); err != nil {
 		t.Fatalf("write picker history: %v", err)
 	}
 

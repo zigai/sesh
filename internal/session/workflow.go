@@ -47,30 +47,25 @@ var (
 	ErrSessionReplaced           = errors.New(
 		"session identity changed or could not be verified during deletion",
 	)
-	errServerRequired     = errors.New("tmux server required")
-	errRepositoryRequired = errors.New("snapshot repository required")
+	errServerRequired = errors.New("tmux server required")
 )
 
 type WorkflowOptions struct {
 	Server      *gotmux.Server
-	Repository  *store.Repository
 	LeaseRoot   string
 	HistoryPath string
 	Hooks       config.HookConfig
-	HookRunner  *HookRunner
-	Getenv      func(string) string
 	Streams     gotmux.Streams
 	Source      string
-	// DeferSwitchHistory leaves recording a completed switch to the caller, which records
-	// SwitchHistoryIdentity after its own follow-up work.
+	// DeferSwitchHistory makes the caller own switch history: a completed switch is not
+	// recorded, and the caller records SwitchHistoryIdentity after its own follow-up work.
 	DeferSwitchHistory bool
 }
 
 type Workflow struct {
 	server             *gotmux.Server
-	repo               *store.Repository
 	leaseRoot          string
-	historyPath        string
+	history            HistoryStore
 	hooks              config.HookConfig
 	hookRunner         *HookRunner
 	getenv             func(string) string
@@ -80,6 +75,13 @@ type Workflow struct {
 }
 
 type EnterAction uint8
+
+// NamedSession selects the live session called Name. When ExpectedID is set and the session
+// called Name has another ID, the operation fails with ErrSessionReplaced.
+type NamedSession struct {
+	Name       string
+	ExpectedID string
+}
 
 type HookSummary struct {
 	Attempted int
@@ -131,17 +133,7 @@ func (e loggedOutcomeError) Error() string       { return e.err.Error() }
 func (e loggedOutcomeError) Unwrap() error       { return e.err }
 func (e loggedOutcomeError) OutcomeLogged() bool { return true }
 
-func NewWorkflowWithOptions(opts WorkflowOptions) *Workflow {
-	getenv := opts.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-
-	runner := opts.HookRunner
-	if runner == nil {
-		runner = NewHookRunner(HookRunnerDeps{Now: nil, Getenv: nil})
-	}
-
+func NewWorkflow(opts WorkflowOptions) *Workflow {
 	source := opts.Source
 	if source == "" {
 		source = defaultHookSource
@@ -149,26 +141,20 @@ func NewWorkflowWithOptions(opts WorkflowOptions) *Workflow {
 
 	return &Workflow{
 		server:             opts.Server,
-		repo:               opts.Repository,
 		leaseRoot:          opts.LeaseRoot,
-		historyPath:        opts.HistoryPath,
+		history:            NewHistoryStore(opts.HistoryPath),
 		hooks:              opts.Hooks,
-		hookRunner:         runner,
-		getenv:             getenv,
+		hookRunner:         NewHookRunner(HookRunnerDeps{Now: nil, Getenv: nil}),
+		getenv:             os.Getenv,
 		streams:            opts.Streams,
 		source:             source,
 		deferSwitchHistory: opts.DeferSwitchHistory,
 	}
 }
 
-func (w *Workflow) SwitchHistoryIdentity(name string) (Identity, bool) {
+// SwitchHistoryIdentity reports false when the workflow keeps no switch history or name is empty.
+func (w *Workflow) SwitchHistoryIdentity(name string) (HistoryIdentity, bool) {
 	return w.localIdentity(name)
-}
-
-func (w *Workflow) SetRepository(repo *store.Repository) {
-	if w != nil {
-		w.repo = repo
-	}
 }
 
 func (w *Workflow) runHookBoundary(ctx context.Context, event HookEvent) (HookSummary, error) {
@@ -308,9 +294,9 @@ func lookupSessionError(err error) error {
 	return oops.In("session").Code("tmux_failed").With("operation", "find_session").Wrap(err)
 }
 
-func (w *Workflow) localIdentity(name string) (Identity, bool) {
-	if w.historyPath == "" || w.server == nil || name == "" {
-		return Identity{
+func (w *Workflow) localIdentity(name string) (HistoryIdentity, bool) {
+	if w.history.path == "" || w.server == nil || name == "" {
+		return HistoryIdentity{
 			Origin:           "",
 			ConnectionID:     "",
 			Socket:           "",
@@ -319,7 +305,7 @@ func (w *Workflow) localIdentity(name string) (Identity, bool) {
 		}, false
 	}
 
-	return Identity{
+	return HistoryIdentity{
 		Origin:           "local",
 		ConnectionID:     "",
 		Socket:           w.server.Endpoint().SocketPath,

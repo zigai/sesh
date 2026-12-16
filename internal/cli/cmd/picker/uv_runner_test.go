@@ -34,17 +34,19 @@ func (c uvStubServices) LoadCatalog(context.Context) (session.CatalogResult, err
 	}, nil
 }
 
-func (uvStubServices) TmuxIsInsideTmux() bool { return true }
+func (uvStubServices) FinishFirstLoad() {}
 
-func (uvStubServices) EnterSession(context.Context, session.Session) (tui.EnterOutcome, error) {
-	return tui.EnterOutcome{}, nil
+func (uvStubServices) InsideTmux() bool { return true }
+
+func (uvStubServices) PrepareEntry(context.Context, session.Session) (tui.Result, error) {
+	return tui.Result{Action: tui.NoAction}, nil
 }
 
-func (uvStubServices) GetWorkingDirectory() (string, error) { return "/tmp", nil }
+func (uvStubServices) WorkingDirectory() (string, error) { return "/tmp", nil }
 
-func (uvStubServices) UpdateModelState(context.Context, session.StateUpdate) error { return nil }
+func (uvStubServices) Update(context.Context, session.StateUpdate) error { return nil }
 
-func (uvStubServices) DeferAgentViews([]tui.AgentView) bool { return true }
+func (uvStubServices) RecordAgentViews([]tui.AgentView) func(context.Context) error { return nil }
 
 func (uvStubServices) Accepts(action.Location, action.ID) bool { return false }
 
@@ -52,7 +54,7 @@ func (uvStubServices) Dispatch(context.Context, action.Invocation) (any, error) 
 	return struct{}{}, nil
 }
 
-func (uvStubServices) TmuxActivatePane(
+func (uvStubServices) ActivatePane(
 	context.Context,
 	session.Session,
 	string,
@@ -60,7 +62,7 @@ func (uvStubServices) TmuxActivatePane(
 	return nil
 }
 
-func (uvStubServices) TmuxPaneLocations(
+func (uvStubServices) PaneLocations(
 	context.Context,
 ) ([]tui.PaneLocation, error) {
 	return nil, nil
@@ -127,13 +129,9 @@ func TestUVPopupRendersImmediatelyAndClosesQuicklyOnEscape(t *testing.T) {
 	}
 
 	model, err := tui.NewPopupModel(t.Context(), cfg, state, tui.Services{
-		Catalog:          stub,
-		Detector:         stub,
-		Enterer:          stub,
-		Actions:          stub,
-		Panes:            stub,
-		WorkingDirectory: stub,
-		State:            stub,
+		Sessions: stub,
+		History:  stub,
+		Actions:  stub,
 	})
 	if err != nil {
 		t.Fatal(err)

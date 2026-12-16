@@ -15,7 +15,6 @@ import (
 
 var (
 	errSelectedAgentPaneMissing = errors.New("selected agent has no live tmux pane")
-	errPaneServiceUnavailable   = errors.New("pane service unavailable")
 	errRemoteActionUnsupported  = errors.New("remote sessions are read-only in this build")
 )
 
@@ -24,53 +23,53 @@ func (m *Model) runLiveSessionAction(target session.Session) tea.Cmd {
 		return func() tea.Msg {
 			return sessionActionResultMsg{
 				operation:      tuiOperationEnterLiveSession,
-				deferred:       true,
-				attach:         false,
 				err:            nil,
 				sessionName:    target.Name,
 				target:         target,
-				switchSession:  target.Name,
-				switchPane:     "",
+				exit:           Result{Action: SwitchSession, Target: target},
 				quit:           true,
-				refresh:        false,
 				statePersisted: false,
 				agentView:      nil,
 			}
 		}
 	}
 
-	var agentView *agentViewStateUpdate
-	if target.ActivePaneID != "" {
-		agentView = &agentViewStateUpdate{
-			identity: target.SemanticIdentity(),
-			paneID:   target.ActivePaneID,
+	ctx := m.operationContext()
+	sessions := m.deps.Sessions
+
+	return func() tea.Msg {
+		if !m.lifecycle.BeginWorker() {
+			return nil
+		}
+		defer m.lifecycle.EndWorker()
+
+		exit, err := sessions.PrepareEntry(ctx, target)
+		if err != nil {
+			return sessionActionResultMsg{
+				operation: tuiOperationEnterLiveSession,
+				err: oops.In("tui").
+					With("operation", "enter_live_session", "action", "enter_live").
+					Wrap(err),
+				sessionName:    target.Name,
+				target:         target,
+				exit:           Result{Action: NoAction},
+				quit:           false,
+				statePersisted: false,
+				agentView:      nil,
+			}
+		}
+
+		return sessionActionResultMsg{
+			operation:      tuiOperationEnterLiveSession,
+			err:            nil,
+			sessionName:    target.Name,
+			target:         target,
+			exit:           exit,
+			quit:           true,
+			statePersisted: false,
+			agentView:      nil,
 		}
 	}
-
-	return m.sessionActionCommandWithAgentView(
-		tuiOperationEnterLiveSession,
-		target,
-		agentView,
-		func(ctx context.Context) (EnterOutcome, error) {
-			if m.deps.Enterer == nil {
-				return EnterOutcome{
-					SessionName: target.Name,
-					Action:      EnterCompleted,
-					Restored:    false,
-					Target:      target,
-				}, errEnterUnavailable
-			}
-
-			outcome, err := m.deps.Enterer.EnterSession(ctx, target)
-			if err != nil {
-				return outcome, oops.In("tui").
-					With("operation", "enter_live_session", "action", "enter_live").
-					Wrap(err)
-			}
-
-			return outcome, nil
-		},
-	)
 }
 
 func (m *Model) runAgentSessionAction(target session.Session, agent session.AgentSession) tea.Cmd {
@@ -80,15 +79,11 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 		return func() tea.Msg {
 			return sessionActionResultMsg{
 				operation:      tuiOperationActivateAgentPane,
-				deferred:       false,
-				attach:         false,
 				err:            errSelectedAgentPaneMissing,
 				sessionName:    sessionName,
 				target:         target,
-				switchSession:  "",
-				switchPane:     "",
+				exit:           Result{Action: NoAction},
 				quit:           false,
-				refresh:        false,
 				statePersisted: false,
 				agentView:      nil,
 			}
@@ -99,15 +94,11 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 		return func() tea.Msg {
 			return sessionActionResultMsg{
 				operation:      tuiOperationActivateAgentPane,
-				deferred:       true,
-				attach:         false,
 				err:            nil,
 				sessionName:    sessionName,
 				target:         target,
-				switchSession:  sessionName,
-				switchPane:     agent.PaneID,
+				exit:           Result{Action: SwitchSession, Target: target, PaneID: agent.PaneID},
 				quit:           true,
-				refresh:        false,
 				statePersisted: false,
 				agentView:      nil,
 			}
@@ -120,59 +111,34 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 		}
 		defer m.lifecycle.EndWorker()
 
-		if m.deps.Panes == nil {
-			return sessionActionResultMsg{
-				operation:      tuiOperationActivateAgentPane,
-				deferred:       false,
-				attach:         false,
-				err:            errPaneServiceUnavailable,
-				sessionName:    sessionName,
-				target:         target,
-				switchSession:  "",
-				switchPane:     "",
-				quit:           false,
-				refresh:        false,
-				statePersisted: false,
-				agentView:      nil,
-			}
-		}
-
-		if err := m.deps.Panes.TmuxActivatePane(
+		if err := m.deps.Sessions.ActivatePane(
 			m.operationContext(),
 			target,
 			agent.PaneID,
 		); err != nil {
 			return sessionActionResultMsg{
 				operation:      tuiOperationActivateAgentPane,
-				deferred:       false,
-				attach:         false,
 				err:            err,
 				sessionName:    sessionName,
 				target:         target,
-				switchSession:  "",
-				switchPane:     "",
+				exit:           Result{Action: NoAction},
 				quit:           false,
-				refresh:        false,
 				statePersisted: false,
 				agentView:      nil,
 			}
 		}
 
-		view := &agentViewStateUpdate{identity: target.SemanticIdentity(), paneID: agent.PaneID}
+		view := &agentViewStateUpdate{identity: target.HistoryIdentity(), paneID: agent.PaneID}
 		if err := m.persistSessionState(m.operationContext(), target, view); err != nil {
 			return sessionActionResultMsg{
 				operation: tuiOperationActivateAgentPane,
-				deferred:  false,
-				attach:    false,
 				err: oops.In("tui").
 					With("operation", "save_state", "action", "activate_agent_pane").
 					Wrap(err),
 				sessionName:    sessionName,
 				target:         target,
-				switchSession:  "",
-				switchPane:     "",
+				exit:           Result{Action: NoAction},
 				quit:           false,
-				refresh:        false,
 				statePersisted: false,
 				agentView:      nil,
 			}
@@ -180,105 +146,15 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 
 		return sessionActionResultMsg{
 			operation:      tuiOperationActivateAgentPane,
-			deferred:       false,
-			attach:         false,
 			err:            nil,
 			sessionName:    sessionName,
 			target:         target,
-			switchSession:  "",
-			switchPane:     "",
+			exit:           Result{Action: NoAction},
 			quit:           true,
-			refresh:        false,
 			statePersisted: true,
 			agentView:      view,
 		}
 	}
-}
-
-func (m *Model) sessionActionCommandWithAgentView(
-	operation tuiLogOperation,
-	target session.Session,
-	agentView *agentViewStateUpdate,
-	run func(context.Context) (EnterOutcome, error),
-) tea.Cmd {
-	ctx := m.operationContext()
-	popupMode := m.mode == modePopup
-
-	return func() tea.Msg {
-		if !m.lifecycle.BeginWorker() {
-			return nil
-		}
-		defer m.lifecycle.EndWorker()
-
-		outcome, err := run(ctx)
-		if err != nil {
-			return sessionActionResultMsg{
-				operation:      operation,
-				deferred:       false,
-				attach:         false,
-				err:            err,
-				sessionName:    target.Name,
-				target:         target,
-				switchSession:  "",
-				switchPane:     "",
-				quit:           false,
-				refresh:        false,
-				statePersisted: false,
-				agentView:      nil,
-			}
-		}
-
-		persisted := false
-
-		resolvedTarget := target
-		if outcome.Target.ID != "" {
-			resolvedTarget = outcome.Target
-		}
-
-		if outcome.SessionName != "" && outcome.Action == EnterCompleted {
-			if err := m.persistSessionState(ctx, resolvedTarget, agentView); err != nil {
-				return sessionActionResultMsg{
-					operation:      operation,
-					deferred:       false,
-					attach:         false,
-					err:            err,
-					sessionName:    target.Name,
-					target:         target,
-					switchSession:  "",
-					switchPane:     "",
-					quit:           false,
-					refresh:        false,
-					statePersisted: false,
-					agentView:      nil,
-				}
-			}
-
-			persisted = true
-		}
-
-		return sessionActionResultMsg{
-			operation:      operation,
-			deferred:       popupMode && outcome.Action == EnterNeedsSwitch,
-			attach:         outcome.Action == EnterNeedsAttach,
-			err:            nil,
-			sessionName:    outcome.SessionName,
-			target:         resolvedTarget,
-			switchSession:  enterSwitchSession(outcome),
-			switchPane:     "",
-			quit:           true,
-			refresh:        outcome.Restored,
-			statePersisted: persisted,
-			agentView:      agentView,
-		}
-	}
-}
-
-func enterSwitchSession(outcome EnterOutcome) string {
-	if outcome.Action == EnterNeedsSwitch {
-		return outcome.SessionName
-	}
-
-	return ""
 }
 
 func (m *Model) persistSessionState(
@@ -286,7 +162,7 @@ func (m *Model) persistSessionState(
 	target session.Session,
 	agentView *agentViewStateUpdate,
 ) error {
-	identity := target.SemanticIdentity()
+	identity := target.HistoryIdentity()
 
 	if err := m.saveState(ctx, func(current *session.State) {
 		current.RecordSwitch(identity)
@@ -312,7 +188,7 @@ func (m *Model) logSessionActionResult(msg sessionActionResultMsg) {
 		return
 	}
 
-	if msg.deferred {
+	if m.mode == modePopup && msg.exit.Action == SwitchSession {
 		switch msg.operation {
 		case tuiOperationEnterLiveSession, tuiOperationActivateAgentPane:
 			return
@@ -347,8 +223,11 @@ func (m *Model) logSessionActionResult(msg sessionActionResultMsg) {
 }
 
 func (m *Model) handleSessionActionResult(msg sessionActionResultMsg) (tea.Model, tea.Cmd) {
-	if msg.attach && msg.err == nil {
-		return m.deferTerminalAttach(msg.target)
+	if msg.exit.Action == AttachLocal && msg.err == nil {
+		m.result = msg.exit
+		m.clearStatus()
+
+		return m, tea.Quit
 	}
 
 	m.logSessionActionResult(msg)
@@ -362,24 +241,14 @@ func (m *Model) handleSessionActionResult(msg sessionActionResultMsg) (tea.Model
 	m.clearStatus()
 	m.recordPersistedSessionState(msg)
 
-	if msg.switchSession != "" {
-		m.deferredSwitch = msg.target
-		m.hasDeferredSwitch = true
-		m.switchAfterQuit = msg.switchSession
-		m.paneAfterQuit = msg.switchPane
-	} else {
-		m.deferredSwitch = emptySession()
-		m.hasDeferredSwitch = false
-		m.switchAfterQuit = ""
-		m.paneAfterQuit = ""
-	}
+	m.result = msg.exit
 
-	if msg.quit && (msg.switchSession != "" || msg.switchPane != "") {
+	if msg.quit && msg.exit.Action == SwitchSession {
 		return m, tea.Quit
 	}
 
-	if !m.finishSessionActionResult(msg) {
-		return m, nil
+	if msg.target.Origin == session.OriginBridge && msg.quit {
+		m.result = Result{Action: DetachOrigin}
 	}
 
 	if msg.quit {
@@ -394,35 +263,11 @@ func (m *Model) recordPersistedSessionState(msg sessionActionResultMsg) {
 		return
 	}
 
-	m.state.RecordSwitch(msg.target.SemanticIdentity())
+	m.state.RecordSwitch(msg.target.HistoryIdentity())
 
 	if msg.agentView != nil {
 		m.state.RecordAgentView(msg.agentView.identity, msg.agentView.paneID)
 	}
-}
-
-func (m *Model) deferTerminalAttach(target session.Session) (tea.Model, tea.Cmd) {
-	m.deferredAttach = target
-	m.hasDeferredAttach = true
-	m.clearStatus()
-
-	return m, tea.Quit
-}
-
-func (m *Model) finishSessionActionResult(msg sessionActionResultMsg) bool {
-	if msg.target.Origin == session.OriginBridge && msg.quit {
-		m.originDetachAfterQuit = true
-	}
-
-	if msg.refresh && !msg.quit {
-		if err := m.loadSessions(); err != nil {
-			m.setErrorStatusf("Failed to refresh sessions: %v", err)
-
-			return false
-		}
-	}
-
-	return true
 }
 
 func (m *Model) setErrorStatusf(format string, args ...any) {
@@ -518,14 +363,12 @@ func (m *Model) handleRemoteEnter(
 }
 
 func (m *Model) attachRemote(target session.Session, paneID string) func() (tea.Model, tea.Cmd) {
-	if m.deps.RemoteAttach == nil {
+	if m.deps.Remote == nil {
 		return m.rejectRemoteAction("Enter")
 	}
 
 	return func() (tea.Model, tea.Cmd) {
-		m.deferredRemoteAttach = target
-		m.remoteAttachPane = paneID
-		m.hasDeferredRemoteAttach = true
+		m.result = Result{Action: AttachRemote, Target: target, PaneID: paneID}
 
 		return m, tea.Quit
 	}

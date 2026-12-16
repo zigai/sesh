@@ -21,13 +21,21 @@ type ClosePaneOutcome struct {
 	Closed   bool
 }
 
+// RenameWindowRequest renames the window holding PaneID, which must belong to Session.
+type RenameWindowRequest struct {
+	Session Session
+	PaneID  string
+	Name    string
+}
+
 type RenameWindowOutcome struct {
 	WindowID     string
 	PreviousName string
 	Name         string
 }
 
-func (w *Workflow) ClosePaneTarget(
+// ClosePane refuses to close the last pane of an attached session unless force is set.
+func (w *Workflow) ClosePane(
 	ctx context.Context,
 	target Session,
 	paneID string,
@@ -113,12 +121,11 @@ func (w *Workflow) ClosePaneTarget(
 	return out, nil
 }
 
-func (w *Workflow) RenameWindowTarget(
+func (w *Workflow) RenameWindow(
 	ctx context.Context,
-	target Session,
-	paneID string,
-	name string,
+	req RenameWindowRequest,
 ) (RenameWindowOutcome, error) {
+	target, paneID, name := req.Session, req.PaneID, req.Name
 	out := RenameWindowOutcome{WindowID: "", PreviousName: "", Name: name}
 
 	if err := validateWindowName(name); err != nil {

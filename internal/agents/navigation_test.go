@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/zigai/aht/v2/pkg/aht"
+	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/agents"
 )
@@ -157,6 +158,33 @@ func (f *fakeController) SetHistory(_ context.Context, clientKey string, raw str
 	return nil
 }
 
+func (f *fakeController) UpdateHistories(
+	ctx context.Context,
+	toggleKey string, historyKey string,
+	update func(toggle string, history string) (string, string, error),
+) error {
+	toggle, err := f.History(ctx, toggleKey)
+	if err != nil {
+		return err
+	}
+
+	history, err := f.History(ctx, historyKey)
+	if err != nil {
+		return err
+	}
+
+	nextToggle, nextHistory, err := update(toggle, history)
+	if err != nil {
+		return err
+	}
+
+	if err := f.SetHistory(ctx, toggleKey, nextToggle); err != nil {
+		return err
+	}
+
+	return f.SetHistory(ctx, historyKey, nextHistory)
+}
+
 func (f *fakeController) Lock(_ context.Context, _ string) error {
 	f.lockCalls++
 	return f.lockErr
@@ -201,15 +229,7 @@ func newFakeNavigator(
 		controller.current.ServerPID = 4242
 	}
 
-	navigator, err := agents.NewNavigator(agents.NavigatorOptions{
-		Controller: controller,
-		Source:     fakeSource{sessions: sessions},
-	})
-	if err != nil {
-		t.Fatalf("NewNavigator failed: %v", err)
-	}
-
-	return navigator
+	return agents.NewNavigatorWithController(controller, fakeSource{sessions: sessions})
 }
 
 func navigationPanes() []agents.PaneLocation {
@@ -1146,15 +1166,12 @@ func TestNextIdleConcurrentMutationPreservesHistory(t *testing.T) {
 		},
 	}
 
-	mutatingNav, err := agents.NewNavigator(agents.NavigatorOptions{
-		Controller: failingController,
-		Source:     fakeSource{sessions: []aht.Session{attentionSession(aht.ActivityIdle, "%1")}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mutatingNav := agents.NewNavigatorWithController(
+		failingController,
+		fakeSource{sessions: []aht.Session{attentionSession(aht.ActivityIdle, "%1")}},
+	)
 
-	_, err = mutatingNav.NextIdle(ctx, agents.NavigationGlobal)
+	_, err := mutatingNav.NextIdle(ctx, agents.NavigationGlobal)
 	if !errors.Is(err, errFakeActivation) {
 		t.Fatalf("error = %v, want errFakeActivation", err)
 	}
@@ -1327,5 +1344,202 @@ func TestNavigationIsolatesHistoryByClientKey(t *testing.T) {
 	histBAfter := decodeHistory(t, controller.historyMap["client-b"])
 	if !reflect.DeepEqual(histBAfter, []string{"%1"}) {
 		t.Fatalf("client B history changed after client A Back: %v", histBAfter)
+	}
+}
+
+var errFakeLockHeld = errors.New("PRIVATE_LOCK_HELD")
+
+type exclusiveLockController struct {
+	*fakeController
+
+	held bool
+}
+
+func (c *exclusiveLockController) Lock(ctx context.Context, channel string) error {
+	if c.held {
+		return errFakeLockHeld
+	}
+
+	if err := c.fakeController.Lock(ctx, channel); err != nil {
+		return err
+	}
+
+	c.held = true
+
+	return nil
+}
+
+func (c *exclusiveLockController) Unlock(ctx context.Context, channel string) error {
+	c.held = false
+
+	return c.fakeController.Unlock(ctx, channel)
+}
+
+func confirmedPane(pane agents.PaneLocation) *gotmux.PaneInfo {
+	return &gotmux.PaneInfo{
+		ID:          gotmux.PaneID(pane.PaneID),
+		WindowID:    gotmux.WindowID(pane.WindowID),
+		SessionID:   gotmux.PresentValue(gotmux.SessionID(pane.SessionID)),
+		SessionName: gotmux.PresentValue(pane.SessionName),
+		PID:         pane.PanePID,
+	}
+}
+
+func TestPendingFocusWithoutPaneTakesNoLock(t *testing.T) {
+	t.Parallel()
+
+	panes := navigationPanes()
+	controller := &fakeController{current: paneContext(panes[0], "client"), panes: panes}
+	focus := agents.BeginFocusWithController(
+		t.Context(),
+		controller,
+		fakeSource{},
+		agents.FocusTarget{},
+	)
+
+	if err := focus.Record(t.Context(), agents.ConfirmedFocus{}); err != nil {
+		t.Fatalf("Record() = %v, want nil", err)
+	}
+
+	if err := focus.Cancel(t.Context()); err != nil {
+		t.Fatalf("Cancel() = %v, want nil", err)
+	}
+
+	if controller.lockCalls != 0 || controller.unlockCalls != 0 ||
+		len(controller.historyWrites) != 0 {
+		t.Fatalf("pane-less focus touched navigation state: %+v", controller)
+	}
+}
+
+func TestPendingFocusRecordsConfirmedChangeOnceAndReleases(t *testing.T) {
+	t.Parallel()
+
+	panes := navigationPanes()
+	controller := &fakeController{current: paneContext(panes[0], "client"), panes: panes}
+	focus := agents.BeginFocusWithController(
+		t.Context(),
+		controller,
+		fakeSource{},
+		agents.FocusTarget{PaneID: panes[2].PaneID, SessionID: panes[2].SessionID},
+	)
+
+	change := agents.ConfirmedFocus{
+		ClientName: "client",
+		ServerPID:  4242,
+		Target:     confirmedPane(panes[2]),
+		Previous:   confirmedPane(panes[0]),
+	}
+	if err := focus.Record(t.Context(), change); err != nil {
+		t.Fatalf("Record() = %v, want nil", err)
+	}
+
+	if err := focus.Record(t.Context(), change); err != nil {
+		t.Fatalf("second Record() = %v, want nil", err)
+	}
+
+	if err := focus.Cancel(t.Context()); err != nil {
+		t.Fatalf("Cancel() after Record = %v, want nil", err)
+	}
+
+	if len(controller.historyWrites) != 1 || len(controller.toggleWrites) != 1 {
+		t.Fatalf(
+			"history writes = %d, toggle writes = %d, want one each",
+			len(controller.historyWrites),
+			len(controller.toggleWrites),
+		)
+	}
+
+	if controller.lockCalls != 1 || controller.unlockCalls != 1 || len(controller.activated) != 0 {
+		t.Fatalf("lock = %d, unlock = %d, activated = %v, want one lock cycle and no activation",
+			controller.lockCalls, controller.unlockCalls, controller.activated)
+	}
+}
+
+func TestPendingFocusReleasesLockBeforeFallbackFocus(t *testing.T) {
+	t.Parallel()
+
+	panes := navigationPanes()
+	controller := &exclusiveLockController{
+		fakeController: &fakeController{current: paneContext(panes[0], "client"), panes: panes},
+	}
+	focus := agents.BeginFocusWithController(
+		t.Context(),
+		controller,
+		fakeSource{},
+		agents.FocusTarget{
+			PaneID:      panes[1].PaneID,
+			SessionID:   panes[1].SessionID,
+			SessionName: panes[1].SessionName,
+		},
+	)
+
+	if err := focus.Record(t.Context(), agents.ConfirmedFocus{
+		ClientName: "client",
+		ServerPID:  4242,
+		Target:     confirmedPane(panes[1]),
+		Previous:   nil,
+	}); err != nil {
+		t.Fatalf("Record() without a previous pane = %v, want nil", err)
+	}
+
+	activated := controller.activated
+	if len(activated) != 1 || activated[0].PaneID != panes[1].PaneID || controller.held {
+		t.Fatalf("activated = %v, lock held = %v, want the pane focused and the lock free",
+			activated, controller.held)
+	}
+}
+
+func TestPendingFocusReportsMissingTargetAndLockFailures(t *testing.T) {
+	t.Parallel()
+
+	panes := navigationPanes()
+	focusTarget := agents.FocusTarget{PaneID: panes[2].PaneID, SessionID: panes[2].SessionID}
+	missing := agents.ConfirmedFocus{ClientName: "client", ServerPID: 4242}
+
+	held := &fakeController{current: paneContext(panes[0], "client"), panes: panes}
+	if err := agents.BeginFocusWithController(t.Context(), held, fakeSource{}, focusTarget).
+		Record(t.Context(), missing); !errors.Is(err, agents.ErrPaneNotLive) {
+		t.Fatalf("Record() without a live target = %v, want ErrPaneNotLive", err)
+	}
+
+	if held.unlockCalls != 1 {
+		t.Fatalf(
+			"unlock calls = %d, want the lock released after a missing target",
+			held.unlockCalls,
+		)
+	}
+
+	unlocked := &fakeController{
+		current: paneContext(panes[0], "client"),
+		panes:   panes,
+		lockErr: errFakeActivation,
+	}
+
+	err := agents.BeginFocusWithController(t.Context(), unlocked, fakeSource{}, focusTarget).
+		Record(t.Context(), missing)
+	if !errors.Is(err, errFakeActivation) || !errors.Is(err, agents.ErrPaneNotLive) {
+		t.Fatalf("Record() without the lock = %v, want the lock and pane failures", err)
+	}
+
+	if err := agents.BeginFocusWithController(t.Context(), unlocked, fakeSource{}, focusTarget).
+		Cancel(t.Context()); !errors.Is(err, errFakeActivation) {
+		t.Fatalf("Cancel() without the lock = %v, want the lock failure", err)
+	}
+
+	if unlocked.unlockCalls != 0 {
+		t.Fatalf(
+			"unlock calls = %d, want none for a lock that was never taken",
+			unlocked.unlockCalls,
+		)
+	}
+
+	stuck := &fakeController{
+		current:   paneContext(panes[0], "client"),
+		panes:     panes,
+		unlockErr: errFakeRollback,
+	}
+	if err := agents.BeginFocusWithController(t.Context(), stuck, fakeSource{}, focusTarget).
+		Cancel(t.Context()); !errors.Is(err, errFakeRollback) {
+		t.Fatalf("Cancel() = %v, want the unlock failure", err)
 	}
 }

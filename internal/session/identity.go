@@ -7,7 +7,11 @@ import (
 
 var ErrInvalidIdentity = errors.New("invalid session identity")
 
-type Identity struct {
+// HistoryIdentity names a session in switch, remote switch and agent view history. Entries match
+// only when every field is equal, so a session on another tmux socket, in another snapshot
+// repository or behind another connection keeps separate history, while a live session keeps its
+// history across tmux server restarts.
+type HistoryIdentity struct {
 	Origin           string `json:"origin"`
 	ConnectionID     string `json:"connectionId"`
 	Socket           string `json:"socket"`
@@ -15,19 +19,20 @@ type Identity struct {
 	Name             string `json:"name"`
 }
 
-// KeyIdentity drops the tmux socket and snapshot repository, which differ between the live and
-// saved forms of one session.
-func (i Identity) KeyIdentity() Identity {
-	return Identity{
-		Origin:           i.Origin,
-		ConnectionID:     i.ConnectionID,
-		Socket:           "",
-		RepositorySource: "",
-		Name:             i.Name,
-	}
+// ShortcutIdentity names a session for its picker shortcut key. It leaves out the tmux socket and
+// snapshot repository, which differ between the live and saved forms of one session, so a key
+// follows a session between them.
+type ShortcutIdentity struct {
+	Origin       string
+	ConnectionID string
+	Name         string
 }
 
-func (i Identity) Validate() error {
+func (i HistoryIdentity) ShortcutIdentity() ShortcutIdentity {
+	return ShortcutIdentity{Origin: i.Origin, ConnectionID: i.ConnectionID, Name: i.Name}
+}
+
+func (i HistoryIdentity) Validate() error {
 	if i.Name == "" {
 		return ErrInvalidIdentity
 	}
@@ -37,6 +42,17 @@ func (i Identity) Validate() error {
 		!utf8.ValidString(i.ConnectionID) ||
 		!utf8.ValidString(i.Socket) ||
 		!utf8.ValidString(i.RepositorySource) {
+		return ErrInvalidIdentity
+	}
+
+	return nil
+}
+
+func validateShortcutIdentity(identity ShortcutIdentity) error {
+	if identity.Name == "" ||
+		!utf8.ValidString(identity.Name) ||
+		!utf8.ValidString(identity.Origin) ||
+		!utf8.ValidString(identity.ConnectionID) {
 		return ErrInvalidIdentity
 	}
 

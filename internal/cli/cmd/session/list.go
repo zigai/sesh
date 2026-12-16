@@ -37,7 +37,7 @@ func LoadHistoryState(cmd *cobra.Command) (*session.State, error) {
 		return nil, err
 	}
 
-	st, err := session.LoadState(workspace.History)
+	st, err := session.NewHistoryStore(workspace.History).Load()
 	if err != nil {
 		return nil, oops.In("cli").With("operation", "load_state").Wrap(err)
 	}

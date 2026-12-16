@@ -37,13 +37,18 @@ import (
 
 var errPickerTargetChanged = errors.New("selected session changed since it was observed")
 
+// RemoteServices are the remote-access parts a RemoteFactory builds from config. A part is nil
+// when its feature is disabled.
 type RemoteServices struct {
-	Catalog      tui.RemoteCatalogSource
-	Watcher      tui.RemoteCatalogWatcher
-	Peer         action.Dispatcher
-	Attach       tui.RemoteAttacher
-	OriginBridge tui.OriginBridgeService
-	Origin       action.Dispatcher
+	// Remote serves sessions on remote hosts; it is set with Peer when remote access is enabled.
+	Remote tui.RemoteService
+	// Peer runs actions on remote hosts.
+	Peer action.Dispatcher
+	// OriginBridge lists the origin host's sessions; it is set with Origin when the reverse
+	// bridge is enabled, independently of remote access.
+	OriginBridge tui.OriginService
+	// Origin runs actions on the origin host.
+	Origin action.Dispatcher
 }
 
 type RemoteFactory func(context.Context, *config.Config, string) (RemoteServices, error)
@@ -90,7 +95,7 @@ type unreadableSnapshots struct {
 
 type invokingOriginBridge struct {
 	parent *services
-	inner  tui.OriginBridgeService
+	inner  tui.OriginService
 }
 
 type invokingOriginDispatcher struct {
@@ -115,16 +120,14 @@ func (s *services) Close() error {
 	return nil
 }
 
-func (s *services) FinishInitialLoad() {
+func (s *services) FinishFirstLoad() {
 	if s.initialReads != nil {
 		s.initialReads.release()
 	}
 }
 
-func (bridge invokingOriginBridge) LoadOriginSessions(
-	ctx context.Context,
-) (string, []session.Session, error) {
-	return bridge.inner.LoadOriginSessions(bridge.parent.withInvokingClient(ctx))
+func (bridge invokingOriginBridge) LoadSessions(ctx context.Context) ([]session.Session, error) {
+	return bridge.inner.LoadSessions(bridge.parent.withInvokingClient(ctx))
 }
 
 func (dispatcher invokingOriginDispatcher) Accepts(at action.Location, id action.ID) bool {
@@ -140,24 +143,15 @@ func (dispatcher invokingOriginDispatcher) Dispatch(
 
 func (s *services) TUIServices() tui.Services {
 	return tui.Services{
-		Catalog:          s,
-		Detector:         s,
-		Enterer:          s,
-		Actions:          s.actions,
-		Panes:            s,
-		Agents:           s,
-		Tasks:            s,
-		Work:             s,
-		Inbox:            s,
-		Evidence:         s,
-		AgentWatcher:     s,
-		Remote:           s.remote.Catalog,
-		RemoteWatcher:    s.remote.Watcher,
-		RemoteAttach:     s.remote.Attach,
-		RemoteOpen:       s,
-		OriginBridge:     s.originBridge(),
-		WorkingDirectory: s,
-		State:            s,
+		Sessions: s,
+		History:  s,
+		Actions:  s.actions,
+		Agents:   s,
+		Tasks:    s,
+		Work:     s,
+		Inbox:    s,
+		Remote:   s.remote.Remote,
+		Origin:   s.originBridge(),
 	}
 }
 
@@ -291,26 +285,6 @@ func (s *services) LastReport(ctx context.Context, agent session.AgentSession) (
 	return message.Text, nil
 }
 
-func (s *services) OpenRemote(ctx context.Context, connectionID string, target string) error {
-	connection, ok := s.remoteConnection(connectionID)
-	if !ok {
-		return oops.In("cli").
-			With("operation", "open_remote_evidence").
-			With("connection_id", connectionID).
-			Wrap(remotepkg.ErrConnectionChanged)
-	}
-
-	if err := remotepkg.OpenRemoteTarget(ctx, connection.Host, remotepkg.OpenTarget{
-		Target: target,
-		Line:   0,
-		Column: 0,
-	}); err != nil {
-		return oops.In("cli").With("operation", "open_remote_evidence").Wrap(err)
-	}
-
-	return nil
-}
-
 func (s *services) SyncTasks(ctx context.Context, titles map[string]string) (bool, error) {
 	changed, err := s.local.SyncTasks(ctx, titles)
 	if err != nil {
@@ -350,25 +324,23 @@ func (u unreadableSnapshots) ReadListing(context.Context, string) (store.Listing
 	return store.Listing{}, u.err
 }
 
-func (s *services) TmuxIsInsideTmux() bool {
+func (s *services) InsideTmux() bool {
 	return s.popupChild || strings.TrimSpace(s.tmuxVars.TMUX) != ""
 }
 
-func (s *services) EnterSession(
-	ctx context.Context,
-	target session.Session,
-) (tui.EnterOutcome, error) {
+func (s *services) PrepareEntry(ctx context.Context, target session.Session) (tui.Result, error) {
 	if err := revalidatePickerLiveTarget(ctx, s.server, target); err != nil {
-		return enterOutcome(target.Name, tui.EnterCompleted, false), err
+		return tui.Result{Action: tui.NoAction}, err
 	}
 
-	outcome := enterOutcome(target.Name, deferredEnterAction(s.TmuxIsInsideTmux()), false)
-	outcome.Target = clonePickerTarget(target)
+	if s.InsideTmux() {
+		return tui.Result{Action: tui.SwitchSession, Target: clonePickerTarget(target)}, nil
+	}
 
-	return outcome, nil
+	return tui.Result{Action: tui.AttachLocal, Target: clonePickerTarget(target)}, nil
 }
 
-func (s *services) TmuxActivatePane(
+func (s *services) ActivatePane(
 	ctx context.Context,
 	target session.Session,
 	paneID string,
@@ -376,7 +348,7 @@ func (s *services) TmuxActivatePane(
 	return s.activatePane(ctx, target, paneID, "")
 }
 
-func (s *services) TmuxPaneLocations(ctx context.Context) ([]tui.PaneLocation, error) {
+func (s *services) PaneLocations(ctx context.Context) ([]tui.PaneLocation, error) {
 	value, err, _ := s.panes.Do("panes", func() (any, error) {
 		return s.observePaneLocations(ctx)
 	})
@@ -389,7 +361,7 @@ func (s *services) TmuxPaneLocations(ctx context.Context) ([]tui.PaneLocation, e
 	return locations, nil
 }
 
-func (s *services) LoadAgentSummaries(ctx context.Context) (tui.AgentSnapshot, error) {
+func (s *services) LoadSummaries(ctx context.Context) (tui.AgentSnapshot, error) {
 	var (
 		observed []agents.AgentSession
 		listed   time.Duration
@@ -432,7 +404,7 @@ func (s *services) LoadAgentSummaries(ctx context.Context) (tui.AgentSnapshot, e
 	return snapshot, nil
 }
 
-func (s *services) WatchAgentSummaries(
+func (s *services) WatchSummaries(
 	ctx context.Context,
 	publish func(revision uint64, snapshot tui.AgentSnapshot, err error) error,
 ) error {
@@ -472,7 +444,7 @@ func (s *services) WatchAgentSummaries(
 	return nil
 }
 
-func (s *services) GetWorkingDirectory() (string, error) {
+func (s *services) WorkingDirectory() (string, error) {
 	if s.workingDir != "" {
 		return s.workingDir, nil
 	}
@@ -485,8 +457,8 @@ func (s *services) GetWorkingDirectory() (string, error) {
 	return directory, nil
 }
 
-func (s *services) UpdateModelState(ctx context.Context, update session.StateUpdate) error {
-	_, err := session.UpdateState(ctx, s.workspace.History, update)
+func (s *services) Update(ctx context.Context, update session.StateUpdate) error {
+	_, err := session.NewHistoryStore(s.workspace.History).Update(ctx, update)
 	if err != nil {
 		return oops.In("cli").With("operation", "update_picker_state").Wrap(err)
 	}
@@ -494,9 +466,15 @@ func (s *services) UpdateModelState(ctx context.Context, update session.StateUpd
 	return nil
 }
 
-func (s *services) DeferAgentViews(views []tui.AgentView) bool {
+func (s *services) RecordAgentViews(views []tui.AgentView) func(context.Context) error {
 	if !s.popupChild {
-		return false
+		return func(ctx context.Context) error {
+			return s.Update(ctx, func(current *session.State) {
+				for _, view := range views {
+					current.RecordAgentView(view.Session, view.PaneID)
+				}
+			})
+		}
 	}
 
 	// The invoking process records these with its switch, so the popup never waits on a history
@@ -519,7 +497,7 @@ func (s *services) DeferAgentViews(views []tui.AgentView) bool {
 		s.deferredViews = slices.Delete(s.deferredViews, 0, excess)
 	}
 
-	return true
+	return nil
 }
 
 func newServices(
@@ -581,25 +559,6 @@ func newServices(
 	svc.bindOriginActions()
 
 	return svc, nil
-}
-
-func enterOutcome(name string, enterAction tui.EnterAction, restored bool) tui.EnterOutcome {
-	var target session.Session
-
-	return tui.EnterOutcome{
-		SessionName: name,
-		Action:      enterAction,
-		Restored:    restored,
-		Target:      target,
-	}
-}
-
-func deferredEnterAction(insideTmux bool) tui.EnterAction {
-	if insideTmux {
-		return tui.EnterNeedsSwitch
-	}
-
-	return tui.EnterNeedsAttach
 }
 
 func revalidatePickerLiveTarget(
@@ -877,12 +836,11 @@ func (s *services) listCatalog(
 		GenerationID:     "",
 		CurrentPane:      s.currentPane,
 		CurrentSessionID: s.currentSessionID,
-		LiveRead:         nil,
-		LiveReadFunc:     nil,
+		Prefetch:         nil,
 	}
 
 	if s.initialReads != nil {
-		opts.LiveReadFunc = s.initialReads.tmuxSnapshot
+		opts.Prefetch = s.initialReads.tmuxSnapshot
 	}
 
 	result, err := session.ListCatalog(ctx, opts)
@@ -912,11 +870,9 @@ func (s *services) activatePane(
 	}
 
 	navigator, err := agents.NewNavigator(agents.NavigatorOptions{
-		Server:     s.server,
-		StatePath:  "",
-		Target:     current,
-		Controller: nil,
-		Source:     s.agentStore,
+		Server: s.server,
+		Target: current,
+		Source: s.agentStore,
 	})
 	if err != nil {
 		return oops.In("cli").With("operation", "construct_picker_navigator").Wrap(err)
@@ -1013,7 +969,7 @@ func (s *services) agentSnapshot(
 			defer cancel()
 
 			started := time.Now()
-			panes, panesErr = s.TmuxPaneLocations(paneCtx)
+			panes, panesErr = s.PaneLocations(paneCtx)
 			timing.Panes = time.Since(started)
 		})
 	}
@@ -1141,13 +1097,7 @@ func (s *services) performPopupSwitch(
 		return gotmux.ClientInfo{}, false, closeErr, enterErr
 	}
 
-	var (
-		navLock    *agents.NavigationLock
-		navLockErr error
-	)
-	if paneID != "" {
-		navLock, navLockErr = s.acquireAgentNavigationLock(ctx, clientName)
-	}
+	focus := s.beginPickerFocus(ctx, clientName, target, paneID)
 
 	res, err := s.workflow.SwitchPopupClient(ctx, session.PopupSwitchRequest{
 		Target:          target,
@@ -1164,7 +1114,7 @@ func (s *services) performPopupSwitch(
 	haveClient := res.Client.Name != ""
 
 	if err != nil {
-		releaseErr := navLock.Release(ctx)
+		cancelErr := cancelPickerFocus(ctx, focus)
 		switchErr := oops.In("cli").With("operation", "switch_picker_session").Wrap(err)
 
 		switchedName := ""
@@ -1174,8 +1124,7 @@ func (s *services) performPopupSwitch(
 
 		return res.Client, haveClient, closeErr, errors.Join(
 			switchErr,
-			navLockErr,
-			releaseErr,
+			cancelErr,
 			s.recordPickerState(ctx, switchedName, views, heights),
 		)
 	}
@@ -1186,15 +1135,10 @@ func (s *services) performPopupSwitch(
 	}
 
 	if viewPaneID != "" {
-		views = append(views, tui.AgentView{Session: target.SemanticIdentity(), PaneID: viewPaneID})
+		views = append(views, tui.AgentView{Session: target.HistoryIdentity(), PaneID: viewPaneID})
 	}
 
-	var focusErr error
-	if paneID != "" {
-		focusErr = s.recordFocusedAgentPaneLocked(ctx, navLock, navLockErr, target, paneID, res)
-	} else {
-		focusErr = errors.Join(navLockErr, navLock.Release(ctx))
-	}
+	focusErr := recordPickerFocus(ctx, focus, res)
 
 	// History fsyncs once, after the popup is closed and the target session/pane is focused.
 	return res.Client, haveClient, closeErr, errors.Join(
@@ -1203,109 +1147,48 @@ func (s *services) performPopupSwitch(
 	)
 }
 
-func (s *services) acquireAgentNavigationLock(
+func (s *services) beginPickerFocus(
 	ctx context.Context,
 	clientName string,
-) (*agents.NavigationLock, error) {
-	navigator, err := s.newPickerNavigator(clientName)
-	if err != nil {
-		return nil, err
-	}
-
-	lock, err := navigator.AcquireNavigationLock(ctx)
-	if err != nil {
-		return nil, oops.In("cli").With("operation", "focus_picker_pane").Wrap(err)
-	}
-
-	return lock, nil
-}
-
-func (s *services) newPickerNavigator(clientName string) (*agents.Navigator, error) {
-	navigator, err := agents.NewNavigator(agents.NavigatorOptions{
-		Server:    s.server,
-		StatePath: "",
-		Target: agents.CurrentTarget{
-			PaneID:    "",
-			Client:    clientName,
-			SessionID: "",
-			Session:   "",
-		},
-		Controller: nil,
-		Source:     s.agentStore,
-	})
-	if err != nil {
-		return nil, oops.In("cli").With("operation", "construct_picker_navigator").Wrap(err)
-	}
-
-	return navigator, nil
-}
-
-func (s *services) recordFocusedAgentPaneLocked(
-	ctx context.Context,
-	navLock *agents.NavigationLock,
-	navLockErr error,
 	target session.Session,
 	paneID string,
+) *agents.PendingFocus {
+	return agents.BeginFocus(
+		ctx,
+		agents.NavigatorOptions{
+			Server: s.server,
+			Target: agents.CurrentTarget{
+				PaneID:    "",
+				Client:    clientName,
+				SessionID: "",
+				Session:   "",
+			},
+			Source: s.agentStore,
+		},
+		agents.FocusTarget{PaneID: paneID, SessionID: target.ID, SessionName: target.Name},
+	)
+}
+
+func recordPickerFocus(
+	ctx context.Context,
+	focus *agents.PendingFocus,
 	res session.PopupSwitchResult,
-) (retErr error) {
-	defer func() {
-		if navLock != nil {
-			retErr = errors.Join(retErr, navLock.Release(ctx))
-		}
-	}()
-
-	if res.TargetPane == nil {
-		return errors.Join(
-			navLockErr,
-			oops.In("cli").With("operation", "focus_picker_pane").Wrap(agents.ErrPaneNotLive),
-		)
+) error {
+	if err := focus.Record(ctx, agents.ConfirmedFocus{
+		ClientName: res.Outcome.Client,
+		ClientTTY:  res.Client.TTY,
+		ServerPID:  res.ServerPID,
+		Target:     res.TargetPane,
+		Previous:   res.PreviousPane,
+	}); err != nil {
+		return oops.In("cli").With("operation", "focus_picker_pane").Wrap(err)
 	}
 
-	if navLock == nil {
-		if navLockErr != nil {
-			return navLockErr
-		}
+	return nil
+}
 
-		return nil
-	}
-
-	targetLoc := agents.PaneLocationFromInfo(*res.TargetPane)
-
-	if res.PreviousPane == nil {
-		if releaseErr := navLock.Release(ctx); releaseErr != nil {
-			return releaseErr
-		}
-
-		navigator, err := s.newPickerNavigator(res.Outcome.Client)
-		if err != nil {
-			return err
-		}
-
-		_, focusErr := navigator.Focus(
-			ctx,
-			agents.FocusTarget{PaneID: paneID, SessionID: target.ID, SessionName: target.Name},
-		)
-		if focusErr != nil {
-			return oops.In("cli").With("operation", "focus_picker_pane").Wrap(focusErr)
-		}
-
-		return nil
-	}
-
-	prevLoc := agents.PaneLocationFromInfo(*res.PreviousPane)
-	currentCtx := agents.CurrentContext{
-		ServerSocket: prevLoc.ServerSocket,
-		ClientName:   res.Outcome.Client,
-		ClientTTY:    res.Client.TTY,
-		SessionID:    prevLoc.SessionID,
-		SessionName:  prevLoc.SessionName,
-		WindowID:     prevLoc.WindowID,
-		PaneID:       prevLoc.PaneID,
-		PanePID:      prevLoc.PanePID,
-		ServerPID:    res.ServerPID,
-	}
-
-	if err := navLock.RecordFocusedAgent(ctx, currentCtx, targetLoc); err != nil {
+func cancelPickerFocus(ctx context.Context, focus *agents.PendingFocus) error {
+	if err := focus.Cancel(ctx); err != nil {
 		return oops.In("cli").With("operation", "focus_picker_pane").Wrap(err)
 	}
 
@@ -1323,7 +1206,7 @@ func (s *services) recordPickerState(
 		return nil
 	}
 
-	_, err := session.UpdateState(ctx, s.workspace.History, func(st *session.State) {
+	_, err := session.NewHistoryStore(s.workspace.History).Update(ctx, func(st *session.State) {
 		if recordSwitch {
 			st.RecordSwitch(identity)
 		}
@@ -1352,20 +1235,16 @@ func (s *services) performSwitchValidated(
 	paneID string, clientName string, originSessionID string,
 	views []tui.AgentView,
 ) error {
-	var outcome session.EnterOutcome
-
-	var err error
+	req := session.SwitchRequest{Name: target.Name, Target: nil, Client: nil}
 	if clientName != "" && originSessionID != "" {
-		outcome, err = s.workflow.SwitchSessionOutcomeForClientTarget(
-			ctx,
-			target,
-			clientName,
-			originSessionID,
-		)
-	} else {
-		outcome, err = s.workflow.SwitchSessionOutcome(ctx, target.Name)
+		req = session.SwitchRequest{
+			Name:   "",
+			Target: &target,
+			Client: &session.InvokingClient{Name: clientName, OriginSessionID: originSessionID},
+		}
 	}
 
+	outcome, err := s.workflow.Switch(ctx, req)
 	if err != nil {
 		switchErr := oops.In("cli").With("operation", "switch_picker_session").Wrap(err)
 
@@ -1378,7 +1257,7 @@ func (s *services) performSwitchValidated(
 	}
 
 	if viewPaneID != "" {
-		views = append(views, tui.AgentView{Session: target.SemanticIdentity(), PaneID: viewPaneID})
+		views = append(views, tui.AgentView{Session: target.HistoryIdentity(), PaneID: viewPaneID})
 	}
 
 	var activateErr error
@@ -1400,7 +1279,7 @@ func (s *services) recordPickerHistory(
 		return nil
 	}
 
-	_, err := session.UpdateState(ctx, s.workspace.History, func(st *session.State) {
+	_, err := session.NewHistoryStore(s.workspace.History).Update(ctx, func(st *session.State) {
 		if recordSwitch {
 			st.RecordSwitch(identity)
 		}
@@ -1437,14 +1316,14 @@ func (s *services) performDeferredAttach(ctx context.Context, target session.Ses
 		return err
 	}
 
-	_, err := s.workflow.AttachSession(ctx, target.Name)
+	_, err := s.workflow.Attach(ctx, target.Name)
 	if err != nil {
 		return oops.In("cli").With("operation", "attach_picker_session").Wrap(err)
 	}
 
 	if target.ActivePaneID != "" && s.workspace.History != "" {
-		_, err := session.UpdateState(ctx, s.workspace.History, func(st *session.State) {
-			st.RecordAgentView(target.SemanticIdentity(), target.ActivePaneID)
+		_, err := session.NewHistoryStore(s.workspace.History).Update(ctx, func(st *session.State) {
+			st.RecordAgentView(target.HistoryIdentity(), target.ActivePaneID)
 		})
 		if err != nil {
 			zerolog.Ctx(ctx).Warn().Str("component", "agents").Str("operation", "record_view").
@@ -1462,7 +1341,7 @@ func (s *services) recordPopupHeights(ctx context.Context, heights []session.Pop
 		return
 	}
 
-	_, err := session.UpdateState(ctx, s.workspace.History, func(st *session.State) {
+	_, err := session.NewHistoryStore(s.workspace.History).Update(ctx, func(st *session.State) {
 		for _, fit := range heights {
 			st.SetPopupHeight(fit.Mode, fit.Height)
 		}
@@ -1492,7 +1371,7 @@ func (s *services) withInvokingClient(ctx context.Context) context.Context {
 	return WithInvokingClient(ctx, s.clientName, s.tmuxVars)
 }
 
-func (s *services) originBridge() tui.OriginBridgeService {
+func (s *services) originBridge() tui.OriginService {
 	if s.remote.OriginBridge == nil {
 		return nil
 	}

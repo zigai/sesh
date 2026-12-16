@@ -272,7 +272,7 @@ func runSessionNew(cmd *cobra.Command, args []string) error {
 	}
 
 	outcome, enterErr := runtime.Local.Workflow().
-		EnterOrCreateSession(clibase.CommandContext(cmd), name, dir)
+		EnterOrCreate(clibase.CommandContext(cmd), name, dir)
 	if err := errors.Join(enterErr, runtime.Close()); err != nil {
 		return err
 	}

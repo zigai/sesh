@@ -27,36 +27,35 @@ import (
 const historyTestSessionName = "dev"
 
 func TestLoadRejectsEmptyPath(t *testing.T) {
-	if _, err := LoadState(""); !errors.Is(err, ErrEmptyStatePath) {
-		t.Fatalf("LoadState(\"\") error = %v, want ErrEmptyStatePath", err)
+	if _, err := NewHistoryStore("").Load(); !errors.Is(err, ErrEmptyStatePath) {
+		t.Fatalf("Load(\"\") error = %v, want ErrEmptyStatePath", err)
 	}
 }
 
 func TestSaveRejectsEmptyPath(t *testing.T) {
-	if err := SaveState(
+	if err := NewHistoryStore("").Save(
 		t.Context(),
-		"",
 		&State{Version: CurrentHistoryVersion},
 	); !errors.Is(
 		err,
 		ErrEmptyStatePath,
 	) {
-		t.Fatalf("SaveState(\"\") error = %v, want ErrEmptyStatePath", err)
+		t.Fatalf("Save(\"\") error = %v, want ErrEmptyStatePath", err)
 	}
 }
 
 func TestUpdateStatePreservesChangesFromEarlierWriter(t *testing.T) {
 	path := testStatePath(t)
-	service := NewService(ServiceDeps{})
-	identity := Identity{Name: historyTestSessionName}
+	historyStore := NewHistoryStore(path)
+	identity := HistoryIdentity{Name: historyTestSessionName}
 
-	if _, err := service.UpdateState(t.Context(), path, func(current *State) {
+	if _, err := historyStore.Update(t.Context(), func(current *State) {
 		current.RecordAgentView(identity, "%1")
 	}); err != nil {
 		t.Fatalf("recording agent view: %v", err)
 	}
 
-	updated, err := service.UpdateState(t.Context(), path, func(current *State) {
+	updated, err := historyStore.Update(t.Context(), func(current *State) {
 		current.PopupDisplayMode = "agents"
 	})
 	if err != nil {
@@ -74,7 +73,7 @@ func TestUpdateStatePreservesChangesFromEarlierWriter(t *testing.T) {
 
 func TestUpdateStateSerializesConcurrentWriters(t *testing.T) {
 	path := testStatePath(t)
-	service := NewService(ServiceDeps{})
+	historyStore := NewHistoryStore(path)
 	start := make(chan struct{})
 	errorsCh := make(chan error, 2)
 
@@ -85,8 +84,8 @@ func TestUpdateStateSerializesConcurrentWriters(t *testing.T) {
 		ready.Done()
 		<-start
 
-		_, err := service.UpdateState(t.Context(), path, func(current *State) {
-			current.RecordSwitch(Identity{Name: historyTestSessionName})
+		_, err := historyStore.Update(t.Context(), func(current *State) {
+			current.RecordSwitch(HistoryIdentity{Name: historyTestSessionName})
 		})
 		errorsCh <- err
 	}()
@@ -94,7 +93,7 @@ func TestUpdateStateSerializesConcurrentWriters(t *testing.T) {
 		ready.Done()
 		<-start
 
-		_, err := service.UpdateState(t.Context(), path, func(current *State) {
+		_, err := historyStore.Update(t.Context(), func(current *State) {
 			current.PopupDisplayMode = "agents"
 		})
 		errorsCh <- err
@@ -105,16 +104,16 @@ func TestUpdateStateSerializesConcurrentWriters(t *testing.T) {
 
 	for range 2 {
 		if err := <-errorsCh; err != nil {
-			t.Fatalf("concurrent UpdateState() error = %v", err)
+			t.Fatalf("concurrent Update() error = %v", err)
 		}
 	}
 
-	updated, err := service.LoadState(path)
+	updated, err := historyStore.Load()
 	if err != nil {
-		t.Fatalf("LoadState() error = %v", err)
+		t.Fatalf("Load() error = %v", err)
 	}
 
-	if updated.GetLastSwitch(Identity{Name: historyTestSessionName}) == 0 {
+	if updated.GetLastSwitch(HistoryIdentity{Name: historyTestSessionName}) == 0 {
 		t.Fatal("missing switch history for dev")
 	}
 
@@ -125,7 +124,6 @@ func TestUpdateStateSerializesConcurrentWriters(t *testing.T) {
 
 func TestUpdateStatePreservesGeneratedSwitchHistory(t *testing.T) {
 	root := testStateDir(t)
-	service := NewService(ServiceDeps{})
 	iteration := 0
 
 	rapid.Check(t, func(rt *rapid.T) {
@@ -136,34 +134,35 @@ func TestUpdateStatePreservesGeneratedSwitchHistory(t *testing.T) {
 			24,
 		).Draw(rt, "switches")
 		mode := rapid.SampledFrom([]string{"sesh", "agents"}).Draw(rt, "mode")
-		path := filepath.Join(root, strconv.Itoa(iteration)+".json")
+		historyStore := NewHistoryStore(filepath.Join(root, strconv.Itoa(iteration)+".json"))
 		iteration++
 
 		entries := make([]SwitchHistoryEntry, 0, len(switches))
 		for name, lastSwitch := range switches {
 			entries = append(entries, SwitchHistoryEntry{
-				Session:        Identity{Name: name},
+				Session:        HistoryIdentity{Name: name},
 				LastSwitchUnix: lastSwitch,
 			})
 		}
 
-		if err := service.SaveState(
+		if err := historyStore.Save(
 			t.Context(),
-			path,
 			&State{Version: CurrentHistoryVersion, SwitchHistory: entries},
 		); err != nil {
-			rt.Fatalf("SaveState() error = %v", err)
+			rt.Fatalf("Save() error = %v", err)
 		}
 
-		updated, err := service.UpdateState(t.Context(), path, func(current *State) {
+		updated, err := historyStore.Update(t.Context(), func(current *State) {
 			current.PopupDisplayMode = mode
 		})
 		if err != nil {
-			rt.Fatalf("UpdateState() error = %v", err)
+			rt.Fatalf("Update() error = %v", err)
 		}
 
 		for name, wantSwitch := range switches {
-			if gotSwitch := updated.GetLastSwitch(Identity{Name: name}); gotSwitch != wantSwitch {
+			if gotSwitch := updated.GetLastSwitch(
+				HistoryIdentity{Name: name},
+			); gotSwitch != wantSwitch {
 				rt.Fatalf("GetLastSwitch(%q) = %d, want %d", name, gotSwitch, wantSwitch)
 			}
 		}
@@ -175,12 +174,11 @@ func TestUpdateStatePreservesGeneratedSwitchHistory(t *testing.T) {
 }
 
 func TestUpdateStateRejectsNilMutation(t *testing.T) {
-	service := NewService(ServiceDeps{})
-	path := testStatePath(t)
+	historyStore := NewHistoryStore(testStatePath(t))
 
-	_, err := service.UpdateState(t.Context(), path, nil)
+	_, err := historyStore.Update(t.Context(), nil)
 	if !errors.Is(err, ErrNilStateUpdate) {
-		t.Fatalf("UpdateState() error = %v, want ErrNilStateUpdate", err)
+		t.Fatalf("Update() error = %v, want ErrNilStateUpdate", err)
 	}
 }
 
@@ -191,7 +189,7 @@ func TestStateSwitchHistory(t *testing.T) {
 
 	before := time.Now().Unix()
 
-	ident := Identity{Name: "session1"}
+	ident := HistoryIdentity{Name: "session1"}
 	st.RecordSwitch(ident)
 
 	lastSwitch := st.GetLastSwitch(ident)
@@ -199,15 +197,15 @@ func TestStateSwitchHistory(t *testing.T) {
 		t.Error("Switch timestamp should be >= current time")
 	}
 
-	if st.GetLastSwitch(Identity{Name: "nonexistent"}) != 0 {
+	if st.GetLastSwitch(HistoryIdentity{Name: "nonexistent"}) != 0 {
 		t.Error("Non-existent session should return 0")
 	}
 }
 
 func TestStateRemoteSwitchHistoryUsesStructuredIdentity(t *testing.T) {
 	st := &State{}
-	first := Identity{Origin: "ssh", ConnectionID: "a", Name: "b:c"}
-	second := Identity{Origin: "ssh", ConnectionID: "a:b", Name: "c"}
+	first := HistoryIdentity{Origin: "ssh", ConnectionID: "a", Name: "b:c"}
+	second := HistoryIdentity{Origin: "ssh", ConnectionID: "a:b", Name: "c"}
 
 	st.RecordRemoteSwitch(first)
 
@@ -222,8 +220,8 @@ func TestStateRemoteSwitchHistoryUsesStructuredIdentity(t *testing.T) {
 
 func TestStateAgentViewHistoryUsesSessionAndPaneIdentity(t *testing.T) {
 	st := &State{}
-	local := Identity{Name: historyTestSessionName}
-	remote := Identity{Origin: "ssh", ConnectionID: "work", Name: historyTestSessionName}
+	local := HistoryIdentity{Name: historyTestSessionName}
+	remote := HistoryIdentity{Origin: "ssh", ConnectionID: "work", Name: historyTestSessionName}
 
 	st.RecordAgentView(local, "%7")
 
@@ -238,7 +236,7 @@ func TestStateAgentViewHistoryUsesSessionAndPaneIdentity(t *testing.T) {
 
 func TestStateAgentViewAcknowledgesObservedTimestamp(t *testing.T) {
 	st := &State{}
-	ident := Identity{Name: historyTestSessionName}
+	ident := HistoryIdentity{Name: historyTestSessionName}
 
 	st.RecordAgentViewAt(ident, "%7", time.Unix(0, 123))
 	st.RecordAgentViewAt(ident, "%7", time.Unix(0, 456))
@@ -255,9 +253,9 @@ func TestStateAgentViewAcknowledgesObservedTimestamp(t *testing.T) {
 
 func TestStateAgentViewIgnoresEmptyIdentityPaneAndTimestamp(t *testing.T) {
 	st := &State{}
-	ident := Identity{Name: historyTestSessionName}
+	ident := HistoryIdentity{Name: historyTestSessionName}
 
-	st.RecordAgentViewAt(Identity{}, "%7", time.Unix(0, 123))
+	st.RecordAgentViewAt(HistoryIdentity{}, "%7", time.Unix(0, 123))
 	st.RecordAgentViewAt(ident, "", time.Unix(0, 123))
 	st.RecordAgentViewAt(ident, "%7", time.Time{})
 
@@ -268,24 +266,24 @@ func TestStateAgentViewIgnoresEmptyIdentityPaneAndTimestamp(t *testing.T) {
 
 func TestAgentViewAcknowledgmentPreservesNewerPersistedTimestamp(t *testing.T) {
 	path := testStatePath(t)
-	ident := Identity{Name: historyTestSessionName}
-	service := NewService(ServiceDeps{})
+	ident := HistoryIdentity{Name: historyTestSessionName}
+	historyStore := NewHistoryStore(path)
 
-	if _, err := service.UpdateState(t.Context(), path, func(current *State) {
+	if _, err := historyStore.Update(t.Context(), func(current *State) {
 		current.RecordAgentViewAt(ident, "%7", time.Unix(0, 456))
 	}); err != nil {
 		t.Fatalf("recording newer agent view: %v", err)
 	}
 
-	if _, err := service.UpdateState(t.Context(), path, func(current *State) {
+	if _, err := historyStore.Update(t.Context(), func(current *State) {
 		current.RecordAgentViewAt(ident, "%7", time.Unix(0, 123))
 	}); err != nil {
 		t.Fatalf("recording earlier agent view: %v", err)
 	}
 
-	loaded, err := service.LoadState(path)
+	loaded, err := historyStore.Load()
 	if err != nil {
-		t.Fatalf("LoadState() error = %v", err)
+		t.Fatalf("Load() error = %v", err)
 	}
 
 	if got := loaded.GetLastAgentView(ident, "%7"); got != 456 {
@@ -296,23 +294,23 @@ func TestAgentViewAcknowledgmentPreservesNewerPersistedTimestamp(t *testing.T) {
 func TestStateRenameSession(t *testing.T) {
 	st := &State{
 		SwitchHistory: []SwitchHistoryEntry{
-			{Session: Identity{Name: "old"}, LastSwitchUnix: 123},
+			{Session: HistoryIdentity{Name: "old"}, LastSwitchUnix: 123},
 		},
 		AgentViewHistory: []AgentViewHistoryEntry{{
-			Session:          Identity{Name: "old"},
+			Session:          HistoryIdentity{Name: "old"},
 			PaneID:           "%7",
 			ViewedAtUnixNano: 456,
 		}},
 	}
-	oldIdent := Identity{Name: "old"}
-	newIdent := Identity{Name: "new"}
+	oldIdent := HistoryIdentity{Name: "old"}
+	newIdent := HistoryIdentity{Name: "new"}
 	st.RenameSession(oldIdent, newIdent)
 
 	if st.GetLastSwitch(oldIdent) != 0 || st.GetLastSwitch(newIdent) != 123 {
 		t.Error("switch history should move to the new session name")
 	}
 
-	if got := st.GetLastAgentView(Identity{Name: "new"}, "%7"); got != 456 {
+	if got := st.GetLastAgentView(HistoryIdentity{Name: "new"}, "%7"); got != 456 {
 		t.Fatalf("agent view history after rename = %d, want 456", got)
 	}
 }
@@ -320,29 +318,33 @@ func TestStateRenameSession(t *testing.T) {
 func TestStateDeleteSession(t *testing.T) {
 	st := &State{
 		SwitchHistory: []SwitchHistoryEntry{
-			{Session: Identity{Name: historyTestSessionName}, LastSwitchUnix: 123},
-			{Session: Identity{Name: "keep"}, LastSwitchUnix: 456},
+			{Session: HistoryIdentity{Name: historyTestSessionName}, LastSwitchUnix: 123},
+			{Session: HistoryIdentity{Name: "keep"}, LastSwitchUnix: 456},
 		},
 		AgentViewHistory: []AgentViewHistoryEntry{
-			{Session: Identity{Name: historyTestSessionName}, PaneID: "%7", ViewedAtUnixNano: 789},
-			{Session: Identity{Name: "keep"}, PaneID: "%8", ViewedAtUnixNano: 999},
+			{
+				Session:          HistoryIdentity{Name: historyTestSessionName},
+				PaneID:           "%7",
+				ViewedAtUnixNano: 789,
+			},
+			{Session: HistoryIdentity{Name: "keep"}, PaneID: "%8", ViewedAtUnixNano: 999},
 		},
 	}
-	st.DeleteSession(Identity{Name: historyTestSessionName})
+	st.DeleteSession(HistoryIdentity{Name: historyTestSessionName})
 
-	if st.GetLastSwitch(Identity{Name: historyTestSessionName}) != 0 {
+	if st.GetLastSwitch(HistoryIdentity{Name: historyTestSessionName}) != 0 {
 		t.Fatal("dev switch history was not removed")
 	}
 
-	if st.GetLastSwitch(Identity{Name: "keep"}) != 456 {
+	if st.GetLastSwitch(HistoryIdentity{Name: "keep"}) != 456 {
 		t.Fatalf("unrelated state changed: %#v", st)
 	}
 
-	if got := st.GetLastAgentView(Identity{Name: historyTestSessionName}, "%7"); got != 0 {
+	if got := st.GetLastAgentView(HistoryIdentity{Name: historyTestSessionName}, "%7"); got != 0 {
 		t.Fatalf("deleted agent view history = %d, want 0", got)
 	}
 
-	if got := st.GetLastAgentView(Identity{Name: "keep"}, "%8"); got != 999 {
+	if got := st.GetLastAgentView(HistoryIdentity{Name: "keep"}, "%8"); got != 999 {
 		t.Fatalf("unrelated agent view history = %d, want 999", got)
 	}
 }
@@ -352,11 +354,11 @@ func TestSaveAndLoad(t *testing.T) {
 	st := &State{
 		Version: CurrentHistoryVersion,
 		SwitchHistory: []SwitchHistoryEntry{
-			{Session: Identity{Name: "session1"}, LastSwitchUnix: 1234567890},
+			{Session: HistoryIdentity{Name: "session1"}, LastSwitchUnix: 1234567890},
 		},
 		RemoteSwitchHistory: []RemoteSwitchHistoryEntry{
 			{
-				Session: Identity{
+				Session: HistoryIdentity{
 					Origin:       "ssh",
 					ConnectionID: "work",
 					Name:         historyTestSessionName,
@@ -365,23 +367,23 @@ func TestSaveAndLoad(t *testing.T) {
 			},
 		},
 		AgentViewHistory: []AgentViewHistoryEntry{{
-			Session:          Identity{Name: "session1"},
+			Session:          HistoryIdentity{Name: "session1"},
 			PaneID:           "%7",
 			ViewedAtUnixNano: 1234567892,
 		}},
 		PopupDisplayMode: "agents",
 	}
 
-	if err := SaveState(t.Context(), path, st); err != nil {
+	if err := NewHistoryStore(path).Save(t.Context(), st); err != nil {
 		t.Fatalf("Save failed: %v", err)
 	}
 
-	loadedState, err := LoadState(path)
+	loadedState, err := NewHistoryStore(path).Load()
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
 	}
 
-	if loadedState.GetLastSwitch(Identity{Name: "session1"}) != 1234567890 {
+	if loadedState.GetLastSwitch(HistoryIdentity{Name: "session1"}) != 1234567890 {
 		t.Error("Switch history should match after load")
 	}
 
@@ -389,12 +391,19 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Fatalf("PopupDisplayMode = %q, want agents", loadedState.PopupDisplayMode)
 	}
 
-	remoteIdentity := Identity{Origin: "ssh", ConnectionID: "work", Name: historyTestSessionName}
+	remoteIdentity := HistoryIdentity{
+		Origin:       "ssh",
+		ConnectionID: "work",
+		Name:         historyTestSessionName,
+	}
 	if loadedState.GetLastRemoteSwitch(remoteIdentity) != 1234567891 {
 		t.Error("Remote switch history should match after load")
 	}
 
-	if got := loadedState.GetLastAgentView(Identity{Name: "session1"}, "%7"); got != 1234567892 {
+	if got := loadedState.GetLastAgentView(
+		HistoryIdentity{Name: "session1"},
+		"%7",
+	); got != 1234567892 {
 		t.Fatalf("agent view history after load = %d, want 1234567892", got)
 	}
 }
@@ -402,7 +411,7 @@ func TestSaveAndLoad(t *testing.T) {
 func TestLoadMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing_dir", "state.json")
 
-	st, err := LoadState(path)
+	st, err := NewHistoryStore(path).Load()
 	if err != nil {
 		t.Fatalf("Load should not fail for missing file: %v", err)
 	}
@@ -416,7 +425,7 @@ func TestStatePrunesOldestSwitchWhenExceedingBound(t *testing.T) {
 	st := &State{}
 
 	for i := range maxSwitchHistory + 5 {
-		st.RecordSwitch(Identity{
+		st.RecordSwitch(HistoryIdentity{
 			Name: "session-" + strconv.Itoa(i),
 		})
 	}
@@ -445,9 +454,9 @@ func TestLoadRejectsOversizedFile(t *testing.T) {
 		t.Fatalf("writing oversized file: %v", err)
 	}
 
-	_, err := LoadState(path)
+	_, err := NewHistoryStore(path).Load()
 	if err == nil {
-		t.Fatal("LoadState() expected error on oversized file, got nil")
+		t.Fatal("Load() expected error on oversized file, got nil")
 	}
 
 	if !errors.Is(err, ErrHistoryOversized) && !errors.Is(err, privatefs.ErrUnsafe) {
@@ -463,7 +472,7 @@ func TestLoadRejectsSymlink(t *testing.T) {
 	st := &State{
 		Version: CurrentHistoryVersion,
 	}
-	if err := SaveState(t.Context(), targetPath, st); err != nil {
+	if err := NewHistoryStore(targetPath).Save(t.Context(), st); err != nil {
 		t.Fatalf("saving target state: %v", err)
 	}
 
@@ -471,9 +480,9 @@ func TestLoadRejectsSymlink(t *testing.T) {
 		t.Skipf("symlinks unsupported: %v", err)
 	}
 
-	_, err := LoadState(linkPath)
+	_, err := NewHistoryStore(linkPath).Load()
 	if err == nil {
-		t.Fatal("LoadState() expected error on symlinked state file, got nil")
+		t.Fatal("Load() expected error on symlinked state file, got nil")
 	}
 
 	if !errors.Is(err, privatefs.ErrUnsafe) && !strings.Contains(err.Error(), "symbolic link") {
@@ -492,9 +501,9 @@ func TestLoadRejectsInvalidVersion(t *testing.T) {
 		t.Fatalf("writing invalid version: %v", err)
 	}
 
-	_, err := LoadState(path)
+	_, err := NewHistoryStore(path).Load()
 	if err == nil {
-		t.Fatal("LoadState() expected error on invalid version, got nil")
+		t.Fatal("Load() expected error on invalid version, got nil")
 	}
 
 	if !errors.Is(err, ErrInvalidHistoryVersion) {
@@ -529,7 +538,7 @@ func TestLoadStateNeverMutatesDirectoryPermissions(t *testing.T) {
 
 	statePath := filepath.Join(unsafeDir, "state.json")
 
-	_, err := LoadState(statePath)
+	_, err := NewHistoryStore(statePath).Load()
 	if err == nil {
 		t.Fatal("expected error reading from unsafe 0755 directory, got nil")
 	}
@@ -544,7 +553,7 @@ func TestLoadStateNeverMutatesDirectoryPermissions(t *testing.T) {
 	}
 
 	if mode := fi.Mode().Perm(); mode != 0o755 {
-		t.Fatalf("LoadState mutated directory mode to %o, want preserved %o", mode, 0o755)
+		t.Fatalf("Load mutated directory mode to %o, want preserved %o", mode, 0o755)
 	}
 }
 
@@ -559,7 +568,7 @@ func TestSaveStateRejectsUnsafeDirectoryWithoutChmod(t *testing.T) {
 	statePath := filepath.Join(unsafeDir, "state.json")
 	st := &State{Version: CurrentHistoryVersion}
 
-	err := SaveState(t.Context(), statePath, st)
+	err := NewHistoryStore(statePath).Save(t.Context(), st)
 	if err == nil {
 		t.Fatal("expected error saving to unsafe 0755 directory, got nil")
 	}
@@ -574,7 +583,7 @@ func TestSaveStateRejectsUnsafeDirectoryWithoutChmod(t *testing.T) {
 	}
 
 	if mode := fi.Mode().Perm(); mode != 0o755 {
-		t.Fatalf("SaveState mutated directory mode to %o, want preserved %o", mode, 0o755)
+		t.Fatalf("Save mutated directory mode to %o, want preserved %o", mode, 0o755)
 	}
 }
 
@@ -593,7 +602,7 @@ func TestLoadRejectsMissingVersionAndDuplicateFields(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := LoadState(missingVerPath); !errors.Is(err, strictjson.ErrInvalid) {
+	if _, err := NewHistoryStore(missingVerPath).Load(); !errors.Is(err, strictjson.ErrInvalid) {
 		t.Fatalf("missing version err = %v, want strictjson.ErrInvalid", err)
 	}
 
@@ -609,7 +618,7 @@ func TestLoadRejectsMissingVersionAndDuplicateFields(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := LoadState(unknownFieldPath); !errors.Is(err, strictjson.ErrInvalid) {
+	if _, err := NewHistoryStore(unknownFieldPath).Load(); !errors.Is(err, strictjson.ErrInvalid) {
 		t.Fatalf("unknown field err = %v, want strictjson.ErrInvalid", err)
 	}
 
@@ -630,7 +639,7 @@ func TestLoadRejectsMissingVersionAndDuplicateFields(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := LoadState(dupSwitchPath); !errors.Is(err, strictjson.ErrInvalid) {
+	if _, err := NewHistoryStore(dupSwitchPath).Load(); !errors.Is(err, strictjson.ErrInvalid) {
 		t.Fatalf("duplicate switch entry err = %v, want strictjson.ErrInvalid", err)
 	}
 }
@@ -640,8 +649,8 @@ func TestCrossSocketSameNameIsolation(t *testing.T) {
 		Version: CurrentHistoryVersion,
 	}
 
-	first := Identity{Socket: "/tmp/tmux-1000/one", Name: "shared"}
-	second := Identity{Socket: "/tmp/tmux-1000/two", Name: "shared"}
+	first := HistoryIdentity{Socket: "/tmp/tmux-1000/one", Name: "shared"}
+	second := HistoryIdentity{Socket: "/tmp/tmux-1000/two", Name: "shared"}
 
 	st.RecordSwitch(first)
 
@@ -653,7 +662,7 @@ func TestCrossSocketSameNameIsolation(t *testing.T) {
 		t.Fatal("switch on first socket bled into second socket")
 	}
 
-	localDefault := Identity{Name: "shared"}
+	localDefault := HistoryIdentity{Name: "shared"}
 	if st.GetLastSwitch(localDefault) != 0 {
 		t.Fatal("GetLastSwitch matched socket-bound session without socket identity")
 	}
@@ -664,19 +673,19 @@ func TestCrossSocketSameNameIsolation(t *testing.T) {
 		t.Fatal("DeleteSession(localDefault) cross-deleted socket-bound session")
 	}
 
-	st.RenameSession(localDefault, Identity{Name: "renamed"})
+	st.RenameSession(localDefault, HistoryIdentity{Name: "renamed"})
 
 	if st.GetLastSwitch(first) == 0 {
 		t.Fatal("RenameSession(localDefault) cross-renamed socket-bound session")
 	}
 
-	st.RenameSession(first, Identity{Socket: "/tmp/tmux-1000/one", Name: "renamed"})
+	st.RenameSession(first, HistoryIdentity{Socket: "/tmp/tmux-1000/one", Name: "renamed"})
 
 	if st.GetLastSwitch(first) != 0 {
 		t.Fatal("old socket identity still present after rename")
 	}
 
-	renamed := Identity{Socket: "/tmp/tmux-1000/one", Name: "renamed"}
+	renamed := HistoryIdentity{Socket: "/tmp/tmux-1000/one", Name: "renamed"}
 	if st.GetLastSwitch(renamed) == 0 {
 		t.Fatal("renamed socket identity not found")
 	}
@@ -701,7 +710,7 @@ func TestSavePreservesUnsafeAndCorruptHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := SaveState(t.Context(), path, defaultState()); err == nil {
+			if err := NewHistoryStore(path).Save(t.Context(), defaultState()); err == nil {
 				t.Fatal("unsafe or corrupt history replaced")
 			}
 
@@ -720,7 +729,7 @@ func TestSavePreservesUnsafeAndCorruptHistory(t *testing.T) {
 
 func TestHistoryCancellationAtPublicationPreservesCommittedState(t *testing.T) {
 	path := filepath.Join(testAtomicStateDir(t), "state.json")
-	if err := SaveState(t.Context(), path, defaultState()); err != nil {
+	if err := NewHistoryStore(path).Save(t.Context(), defaultState()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -732,18 +741,18 @@ func TestHistoryCancellationAtPublicationPreservesCommittedState(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	svc := NewService(ServiceDeps{FaultHook: func(phase string) error {
+	historyStore := NewHistoryStore(path)
+	historyStore.fault = func(phase string) error {
 		if phase == "rename" {
 			cancel()
 		}
 
 		return nil
-	}})
+	}
 
-	result, err := svc.UpdateState(
+	result, err := historyStore.Update(
 		ctx,
-		path,
-		func(s *State) { s.RecordSwitch(Identity{Name: "uncommitted"}) },
+		func(s *State) { s.RecordSwitch(HistoryIdentity{Name: "uncommitted"}) },
 	)
 	if !errors.Is(err, context.Canceled) || result != nil || errors.Is(err, ErrUncertain) {
 		t.Fatalf("publication outcome: %+v, %v", result, err)
@@ -774,12 +783,11 @@ func TestHistoryMissingClassifierRetainsJoinedCleanupFailure(t *testing.T) {
 
 func TestHistoryDoesNotSilentlyDiscardUnrepresentableIdentity(t *testing.T) {
 	path := filepath.Join(testAtomicStateDir(t), "state.json")
-	svc := NewService(ServiceDeps{})
+	historyStore := NewHistoryStore(path)
 
-	result, err := svc.UpdateState(
+	result, err := historyStore.Update(
 		t.Context(),
-		path,
-		func(s *State) { s.RecordSwitch(Identity{Name: "session-\xff"}) },
+		func(s *State) { s.RecordSwitch(HistoryIdentity{Name: "session-\xff"}) },
 	)
 	if !errors.Is(err, ErrInvalidIdentity) || result != nil {
 		t.Fatalf("unrepresentable history was silently discarded: %+v, %v", result, err)
@@ -808,7 +816,10 @@ func TestHistoryRejectsInvalidNestedIdentitiesAndRemoteBounds(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got, err := LoadState(path); !errors.Is(err, strictjson.ErrInvalid) || got != nil {
+		if got, err := NewHistoryStore(
+			path,
+		).Load(); !errors.Is(err, strictjson.ErrInvalid) ||
+			got != nil {
 			t.Fatalf("invalid identity accepted: %+v, %v", got, err)
 		}
 	}
@@ -855,24 +866,24 @@ func TestLoadRejectsStateWithoutSessionKeysAsOldVersion(t *testing.T) {
 		t.Fatalf("writing state: %v", err)
 	}
 
-	if _, err := LoadState(path); !errors.Is(err, ErrInvalidHistoryVersion) {
-		t.Fatalf("LoadState() error = %v, want %v", err, ErrInvalidHistoryVersion)
+	if _, err := NewHistoryStore(path).Load(); !errors.Is(err, ErrInvalidHistoryVersion) {
+		t.Fatalf("Load() error = %v, want %v", err, ErrInvalidHistoryVersion)
 	}
 }
 
 func TestSessionKeysSurviveSaveAndLoad(t *testing.T) {
 	path := testStatePath(t)
-	ident := Identity{Origin: string(OriginLocal), Name: "blog"}
+	ident := ShortcutIdentity{Origin: string(OriginLocal), ConnectionID: "", Name: "blog"}
 
-	if _, err := UpdateState(t.Context(), path, func(current *State) {
+	if _, err := NewHistoryStore(path).Update(t.Context(), func(current *State) {
 		current.SessionKeys = []KeyAssignment{{Session: ident, Key: "w"}}
 	}); err != nil {
-		t.Fatalf("UpdateState() error = %v", err)
+		t.Fatalf("Update() error = %v", err)
 	}
 
-	saved, err := LoadState(path)
+	saved, err := NewHistoryStore(path).Load()
 	if err != nil {
-		t.Fatalf("LoadState() error = %v", err)
+		t.Fatalf("Load() error = %v", err)
 	}
 
 	if key, ok := saved.SessionKey(ident); !ok || key != "w" {
@@ -880,11 +891,109 @@ func TestSessionKeysSurviveSaveAndLoad(t *testing.T) {
 	}
 }
 
+func TestSessionKeysKeepTheirStoredFormat(t *testing.T) {
+	path := testStatePath(t)
+	stored := []byte(`{
+  "version": 3,
+  "switchHistory": [],
+  "remoteSwitchHistory": [],
+  "agentViewHistory": [],
+  "lastAutosaveTimestamp": 0,
+  "popupDisplayMode": "",
+  "sessionKeys": [
+    {
+      "session": {
+        "origin": "ssh",
+        "connectionId": "work",
+        "socket": "",
+        "repositorySource": "",
+        "name": "blog"
+      },
+      "key": "w"
+    }
+  ],
+  "popupHeights": []
+}`)
+
+	if err := os.WriteFile(path, stored, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	historyStore := NewHistoryStore(path)
+
+	updated, err := historyStore.Update(t.Context(), func(*State) {})
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+
+	key, ok := updated.SessionKey(
+		ShortcutIdentity{Origin: "ssh", ConnectionID: "work", Name: "blog"},
+	)
+	if !ok || key != "w" {
+		t.Fatalf("SessionKey() = %q, %v, want w", key, ok)
+	}
+
+	if rewritten, err := os.ReadFile(path); err != nil || !bytes.Equal(rewritten, stored) {
+		t.Fatalf("rewritten history = %s, %v, want the stored bytes", rewritten, err)
+	}
+}
+
+func TestLoadRejectsSessionKeysWithLocationFields(t *testing.T) {
+	for name, test := range map[string]struct {
+		fields    string
+		keyReason bool
+	}{
+		"socket":            {`"socket":"/tmp/s","repositorySource":"","name":"blog"`, true},
+		"repository source": {`"socket":"","repositorySource":"default","name":"blog"`, true},
+		"missing socket":    {`"repositorySource":"","name":"blog"`, false},
+		"null socket":       {`"socket":null,"repositorySource":"","name":"blog"`, false},
+		"missing name":      {`"socket":"","repositorySource":""`, false},
+		"unknown member":    {`"socket":"","repositorySource":"","name":"blog","pid":1`, false},
+		"duplicate member":  {`"socket":"","socket":"","repositorySource":"","name":"blog"`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := testStatePath(t)
+			data := []byte(
+				`{"version":3,"switchHistory":[],"remoteSwitchHistory":[],"agentViewHistory":[],` +
+					`"lastAutosaveTimestamp":0,"popupDisplayMode":"","popupHeights":[],` +
+					`"sessionKeys":[{"session":{"origin":"local","connectionId":"",` + test.fields +
+					`},"key":"w"}]}`,
+			)
+
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			rejected := func(err error) bool {
+				return errors.Is(err, strictjson.ErrInvalid) &&
+					(!test.keyReason || errors.Is(err, ErrInvalidSessionKey))
+			}
+
+			historyStore := NewHistoryStore(path)
+			if got, err := historyStore.Load(); !rejected(err) || got != nil {
+				t.Fatalf("Load() = %+v, %v, want invalid", got, err)
+			}
+
+			if _, err := historyStore.Update(t.Context(), func(*State) {}); !rejected(err) {
+				t.Fatalf("Update() error = %v, want invalid", err)
+			}
+
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, data) {
+				t.Fatalf("rejected history changed: %v", err)
+			}
+		})
+	}
+}
+
 func TestStateRenameMovesAndDeleteKeepsSessionKeys(t *testing.T) {
-	live := Identity{Origin: string(OriginLocal), Socket: "/tmp/tmux-1000/default", Name: "blog"}
+	live := HistoryIdentity{
+		Origin: string(OriginLocal),
+		Socket: "/tmp/tmux-1000/default",
+		Name:   "blog",
+	}
 	st := &State{SessionKeys: []KeyAssignment{
-		{Session: Identity{Origin: string(OriginLocal), Name: "blog"}, Key: "w"},
-		{Session: Identity{Origin: string(OriginLocal), Name: "api"}, Key: "a"},
+		{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}, Key: "w"},
+		{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "api"}, Key: "a"},
 	}}
 
 	renamed := live
@@ -892,29 +1001,29 @@ func TestStateRenameMovesAndDeleteKeepsSessionKeys(t *testing.T) {
 	st.RenameSession(live, renamed)
 
 	if key, ok := st.SessionKey(
-		Identity{Origin: string(OriginLocal), Name: "site"},
+		ShortcutIdentity{Origin: string(OriginLocal), Name: "site"},
 	); !ok ||
 		key != "w" {
 		t.Fatalf("key after rename = %q, %v, want w", key, ok)
 	}
 
-	if _, ok := st.SessionKey(Identity{Origin: string(OriginLocal), Name: "blog"}); ok {
+	if _, ok := st.SessionKey(ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}); ok {
 		t.Fatal("old name kept its key after rename")
 	}
 
 	st.DeleteSession(
-		Identity{Origin: string(OriginLocal), RepositorySource: "default", Name: "site"},
+		HistoryIdentity{Origin: string(OriginLocal), RepositorySource: "default", Name: "site"},
 	)
 
 	if key, ok := st.SessionKey(
-		Identity{Origin: string(OriginLocal), Name: "site"},
+		ShortcutIdentity{Origin: string(OriginLocal), Name: "site"},
 	); !ok ||
 		key != "w" {
 		t.Fatalf("key after delete = %q, %v, want w kept for a session of the same name", key, ok)
 	}
 
 	if key, ok := st.SessionKey(
-		Identity{Origin: string(OriginLocal), Name: "api"},
+		ShortcutIdentity{Origin: string(OriginLocal), Name: "api"},
 	); !ok ||
 		key != "a" {
 		t.Fatalf("unrelated key = %q, %v, want a", key, ok)
@@ -923,17 +1032,17 @@ func TestStateRenameMovesAndDeleteKeepsSessionKeys(t *testing.T) {
 
 func TestStateRenameOntoKeyedNameKeepsRenamedKey(t *testing.T) {
 	st := &State{SessionKeys: []KeyAssignment{
-		{Session: Identity{Origin: string(OriginLocal), Name: "blog"}, Key: "w"},
-		{Session: Identity{Origin: string(OriginLocal), Name: "site"}, Key: "s"},
+		{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}, Key: "w"},
+		{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "site"}, Key: "s"},
 	}}
 
 	st.RenameSession(
-		Identity{Origin: string(OriginLocal), Name: "blog"},
-		Identity{Origin: string(OriginLocal), Name: "site"},
+		HistoryIdentity{Origin: string(OriginLocal), Name: "blog"},
+		HistoryIdentity{Origin: string(OriginLocal), Name: "site"},
 	)
 
 	want := []KeyAssignment{
-		{Session: Identity{Origin: string(OriginLocal), Name: "site"}, Key: "w"},
+		{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "site"}, Key: "w"},
 	}
 	if !slices.Equal(st.SessionKeys, want) {
 		t.Fatalf("session keys = %#v, want %#v", st.SessionKeys, want)
@@ -943,29 +1052,23 @@ func TestStateRenameOntoKeyedNameKeepsRenamedKey(t *testing.T) {
 func TestValidateRejectsInvalidSessionKeys(t *testing.T) {
 	tests := map[string][]KeyAssignment{
 		"duplicate key": {
-			{Session: Identity{Origin: string(OriginLocal), Name: "blog"}, Key: "w"},
-			{Session: Identity{Origin: string(OriginLocal), Name: "api"}, Key: "w"},
+			{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}, Key: "w"},
+			{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "api"}, Key: "w"},
 		},
 		"duplicate session": {
-			{Session: Identity{Origin: string(OriginLocal), Name: "blog"}, Key: "w"},
-			{Session: Identity{Origin: string(OriginLocal), Name: "blog"}, Key: "e"},
+			{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}, Key: "w"},
+			{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}, Key: "e"},
 		},
 		"upper case key": {
-			{Session: Identity{Origin: string(OriginLocal), Name: "blog"}, Key: "W"},
+			{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}, Key: "W"},
 		},
 		"digit key": {
-			{Session: Identity{Origin: string(OriginLocal), Name: "blog"}, Key: "1"},
+			{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}, Key: "1"},
 		},
 		"two letters": {
-			{Session: Identity{Origin: string(OriginLocal), Name: "blog"}, Key: "we"},
+			{Session: ShortcutIdentity{Origin: string(OriginLocal), Name: "blog"}, Key: "we"},
 		},
-		"socket in key id": {
-			{
-				Session: Identity{Origin: string(OriginLocal), Socket: "/tmp/s", Name: "blog"},
-				Key:     "w",
-			},
-		},
-		"empty name": {{Session: Identity{Origin: string(OriginLocal)}, Key: "w"}},
+		"empty name": {{Session: ShortcutIdentity{Origin: string(OriginLocal)}, Key: "w"}},
 	}
 
 	for name, entries := range tests {

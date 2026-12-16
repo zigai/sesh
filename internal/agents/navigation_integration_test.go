@@ -26,9 +26,9 @@ func newTestNavigator(
 	t.Helper()
 
 	navigator, err := agents.NewNavigator(agents.NavigatorOptions{
-		Server:    server,
-		StatePath: statePath,
-		Target:    target,
+		Server: server,
+		Target: target,
+		Source: agents.NewAHTStore(statePath),
 	})
 	if err != nil {
 		t.Fatalf("NewNavigator failed: %v", err)

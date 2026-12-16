@@ -172,10 +172,11 @@ func TestAgentSelectionNormalizationPreservesHeadingSelection(t *testing.T) {
 
 func TestCtrlArrowKeySelectsSessionWithOpenAgentsAndEnterSwitchesSession(t *testing.T) {
 	model := newTestModel()
-	switched := false
-	dependenciesForTest(model).TmuxSwitchSession = func(context.Context, string) error {
-		switched = true
-		return nil
+	prepared := false
+	dependenciesForTest(model).PrepareEntry = func(_ context.Context, target session.Session) (Result, error) {
+		prepared = true
+
+		return Result{Action: SwitchSession, Target: target}, nil
 	}
 
 	model.mode = modePopup
@@ -209,16 +210,16 @@ func TestCtrlArrowKeySelectsSessionWithOpenAgentsAndEnterSwitchesSession(t *test
 
 	model.Update(cmd())
 
-	if model.DeferredSwitchSession() != "termtrace" || model.DeferredSwitchPane() != "" {
+	if switchedSession(model) != "termtrace" || switchedPane(model) != "" {
 		t.Fatalf(
 			"enter target = %q/%q, want termtrace without pane",
-			model.DeferredSwitchSession(),
-			model.DeferredSwitchPane(),
+			switchedSession(model),
+			switchedPane(model),
 		)
 	}
 
-	if switched {
-		t.Fatal("popup switched sessions before quitting")
+	if prepared {
+		t.Fatal("popup prepared the entry itself instead of leaving it to the host")
 	}
 }
 
@@ -245,7 +246,7 @@ func TestCtrlPQuitsWithFloatingTerminalReplayKey(t *testing.T) {
 		t.Fatal("ctrl+p returned no quit command")
 	}
 
-	if got := model.ReplayKey(); got != ReplayKeyFloatingTerminal {
-		t.Fatalf("ReplayKey() = %q, want %q", got, ReplayKeyFloatingTerminal)
+	if got := model.Result(); got.Action != ReplayKey || got.Key != ReplayKeyFloatingTerminal {
+		t.Fatalf("Result() = %+v, want replay of %q", got, ReplayKeyFloatingTerminal)
 	}
 }

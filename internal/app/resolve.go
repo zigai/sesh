@@ -131,7 +131,7 @@ func (local *Local) resolveSaved(
 	ctx context.Context,
 	generation string, selector string,
 ) (session.Session, error) {
-	repo, found, err := local.useRepository(ctx, false)
+	repo, found, err := local.repository.open(ctx, false)
 	if err != nil {
 		return session.Session{}, err
 	}

@@ -19,10 +19,10 @@ func focusTestModel() *Model {
 	model.width = 80
 	model.height = 14
 	model.state.SessionKeys = []session.KeyAssignment{
-		{Session: session.Identity{Name: testSupportSessionDevName}, Key: "d"},
-		{Session: session.Identity{Name: "site"}, Key: "i"},
-		{Session: session.Identity{Name: "notes"}, Key: "n"},
-		{Session: session.Identity{Name: "api"}, Key: "p"},
+		{Session: session.ShortcutIdentity{Name: testSupportSessionDevName}, Key: "d"},
+		{Session: session.ShortcutIdentity{Name: "site"}, Key: "i"},
+		{Session: session.ShortcutIdentity{Name: "notes"}, Key: "n"},
+		{Session: session.ShortcutIdentity{Name: "api"}, Key: "p"},
 	}
 	model.sessions = []session.Session{
 		{Name: testSupportSessionDevName, Kind: session.KindLive, Agents: []session.AgentSession{
@@ -98,10 +98,10 @@ func TestSessionKeyFocusesSessionWithAgents(t *testing.T) {
 		t.Fatalf("selection = %d/%d, want the dev session row", model.cursor, model.agentCursor)
 	}
 
-	if model.DeferredSwitchSession() != "" || model.textInput.Value() != "" {
+	if switchedSession(model) != "" || model.textInput.Value() != "" {
 		t.Fatalf(
 			"tab d switched to %q or searched %q",
-			model.DeferredSwitchSession(),
+			switchedSession(model),
 			model.textInput.Value(),
 		)
 	}
@@ -113,12 +113,12 @@ func TestFocusedKeyOpensThatAgent(t *testing.T) {
 	pressSessionKey(model, "d")
 	pressAndRun(model, keyText("s"))
 
-	if model.DeferredSwitchSession() != testSupportSessionDevName ||
-		model.DeferredSwitchPane() != "%2" {
+	if switchedSession(model) != testSupportSessionDevName ||
+		switchedPane(model) != "%2" {
 		t.Fatalf(
 			"switch target = %q/%q, want dev pane %%2",
-			model.DeferredSwitchSession(),
-			model.DeferredSwitchPane(),
+			switchedSession(model),
+			switchedPane(model),
 		)
 	}
 }
@@ -129,8 +129,8 @@ func TestFocusedKeyBeyondAgentsDoesNothing(t *testing.T) {
 	pressSessionKey(model, "d")
 	pressAndRun(model, keyText("d"))
 
-	if model.DeferredSwitchSession() != "" {
-		t.Fatalf("key beyond the agent count switched to %q", model.DeferredSwitchSession())
+	if switchedSession(model) != "" {
+		t.Fatalf("key beyond the agent count switched to %q", switchedSession(model))
 	}
 
 	if model.textInput.Value() != "" {
@@ -147,12 +147,12 @@ func TestLetterWithoutSessionPrefixSearches(t *testing.T) {
 
 	pressKey(model, keyText("d"))
 
-	if model.textInput.Value() != "d" || model.DeferredSwitchSession() != "" ||
+	if model.textInput.Value() != "d" || switchedSession(model) != "" ||
 		model.focusedSession != "" {
 		t.Fatalf(
 			"d without tab: search = %q, switch = %q, focus = %q; want search d only",
 			model.textInput.Value(),
-			model.DeferredSwitchSession(),
+			switchedSession(model),
 			model.focusedSession,
 		)
 	}
@@ -163,8 +163,8 @@ func TestSessionKeyOpensSessionWithoutAgents(t *testing.T) {
 
 	runSessionKey(model, "n")
 
-	if model.DeferredSwitchSession() != "notes" {
-		t.Fatalf("switch target = %q, want notes", model.DeferredSwitchSession())
+	if switchedSession(model) != "notes" {
+		t.Fatalf("switch target = %q, want notes", switchedSession(model))
 	}
 }
 
@@ -173,11 +173,11 @@ func TestSessionKeyOpensTheOnlyAgent(t *testing.T) {
 
 	runSessionKey(model, "i")
 
-	if model.DeferredSwitchSession() != "site" || model.DeferredSwitchPane() != "%3" {
+	if switchedSession(model) != "site" || switchedPane(model) != "%3" {
 		t.Fatalf(
 			"switch target = %q/%q, want site pane %%3",
-			model.DeferredSwitchSession(),
-			model.DeferredSwitchPane(),
+			switchedSession(model),
+			switchedPane(model),
 		)
 	}
 }
@@ -188,12 +188,12 @@ func TestSessionKeyAgainOpensFocusedSession(t *testing.T) {
 	pressSessionKey(model, "d")
 	runSessionKey(model, "d")
 
-	if model.DeferredSwitchSession() != testSupportSessionDevName ||
-		model.DeferredSwitchPane() != "" {
+	if switchedSession(model) != testSupportSessionDevName ||
+		switchedPane(model) != "" {
 		t.Fatalf(
 			"switch target = %q/%q, want the dev session",
-			model.DeferredSwitchSession(),
-			model.DeferredSwitchPane(),
+			switchedSession(model),
+			switchedPane(model),
 		)
 	}
 }
@@ -208,8 +208,8 @@ func TestOtherSessionKeyMovesFocus(t *testing.T) {
 		t.Fatalf("focus = %q at cursor %d, want api", model.focusedSession, model.cursor)
 	}
 
-	if model.DeferredSwitchSession() != "" {
-		t.Fatalf("moving focus switched to %q", model.DeferredSwitchSession())
+	if switchedSession(model) != "" {
+		t.Fatalf("moving focus switched to %q", switchedSession(model))
 	}
 }
 
@@ -321,10 +321,10 @@ func TestFocusEndsWhenFocusedSessionDisappears(t *testing.T) {
 
 	pressAndRun(model, keyText("a"))
 
-	if model.DeferredSwitchSession() != "" || model.textInput.Value() != "a" {
+	if switchedSession(model) != "" || model.textInput.Value() != "a" {
 		t.Fatalf(
 			"agent key after the focused session vanished: switch = %q, search = %q",
-			model.DeferredSwitchSession(),
+			switchedSession(model),
 			model.textInput.Value(),
 		)
 	}
@@ -370,8 +370,8 @@ func TestAltSessionKeysDoNothingWithTabPrefix(t *testing.T) {
 
 	pressAndRun(model, keyAlt("n"))
 
-	if model.DeferredSwitchSession() != "" {
-		t.Fatalf("alt+n with the tab prefix switched to %q", model.DeferredSwitchSession())
+	if switchedSession(model) != "" {
+		t.Fatalf("alt+n with the tab prefix switched to %q", switchedSession(model))
 	}
 }
 
@@ -382,12 +382,12 @@ func TestConfiguredAgentKeysOpenAgents(t *testing.T) {
 	pressSessionKey(model, "d")
 	pressAndRun(model, keyText("2"))
 
-	if model.DeferredSwitchSession() != testSupportSessionDevName ||
-		model.DeferredSwitchPane() != "%2" {
+	if switchedSession(model) != testSupportSessionDevName ||
+		switchedPane(model) != "%2" {
 		t.Fatalf(
 			"switch target = %q/%q, want dev pane %%2",
-			model.DeferredSwitchSession(),
-			model.DeferredSwitchPane(),
+			switchedSession(model),
+			switchedPane(model),
 		)
 	}
 }
@@ -398,12 +398,12 @@ func TestOpenActionOpensSessionDirectly(t *testing.T) {
 
 	runSessionKey(model, "d")
 
-	if model.DeferredSwitchSession() != testSupportSessionDevName ||
-		model.DeferredSwitchPane() != "" {
+	if switchedSession(model) != testSupportSessionDevName ||
+		switchedPane(model) != "" {
 		t.Fatalf(
 			"switch target = %q/%q, want the dev session",
-			model.DeferredSwitchSession(),
-			model.DeferredSwitchPane(),
+			switchedSession(model),
+			switchedPane(model),
 		)
 	}
 }
@@ -414,8 +414,8 @@ func TestSessionKeyOpensSessionInSeshMode(t *testing.T) {
 
 	runSessionKey(model, "d")
 
-	if model.DeferredSwitchSession() != testSupportSessionDevName {
-		t.Fatalf("switch target = %q, want dev", model.DeferredSwitchSession())
+	if switchedSession(model) != testSupportSessionDevName {
+		t.Fatalf("switch target = %q, want dev", switchedSession(model))
 	}
 }
 

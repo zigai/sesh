@@ -224,7 +224,7 @@ func TestPopupStartupKeepsHiddenRowsInactiveUntilLoadingCompletes(t *testing.T) 
 					model.filtered,
 					model.statusMessage,
 					model.textInput.Value(),
-					model.deps.OriginBridge,
+					model.deps.Origin,
 				)
 			}
 

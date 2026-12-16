@@ -36,7 +36,6 @@ type popupRequest struct {
 
 type popupHandoff struct {
 	request popupRequest
-	replay  string
 	project string
 }
 
@@ -44,6 +43,7 @@ func finishPopupPicker(
 	ctx context.Context,
 	cmd *cobra.Command,
 	finalModel *tui.Model,
+	result tui.Result,
 	services *services,
 	workspace app.Workspace,
 	state *session.State,
@@ -56,20 +56,17 @@ func finishPopupPicker(
 		pane:   services.currentPane,
 		mode:   popupModeFlag(cmd),
 	}
-	handoff := popupHandoff{request: request, replay: "", project: ""}
-
-	_, _, remoteAttach := finalModel.DeferredRemoteAttach()
-	remoteAttach = completed && remoteAttach
+	handoff := popupHandoff{request: request, project: ""}
 
 	var deferredErr error
-	if remoteAttach {
+	if completed && result.Action == tui.AttachRemote {
 		// The remote session runs in the popup's terminal.
 		deferredErr = runPickerDeferred(
 			ctx,
 			cmd.InOrStdin(),
 			cmd.OutOrStdout(),
 			cmd.ErrOrStderr(),
-			finalModel,
+			result,
 			services,
 		)
 	}
@@ -77,8 +74,8 @@ func finishPopupPicker(
 	// Closing the popup signals this process, which outlives it to finish the work.
 	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM)
 
-	target, selected := finalModel.DeferredSwitchTarget()
-	if completed && selected && !validPopupTarget(target) {
+	switching := result.Action == tui.SwitchSession
+	if completed && switching && !validPopupTarget(result.Target) {
 		closeErr := closePopupByName(ctx, services.server, request.client)
 
 		return handoff, errors.Join(
@@ -104,12 +101,12 @@ func finishPopupPicker(
 
 		return handoff, errors.Join(deferredErr, closeErr)
 
-	case selected && !remoteAttach:
+	case switching:
 		views := services.takeDeferredAgentViews()
 		client, haveClient, closeErr, enterErr = services.performPopupSwitch(
 			ctx,
-			target,
-			finalModel.DeferredSwitchPane(),
+			result.Target,
+			result.PaneID,
 			request.client,
 			services.currentSessionID,
 			views,
@@ -118,7 +115,7 @@ func finishPopupPicker(
 
 	default:
 		closeErr, deferredErr, enterErr = finishPopupNonSwitch(
-			ctx, cmd, finalModel, services, request, &handoff, remoteAttach, deferredErr, heights,
+			ctx, cmd, result, services, request, &handoff, deferredErr, heights,
 		)
 	}
 
@@ -132,38 +129,38 @@ func finishPopupPicker(
 func finishPopupNonSwitch(
 	ctx context.Context,
 	cmd *cobra.Command,
-	finalModel *tui.Model,
+	result tui.Result,
 	services *services,
 	request popupRequest,
 	handoff *popupHandoff,
-	remoteAttach bool,
 	deferredErr error,
 	heights []session.PopupHeight,
 ) (error, error, error) {
 	closeErr := closePopupByName(ctx, services.server, request.client)
 
-	if !remoteAttach {
+	// The remote attach already ran in the popup's terminal before it closed.
+	if result.Action != tui.AttachRemote {
 		deferredErr = runPickerDeferred(
 			ctx,
 			cmd.InOrStdin(),
 			cmd.OutOrStdout(),
 			cmd.ErrOrStderr(),
-			finalModel,
+			result,
 			services,
 		)
 	}
 
-	handoff.replay = finalModel.ReplayKey()
-	handoff.project = finalModel.TaskProject()
+	if result.Action == tui.OpenTaskProject {
+		handoff.project = result.Project
+	}
 
 	// Replay a floating-terminal key immediately after the popup closes so it does not wait on
 	// history fsyncs or background worker shutdown.
-	if handoff.replay != "" {
+	if result.Action == tui.ReplayKey {
 		deferredErr = errors.Join(
 			deferredErr,
-			replayPickerKey(ctx, services.server, handoff.replay, request.client),
+			replayPickerKey(ctx, services.server, result.Key, request.client),
 		)
-		handoff.replay = ""
 	}
 
 	views := services.takeDeferredAgentViews()
@@ -219,14 +216,10 @@ func validPopupTarget(target session.Session) bool {
 func (handoff popupHandoff) open(
 	ctx context.Context,
 	cmd *cobra.Command,
-	server *gotmux.Server,
 	cfg *config.Config,
 	remoteFactory RemoteFactory,
 ) error {
-	return errors.Join(
-		replayPickerKey(ctx, server, handoff.replay, handoff.request.client),
-		openHandoffTaskMenu(ctx, cmd, cfg, handoff.project, handoff.request, remoteFactory),
-	)
+	return openHandoffTaskMenu(ctx, cmd, cfg, handoff.project, handoff.request, remoteFactory)
 }
 
 func popupModeFlag(cmd *cobra.Command) string {
@@ -279,7 +272,7 @@ func refreshPopupCommand(
 	mode string,
 	client gotmux.ClientInfo,
 ) error {
-	state, err := session.LoadState(workspace.History)
+	state, err := session.NewHistoryStore(workspace.History).Load()
 	if err != nil {
 		return oops.In("cli").With("operation", "load_history").Wrap(err)
 	}

@@ -47,23 +47,16 @@ var (
 )
 
 type Dependencies struct {
-	OmitEnterer      bool
-	OmitActions      bool
-	OmitPanes        bool
-	OmitRemoteAttach bool
-	OmitOriginBridge bool
-	DeferSwitch      bool
-	DeferAttach      bool
+	OmitActions bool
 
 	LoadCatalog            func(context.Context) (session.CatalogResult, error)
-	EnterSession           func(context.Context, session.Session) (EnterOutcome, error)
+	PrepareEntry           func(context.Context, session.Session) (Result, error)
 	RunAction              func(context.Context, action.Invocation) (any, error)
 	AcceptsAction          func(action.Location, action.ID) bool
 	TmuxActivatePaneTarget func(context.Context, session.Session, string) error
 
 	TmuxSessionExists     func(context.Context, string) (bool, error)
 	TmuxCreateSession     func(context.Context, string, string) error
-	TmuxSwitchSession     func(context.Context, string) error
 	TmuxActivatePane      func(context.Context, string, string) error
 	TmuxRenameSession     func(context.Context, string, string) error
 	TmuxKillSession       func(context.Context, string) error
@@ -74,7 +67,9 @@ type Dependencies struct {
 	LoadRemoteCatalog     func() (RemoteCatalog, error)
 	WatchRemoteCatalog    func(context.Context, func(RemoteCatalog, error)) error
 	AttachRemoteSession   func(context.Context, session.Session, string) (tea.ExecCommand, error)
-	LoadOriginSessions    func(context.Context) (string, []session.Session, error)
+	OpenRemote            func(context.Context, string, string) error
+	LastReport            func(context.Context, session.AgentSession) (string, error)
+	LoadOriginSessions    func(context.Context) ([]session.Session, error)
 	RequestOriginSwitch   func(context.Context, session.Session) error
 	DeleteSavedSession    func(context.Context, string) (int, error)
 	RestoreSavedSession   func(context.Context, string) error
@@ -89,57 +84,33 @@ type testServiceAdapter struct {
 	model *Model
 }
 
-func (adapter *testServiceAdapter) isPopup() bool {
-	if adapter.deps.DeferSwitch {
-		return true
-	}
-
-	if adapter.model != nil && adapter.model.mode == modePopup {
-		return true
-	}
-
-	return os.Getenv("TMUX_POPUP") != ""
+type testRemoteService struct {
+	deps *Dependencies
 }
 
 func (adapter *testServiceAdapter) LoadCatalog(ctx context.Context) (session.CatalogResult, error) {
 	return adapter.deps.LoadCatalog(ctx)
 }
 
-func (adapter *testServiceAdapter) TmuxIsInsideTmux() bool {
+func (adapter *testServiceAdapter) FinishFirstLoad() {}
+
+func (adapter *testServiceAdapter) InsideTmux() bool {
 	return adapter.deps.TmuxIsInsideTmux()
 }
 
-func (adapter *testServiceAdapter) EnterSession(
+func (adapter *testServiceAdapter) PrepareEntry(
 	ctx context.Context,
 	target session.Session,
-) (EnterOutcome, error) {
-	if adapter.deps.EnterSession != nil {
-		return adapter.deps.EnterSession(ctx, target)
+) (Result, error) {
+	if adapter.deps.PrepareEntry != nil {
+		return adapter.deps.PrepareEntry(ctx, target)
 	}
 
-	if adapter.deps.TmuxIsInsideTmux != nil && !adapter.deps.TmuxIsInsideTmux() {
-		return EnterOutcome{
-			SessionName: target.Name,
-			Action:      EnterNeedsAttach,
-			Restored:    false,
-		}, nil
+	if !adapter.deps.TmuxIsInsideTmux() {
+		return Result{Action: AttachLocal, Target: target}, nil
 	}
 
-	if adapter.isPopup() {
-		return EnterOutcome{
-			SessionName: target.Name,
-			Action:      EnterNeedsSwitch,
-			Restored:    false,
-		}, nil
-	}
-
-	if adapter.deps.TmuxSwitchSession != nil {
-		err := adapter.deps.TmuxSwitchSession(ctx, target.Name)
-
-		return EnterOutcome{SessionName: target.Name, Action: EnterCompleted, Restored: false}, err
-	}
-
-	return EnterOutcome{SessionName: target.Name, Action: EnterCompleted, Restored: false}, nil
+	return Result{Action: SwitchSession, Target: target}, nil
 }
 
 func (adapter *testServiceAdapter) Accepts(at action.Location, id action.ID) bool {
@@ -396,7 +367,7 @@ func testActionCode(err error) action.Code {
 	}
 }
 
-func (adapter *testServiceAdapter) TmuxActivatePane(
+func (adapter *testServiceAdapter) ActivatePane(
 	ctx context.Context,
 	target session.Session,
 	paneID string,
@@ -412,11 +383,11 @@ func (adapter *testServiceAdapter) TmuxActivatePane(
 	return nil
 }
 
-func (adapter *testServiceAdapter) TmuxPaneLocations(ctx context.Context) ([]PaneLocation, error) {
+func (adapter *testServiceAdapter) PaneLocations(ctx context.Context) ([]PaneLocation, error) {
 	return adapter.deps.TmuxPaneLocations(ctx)
 }
 
-func (adapter *testServiceAdapter) LoadAgentSummaries(ctx context.Context) (AgentSnapshot, error) {
+func (adapter *testServiceAdapter) LoadSummaries(ctx context.Context) (AgentSnapshot, error) {
 	summaries, err := adapter.deps.LoadAgentSummaries(ctx)
 	if err != nil {
 		return AgentSnapshot{Summaries: nil, Panes: nil, PanesObserved: false}, err
@@ -425,10 +396,16 @@ func (adapter *testServiceAdapter) LoadAgentSummaries(ctx context.Context) (Agen
 	return adapter.agentSnapshot(ctx, summaries), nil
 }
 
-func (adapter *testServiceAdapter) WatchAgentSummaries(
+func (adapter *testServiceAdapter) WatchSummaries(
 	ctx context.Context,
 	yield func(uint64, AgentSnapshot, error) error,
 ) error {
+	if adapter.deps.WatchAgentSummaries == nil {
+		<-ctx.Done()
+
+		return nil
+	}
+
 	return adapter.deps.WatchAgentSummaries(
 		ctx,
 		func(revision uint64, summaries []session.AgentSummary, err error) error {
@@ -450,7 +427,7 @@ func (adapter *testServiceAdapter) agentSnapshot(
 	summaries []session.AgentSummary,
 ) AgentSnapshot {
 	snapshot := AgentSnapshot{Summaries: summaries, Panes: nil, PanesObserved: false}
-	if len(summaries) == 0 || adapter.deps.OmitPanes {
+	if len(summaries) == 0 {
 		return snapshot
 	}
 
@@ -461,44 +438,81 @@ func (adapter *testServiceAdapter) agentSnapshot(
 	return snapshot
 }
 
-func (adapter *testServiceAdapter) LoadRemoteCatalog() (RemoteCatalog, error) {
-	return adapter.deps.LoadRemoteCatalog()
+func (adapter *testServiceAdapter) LastReport(
+	ctx context.Context,
+	agent session.AgentSession,
+) (string, error) {
+	if adapter.deps.LastReport == nil {
+		return "", nil
+	}
+
+	return adapter.deps.LastReport(ctx, agent)
 }
 
-func (adapter *testServiceAdapter) WatchRemoteCatalog(
+func (remote testRemoteService) LoadCatalog() (RemoteCatalog, error) {
+	return remote.deps.LoadRemoteCatalog()
+}
+
+func (remote testRemoteService) WatchCatalog(
 	ctx context.Context,
 	yield func(RemoteCatalog, error),
 ) error {
-	return adapter.deps.WatchRemoteCatalog(ctx, yield)
+	if remote.deps.WatchRemoteCatalog == nil {
+		<-ctx.Done()
+
+		return nil
+	}
+
+	return remote.deps.WatchRemoteCatalog(ctx, yield)
 }
 
-func (adapter *testServiceAdapter) AttachRemoteSession(
+func (remote testRemoteService) Attach(
 	ctx context.Context,
 	target session.Session,
 	paneID string,
 ) (tea.ExecCommand, error) {
-	return adapter.deps.AttachRemoteSession(ctx, target, paneID)
-}
-
-func (adapter *testServiceAdapter) LoadOriginSessions(
-	ctx context.Context,
-) (string, []session.Session, error) {
-	if adapter.deps.LoadOriginSessions != nil {
-		return adapter.deps.LoadOriginSessions(ctx)
+	if remote.deps.AttachRemoteSession == nil {
+		return nil, errUnexpectedTestAction
 	}
 
-	return "", nil, nil
+	return remote.deps.AttachRemoteSession(ctx, target, paneID)
 }
 
-func (adapter *testServiceAdapter) GetWorkingDirectory() (string, error) {
+func (remote testRemoteService) Open(
+	ctx context.Context,
+	connectionID string,
+	target string,
+) error {
+	if remote.deps.OpenRemote == nil {
+		return errUnexpectedTestAction
+	}
+
+	return remote.deps.OpenRemote(ctx, connectionID, target)
+}
+
+func (adapter *testServiceAdapter) LoadSessions(ctx context.Context) ([]session.Session, error) {
+	if adapter.deps.LoadOriginSessions == nil {
+		return nil, nil
+	}
+
+	return adapter.deps.LoadOriginSessions(ctx)
+}
+
+func (adapter *testServiceAdapter) WorkingDirectory() (string, error) {
 	return adapter.deps.GetWorkingDirectory()
 }
 
-func (adapter *testServiceAdapter) DeferAgentViews([]AgentView) bool {
-	return false
+func (adapter *testServiceAdapter) RecordAgentViews(views []AgentView) func(context.Context) error {
+	return func(ctx context.Context) error {
+		return adapter.Update(ctx, func(current *session.State) {
+			for _, view := range views {
+				current.RecordAgentView(view.Session, view.PaneID)
+			}
+		})
+	}
 }
 
-func (adapter *testServiceAdapter) UpdateModelState(
+func (adapter *testServiceAdapter) Update(
 	ctx context.Context,
 	update session.StateUpdate,
 ) error {
@@ -531,52 +545,27 @@ func testServices(deps Dependencies) Services {
 
 func defaultTestServices(adapter *testServiceAdapter) Services {
 	return Services{
-		Catalog:          adapter,
-		Detector:         adapter,
-		Enterer:          adapter,
-		Actions:          adapter,
-		Panes:            adapter,
-		Agents:           adapter,
-		Tasks:            nil,
-		AgentWatcher:     nil,
-		Remote:           adapter,
-		RemoteWatcher:    nil,
-		RemoteAttach:     nil,
-		OriginBridge:     nil,
-		WorkingDirectory: adapter,
-		State:            adapter,
+		Sessions: adapter,
+		History:  adapter,
+		Actions:  adapter,
+		Agents:   adapter,
+		Tasks:    nil,
+		Work:     nil,
+		Inbox:    nil,
+		Remote:   testRemoteService{deps: adapter.deps},
+		Origin:   nil,
 	}
 }
 
 func omitTestServices(services *Services, deps Dependencies) {
-	if deps.OmitEnterer {
-		services.Enterer = nil
-	}
-
 	if deps.OmitActions {
 		services.Actions = nil
-	}
-
-	if deps.OmitPanes {
-		services.Panes = nil
 	}
 }
 
 func addOptionalTestServices(services *Services, deps Dependencies, adapter *testServiceAdapter) {
-	if deps.WatchAgentSummaries != nil {
-		services.AgentWatcher = adapter
-	}
-
-	if deps.WatchRemoteCatalog != nil {
-		services.RemoteWatcher = adapter
-	}
-
-	if deps.AttachRemoteSession != nil {
-		services.RemoteAttach = adapter
-	}
-
 	if deps.RequestOriginSwitch != nil || deps.LoadOriginSessions != nil {
-		services.OriginBridge = adapter
+		services.Origin = adapter
 	}
 }
 
@@ -625,7 +614,7 @@ func setDefaultInfrastructureDependencies(deps *Dependencies) {
 }
 
 func dependenciesForTest(model *Model) *Dependencies {
-	adapter, ok := model.deps.Catalog.(*testServiceAdapter)
+	adapter, ok := model.deps.Sessions.(*testServiceAdapter)
 	if !ok {
 		panic("test model catalog source is not a test service adapter")
 	}
@@ -855,10 +844,8 @@ func newModelWithContext(
 		return nil, err
 	}
 
-	if adapter, ok := services.Catalog.(*testServiceAdapter); ok {
+	if adapter, ok := services.Sessions.(*testServiceAdapter); ok {
 		adapter.model = model
-		adapter.deps.DeferSwitch = model.mode == modePopup
-		adapter.deps.DeferAttach = model.mode == modeFullscreen
 	}
 
 	return model, nil
@@ -1051,4 +1038,22 @@ func (m *Model) FormatAgentRow(row session.Session, agent session.AgentSession) 
 
 func (m *Model) RenderView() string {
 	return m.viewContent()
+}
+
+func switchedSession(model *Model) string {
+	result := model.Result()
+	if result.Action != SwitchSession {
+		return ""
+	}
+
+	return result.Target.Name
+}
+
+func switchedPane(model *Model) string {
+	result := model.Result()
+	if result.Action != SwitchSession {
+		return ""
+	}
+
+	return result.PaneID
 }

@@ -154,17 +154,10 @@ func TestFocusOrdinaryPaneAndUnavailableRegistryPreserveLastAgent(t *testing.T) 
 				n, controller := establishedToggle(t)
 
 				if unavailable {
-					var err error
-
-					n, err = agents.NewNavigator(
-						agents.NavigatorOptions{
-							Controller: controller,
-							Source:     fakeSource{err: errFakeActivation},
-						},
+					n = agents.NewNavigatorWithController(
+						controller,
+						fakeSource{err: errFakeActivation},
 					)
-					if err != nil {
-						t.Fatal(err)
-					}
 				}
 
 				target, err := n.Focus(

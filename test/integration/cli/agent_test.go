@@ -217,12 +217,12 @@ func TestCLIAgentNextActivatesAgentWindow(t *testing.T) {
 		t.Fatalf("pane %s is not the active pane after navigation", fixture.target.PaneID)
 	}
 
-	st, err := session.LoadState(historyPath)
+	st, err := session.NewHistoryStore(historyPath).Load()
 	if err != nil {
 		t.Fatalf("loading state after agent next: %v", err)
 	}
 
-	ident := session.Identity{
+	ident := session.HistoryIdentity{
 		Origin: "local",
 		Socket: fixture.target.ServerSocket,
 		Name:   fixture.target.SessionName,

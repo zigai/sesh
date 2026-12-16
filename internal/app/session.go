@@ -49,7 +49,7 @@ func (local *Local) createSession(
 		return created, err
 	}
 
-	handle, err := local.workflow.CreateSession(ctx, input.Name, directory)
+	handle, err := local.workflow.Create(ctx, input.Name, directory)
 	if err != nil {
 		return created, oops.In("app").With("operation", "create_session").Wrap(err)
 	}
@@ -73,12 +73,10 @@ func (local *Local) renameSession(
 		return unchanged, err
 	}
 
-	outcome, err := local.workflow.RenameSessionTargetOutcome(
-		ctx,
-		input.Session.Name,
-		input.Name,
-		input.Session.ID,
-	)
+	outcome, err := local.workflow.Rename(ctx, session.RenameRequest{
+		Session: session.NamedSession{Name: input.Session.Name, ExpectedID: input.Session.ID},
+		NewName: input.Name,
+	})
 
 	result := action.RenamedSession{
 		PreviousName:   input.Session.Name,
@@ -113,7 +111,11 @@ func (local *Local) renameWindow(
 		return result, err
 	}
 
-	outcome, err := local.workflow.RenameWindowTarget(ctx, target, input.Pane, input.Name)
+	outcome, err := local.workflow.RenameWindow(ctx, session.RenameWindowRequest{
+		Session: target,
+		PaneID:  input.Pane,
+		Name:    input.Name,
+	})
 	result.Session = action.RefOf(target)
 	result.Window = outcome.WindowID
 	result.PreviousName = outcome.PreviousName
@@ -137,12 +139,10 @@ func (local *Local) killSession(
 		return result, err
 	}
 
-	if err := local.workflow.KillSessionTarget(
-		ctx,
-		input.Session.Name,
-		input.Session.ID,
-		input.Force,
-	); err != nil {
+	if err := local.workflow.Kill(ctx, session.KillRequest{
+		Session: session.NamedSession{Name: input.Session.Name, ExpectedID: input.Session.ID},
+		Force:   input.Force,
+	}); err != nil {
 		return result, oops.In("app").With("operation", "kill_session").Wrap(err)
 	}
 
@@ -188,24 +188,20 @@ func (local *Local) deleteSession(
 		return refused, err
 	}
 
-	if _, _, err := local.useRepository(ctx, false); err != nil {
+	repo, _, err := local.repository.open(ctx, false)
+	if err != nil {
 		return refused, err
 	}
 
-	var (
-		outcome session.DeleteOutcome
-		err     error
-	)
+	var outcome session.DeleteOutcome
 
 	if savedOnly {
-		outcome, err = local.workflow.DeleteSavedSession(ctx, input.Session.Name)
+		outcome, err = local.workflow.DeleteSaved(ctx, repo, input.Session.Name)
 	} else {
-		outcome, err = local.workflow.DeleteSessionTargetEverywhere(
-			ctx,
-			input.Session.Name,
-			expectedID,
-			input.Force,
-		)
+		outcome, err = local.workflow.Delete(ctx, repo, session.DeleteRequest{
+			Session: session.NamedSession{Name: input.Session.Name, ExpectedID: expectedID},
+			Force:   input.Force,
+		})
 	}
 
 	if err != nil {
@@ -232,17 +228,12 @@ func (local *Local) switchSession(
 		return result, err
 	}
 
-	if caller.Client != "" && caller.Session != "" {
-		_, err = local.workflow.SwitchSessionOutcomeForClientTarget(
-			ctx,
-			target,
-			caller.Client,
-			caller.Session,
-		)
-	} else {
-		_, err = local.workflow.SwitchSessionOutcome(ctx, target.Name)
+	req := session.SwitchRequest{Name: target.Name, Target: nil, Client: nil}
+	if client, ok := invokingClient(caller); ok {
+		req = session.SwitchRequest{Name: "", Target: &target, Client: &client}
 	}
 
+	_, err = local.workflow.Switch(ctx, req)
 	if err != nil {
 		return result, oops.In("app").With("operation", "switch_session").Wrap(err)
 	}
@@ -316,6 +307,14 @@ func (local *Local) liveSessions(ctx context.Context) ([]session.Session, error)
 	}
 
 	return rows, nil
+}
+
+func invokingClient(caller action.Caller) (session.InvokingClient, bool) {
+	if caller.Client == "" || caller.Session == "" {
+		return session.InvokingClient{Name: "", OriginSessionID: ""}, false
+	}
+
+	return session.InvokingClient{Name: caller.Client, OriginSessionID: caller.Session}, true
 }
 
 func deletedSession(name string, outcome session.DeleteOutcome) action.DeletedSession {

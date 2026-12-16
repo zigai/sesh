@@ -69,7 +69,7 @@ func TestAgentsPopupInitialIdleIsReadAndCompletedTurnIsUnread(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := session.SaveState(t.Context(), fixture.historyPath, &session.State{
+	if err := session.NewHistoryStore(fixture.historyPath).Save(t.Context(), &session.State{
 		Version: session.CurrentHistoryVersion, PopupDisplayMode: "agents",
 	}); err != nil {
 		t.Fatal(err)

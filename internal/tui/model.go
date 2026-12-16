@@ -86,21 +86,17 @@ type popupStartupDeadlineMsg struct{}
 
 type sessionActionResultMsg struct {
 	operation      tuiLogOperation
-	deferred       bool
-	attach         bool
 	err            error
 	sessionName    string
 	target         session.Session
-	switchSession  string
-	switchPane     string
+	exit           Result
 	quit           bool
-	refresh        bool
 	statePersisted bool
 	agentView      *agentViewStateUpdate
 }
 
 type agentViewStateUpdate struct {
-	identity session.Identity
+	identity session.HistoryIdentity
 	paneID   string
 }
 
@@ -190,10 +186,6 @@ type Model struct {
 	originLoadErr                error
 	remoteCatalogWatchDelivered  bool
 	remoteCatalogObservation     uint64
-	switchAfterQuit              string
-	replayKey                    string
-	taskProject                  string
-	paneAfterQuit                string
 	loadingSessions              bool
 	popupStartup                 popupStartupPresentation
 	deferFirstFrameLog           bool
@@ -243,14 +235,7 @@ type Model struct {
 	carriedSelection             sessionIdentity
 	tasksSynced                  bool
 	taskRunTickPending           bool
-	deferredSwitch               session.Session
-	hasDeferredSwitch            bool
-	deferredAttach               session.Session
-	hasDeferredAttach            bool
-	deferredRemoteAttach         session.Session
-	hasDeferredRemoteAttach      bool
-	remoteAttachPane             string
-	originDetachAfterQuit        bool
+	result                       Result
 	lifecycle                    *lifecycle
 	logger                       zerolog.Logger
 	deps                         Services
@@ -314,7 +299,7 @@ func NewFullscreenModel(
 }
 
 func detectUIMode(deps Services) uiMode {
-	if deps.Detector == nil || !deps.Detector.TmuxIsInsideTmux() {
+	if !deps.Sessions.InsideTmux() {
 		return modeFullscreen
 	}
 
@@ -424,10 +409,6 @@ func buildModel(
 		originLoadErr:                nil,
 		remoteCatalogWatchDelivered:  false,
 		remoteCatalogObservation:     0,
-		switchAfterQuit:              "",
-		paneAfterQuit:                "",
-		replayKey:                    "",
-		taskProject:                  "",
 		loadingSessions:              false,
 		popupStartup:                 popupStartupContent,
 		deferFirstFrameLog:           false,
@@ -496,14 +477,7 @@ func buildModel(
 		carriedSelection:          emptySessionIdentity(),
 		tasksSynced:               false,
 		taskRunTickPending:        false,
-		deferredSwitch:            emptySession(),
-		hasDeferredSwitch:         false,
-		deferredAttach:            emptySession(),
-		hasDeferredAttach:         false,
-		deferredRemoteAttach:      emptySession(),
-		hasDeferredRemoteAttach:   false,
-		remoteAttachPane:          "",
-		originDetachAfterQuit:     false,
+		result:                    Result{Action: NoAction},
 		lifecycle:                 newLifecycle(ctx),
 		logger:                    *zerolog.Ctx(ctx),
 		deps:                      deps,
@@ -652,34 +626,6 @@ func (m *Model) RecordFirstFramePainted(paintedAt time.Time) {
 	)
 }
 
-func (m *Model) DeferredSwitchTarget() (session.Session, bool) {
-	return m.deferredSwitch, m.hasDeferredSwitch
-}
-
-func (m *Model) DeferredSwitchSession() string {
-	if m.hasDeferredSwitch {
-		return m.deferredSwitch.Name
-	}
-
-	return m.switchAfterQuit
-}
-
-func (m *Model) DeferredAttachTarget() (session.Session, bool) {
-	return m.deferredAttach, m.hasDeferredAttach
-}
-
-func (m *Model) DeferredAttachSession() string {
-	if m.hasDeferredAttach {
-		return m.deferredAttach.Name
-	}
-
-	return ""
-}
-
-func (m *Model) ReplayKey() string {
-	return m.replayKey
-}
-
 // FittingPopupHeights returns the auto-growth height for each display mode shown.
 // Agents mode counts only session headings and rows for sessions with agents.
 func (m *Model) FittingPopupHeights() []session.PopupHeight {
@@ -689,22 +635,6 @@ func (m *Model) FittingPopupHeights() []session.PopupHeight {
 	}
 
 	return heights
-}
-
-func (m *Model) TaskProject() string {
-	return m.taskProject
-}
-
-func (m *Model) DeferredSwitchPane() string {
-	return m.paneAfterQuit
-}
-
-func (m *Model) DeferredRemoteAttach() (session.Session, string, bool) {
-	return m.deferredRemoteAttach, m.remoteAttachPane, m.hasDeferredRemoteAttach
-}
-
-func (m *Model) DeferredOriginDetach() bool {
-	return m.originDetachAfterQuit
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -816,11 +746,17 @@ func (m *Model) setErrorStatus(message string) {
 }
 
 func (m *Model) saveState(ctx context.Context, update session.StateUpdate) error {
+	return m.writeState(ctx, func(ctx context.Context) error {
+		return m.deps.History.Update(ctx, update)
+	})
+}
+
+func (m *Model) writeState(ctx context.Context, write func(context.Context) error) error {
 	if m.lifecycle.Closed() || ctx.Err() != nil {
 		return errModelClosed
 	}
 
-	if err := m.deps.State.UpdateModelState(ctx, update); err != nil {
+	if err := write(ctx); err != nil {
 		return oops.In("tui").With("operation", "save_state").Wrap(err)
 	}
 
@@ -1255,14 +1191,8 @@ func (m *Model) hasStatusBadge() bool {
 	return m.statusLevel != statusNone && m.statusMessage != ""
 }
 
-func emptySession() session.Session {
-	var s session.Session
-
-	return s
-}
-
-func (m *Model) sessionIdentityForName(sessionName string) session.Identity {
-	var fallback session.Identity
+func (m *Model) sessionIdentityForName(sessionName string) session.HistoryIdentity {
+	var fallback session.HistoryIdentity
 
 	for _, row := range m.sessions {
 		if row.Name != sessionName {
@@ -1270,11 +1200,11 @@ func (m *Model) sessionIdentityForName(sessionName string) session.Identity {
 		}
 
 		if row.Kind == session.KindLive {
-			return row.SemanticIdentity()
+			return row.HistoryIdentity()
 		}
 
 		if fallback.Name == "" {
-			fallback = row.SemanticIdentity()
+			fallback = row.HistoryIdentity()
 		}
 	}
 
@@ -1282,7 +1212,7 @@ func (m *Model) sessionIdentityForName(sessionName string) session.Identity {
 		return fallback
 	}
 
-	return session.Identity{
+	return session.HistoryIdentity{
 		Origin:           "",
 		ConnectionID:     "",
 		Socket:           "",

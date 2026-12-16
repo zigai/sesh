@@ -540,7 +540,7 @@ func (c *daemonCache) loadHistory() (*session.State, error) {
 		return cloneSessionState(c.state), nil
 	}
 
-	loaded, err := session.LoadState(c.workspace.History)
+	loaded, err := session.NewHistoryStore(c.workspace.History).Load()
 	if err != nil {
 		return nil, err
 	}

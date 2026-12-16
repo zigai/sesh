@@ -18,7 +18,7 @@ func TestLoadAutosaveHistoryDistinguishesMissingFromUnreadable(t *testing.T) {
 		t.Fatalf("missing history = (%d, %v), want (0, nil)", last, err)
 	}
 
-	if _, err := session.UpdateState(t.Context(), path, func(state *session.State) {
+	if _, err := session.NewHistoryStore(path).Update(t.Context(), func(state *session.State) {
 		state.LastAutosaveUnix = 1_700_000_000
 	}); err != nil {
 		t.Fatalf("recording history failed: %v", err)

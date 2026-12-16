@@ -732,16 +732,14 @@ type daemonOriginResult struct {
 	err    error
 }
 
-func (p *daemonOriginProbe) LoadOriginSessions(
-	ctx context.Context,
-) (string, []session.Session, error) {
+func (p *daemonOriginProbe) LoadSessions(ctx context.Context) ([]session.Session, error) {
 	client, err := InvokingPickerClient(ctx, p.server)
 	select {
 	case p.loaded <- daemonOriginResult{client: string(client.Name), err: err}:
 	default:
 	}
 
-	return "", nil, err
+	return nil, err
 }
 
 func (p *daemonOriginProbe) Accepts(at action.Location, id action.ID) bool {
@@ -779,14 +777,7 @@ func TestPickerDaemonPropagatesInvokingClientToOriginBridge(t *testing.T) {
 		loaded: make(chan daemonOriginResult, 1),
 	}
 	remoteFactory := func(context.Context, *config.Config, string) (RemoteServices, error) {
-		return RemoteServices{
-			Catalog:      nil,
-			Watcher:      nil,
-			Peer:         nil,
-			Attach:       nil,
-			OriginBridge: probe,
-			Origin:       probe,
-		}, nil
+		return RemoteServices{Remote: nil, Peer: nil, OriginBridge: probe, Origin: probe}, nil
 	}
 
 	daemonCtx, cancelDaemon := context.WithCancel(ctx)
@@ -858,7 +849,7 @@ func TestPickerDaemonPropagatesInvokingClientToOriginBridge(t *testing.T) {
 	select {
 	case result = <-probe.loaded:
 	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for OriginBridge.LoadOriginSessions")
+		t.Fatal("timed out waiting for OriginBridge.LoadSessions")
 	}
 
 	if _, err := master.Write([]byte{escByte}); err != nil {
@@ -870,7 +861,7 @@ func TestPickerDaemonPropagatesInvokingClientToOriginBridge(t *testing.T) {
 	}
 
 	if result.err != nil {
-		t.Fatalf("OriginBridge.LoadOriginSessions failed: %v", result.err)
+		t.Fatalf("OriginBridge.LoadSessions failed: %v", result.err)
 	}
 
 	if result.client != clientName {

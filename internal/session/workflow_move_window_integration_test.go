@@ -105,24 +105,25 @@ func TestMoveWindowPreservesAllPanesProcessesAndFocusAndAppendsAfterGaps(t *test
 	otherClient := fixture.attachClient(t, dest.ID)
 	sourceRow := moveSessionRow(t, fixture.server, source.ID)
 	destRow := moveSessionRow(t, fixture.server, dest.ID)
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	wf := session.NewWorkflow(session.WorkflowOptions{
 		Server:      fixture.server,
 		HistoryPath: fixture.historyPath,
 	})
-	sourceIdentity := session.Identity{
+	sourceIdentity := session.HistoryIdentity{
 		Origin: "local",
 		Socket: sourceRow.TmuxServerSocket,
 		Name:   source.Name,
 	}
-	destIdentity := session.Identity{
+	destIdentity := session.HistoryIdentity{
 		Origin: "local",
 		Socket: destRow.TmuxServerSocket,
 		Name:   dest.Name,
 	}
 
-	if _, err := session.UpdateState(ctx, fixture.historyPath, func(state *session.State) {
-		state.RecordAgentViewAt(sourceIdentity, string(before[0].ID), time.Unix(0, 123))
-	}); err != nil {
+	if _, err := session.NewHistoryStore(fixture.historyPath).
+		Update(ctx, func(state *session.State) {
+			state.RecordAgentViewAt(sourceIdentity, string(before[0].ID), time.Unix(0, 123))
+		}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -197,7 +198,7 @@ func TestMoveWindowPreservesAllPanesProcessesAndFocusAndAppendsAfterGaps(t *test
 		t.Fatalf("existing destination window overwritten: %v", err)
 	}
 
-	state, err := session.LoadState(fixture.historyPath)
+	state, err := session.NewHistoryStore(fixture.historyPath).Load()
 	if err != nil || state.GetLastAgentView(sourceIdentity, string(before[0].ID)) != 0 ||
 		state.GetLastAgentView(destIdentity, string(before[0].ID)) != 123 ||
 		state.GetLastAgentView(destIdentity, string(before[1].ID)) != 0 {
@@ -215,7 +216,7 @@ func TestMoveLastWindowRemovesSourceButPreservesWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := session.NewWorkflowWithOptions(session.WorkflowOptions{Server: fixture.server}).
+	out, err := session.NewWorkflow(session.WorkflowOptions{Server: fixture.server}).
 		MoveWindow(t.Context(), session.MoveWindowOptions{
 			Source: moveSessionRow(
 				t,
@@ -298,7 +299,7 @@ func TestMoveWindowRefusesStaleDestinationSourcePaneAndLinkedWindow(t *testing.T
 				t.Fatal(err)
 			}
 
-			out, err := session.NewWorkflowWithOptions(session.WorkflowOptions{Server: fixture.server}).
+			out, err := session.NewWorkflow(session.WorkflowOptions{Server: fixture.server}).
 				MoveWindow(t.Context(), opts)
 			if err == nil || out.Moved {
 				t.Fatalf("accepted %s: %+v, %v", scenario, out, err)
@@ -340,7 +341,7 @@ func TestMoveWindowReportsCompletedMoveWhenHistoryFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := session.NewWorkflowWithOptions(session.WorkflowOptions{
+	out, err := session.NewWorkflow(session.WorkflowOptions{
 		Server:      fixture.server,
 		HistoryPath: fixture.historyPath,
 	}).

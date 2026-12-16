@@ -8,9 +8,10 @@ import (
 	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/config"
+	"github.com/zigai/sesh/internal/session"
 )
 
-func TestClosePaneTargetClosesSplitWithoutKillingSibling(t *testing.T) {
+func TestClosePaneClosesSplitWithoutKillingSibling(t *testing.T) {
 	fixture := newWorkflowFixture(t)
 	ctx := t.Context()
 	live := fixture.newLiveSession(t, "splits")
@@ -35,9 +36,9 @@ func TestClosePaneTargetClosesSplitWithoutKillingSibling(t *testing.T) {
 	}
 
 	row := moveSessionRow(t, fixture.server, live.ID)
-	workflow := fixture.workflow(nil, nil, config.HookConfig{})
+	workflow := fixture.workflow(nil, config.HookConfig{})
 
-	outcome, err := workflow.ClosePaneTarget(ctx, row, string(created.ID()), false)
+	outcome, err := workflow.ClosePane(ctx, row, string(created.ID()), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestClosePaneTargetClosesSplitWithoutKillingSibling(t *testing.T) {
 	}
 }
 
-func TestRenameWindowTargetRenamesWindowAndRejectsMismatchedSession(t *testing.T) {
+func TestRenameWindowRenamesWindowAndRejectsMismatchedSession(t *testing.T) {
 	fixture := newWorkflowFixture(t)
 	ctx := t.Context()
 	live := fixture.newLiveSession(t, "alpha")
@@ -74,18 +75,19 @@ func TestRenameWindowTargetRenamesWindowAndRejectsMismatchedSession(t *testing.T
 
 	row := moveSessionRow(t, fixture.server, live.ID)
 	otherRow := moveSessionRow(t, fixture.server, other.ID)
-	workflow := fixture.workflow(nil, nil, config.HookConfig{})
+	workflow := fixture.workflow(nil, config.HookConfig{})
 
-	if _, err := workflow.RenameWindowTarget(
+	if _, err := workflow.RenameWindow(
 		ctx,
-		otherRow,
-		string(panes[0].ID),
-		"wrong",
+		session.RenameWindowRequest{Session: otherRow, PaneID: string(panes[0].ID), Name: "wrong"},
 	); err == nil {
 		t.Fatal("accepted pane belonging to a different session")
 	}
 
-	outcome, err := workflow.RenameWindowTarget(ctx, row, string(panes[0].ID), "review")
+	outcome, err := workflow.RenameWindow(
+		ctx,
+		session.RenameWindowRequest{Session: row, PaneID: string(panes[0].ID), Name: "review"},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

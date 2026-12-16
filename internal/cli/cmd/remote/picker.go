@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/samber/oops"
 	"github.com/spf13/cobra"
 	gotmux "github.com/zigai/gotmux/tmux"
 
@@ -54,24 +55,9 @@ func DefaultPickerRemoteFactory(
 	cfg *config.Config,
 	socket string,
 ) (cmdpicker.RemoteServices, error) {
+	services := cmdpicker.RemoteServices{Remote: nil, Peer: nil, OriginBridge: nil, Origin: nil}
 	if cfg == nil {
-		return cmdpicker.RemoteServices{
-			Catalog:      nil,
-			Watcher:      nil,
-			Peer:         nil,
-			Attach:       nil,
-			OriginBridge: nil,
-			Origin:       nil,
-		}, nil
-	}
-
-	services := cmdpicker.RemoteServices{
-		Catalog:      nil,
-		Watcher:      nil,
-		Peer:         nil,
-		Attach:       nil,
-		OriginBridge: nil,
-		Origin:       nil,
+		return services, nil
 	}
 
 	if cfg.Remote.EnableReverseBridge {
@@ -89,12 +75,12 @@ func DefaultPickerRemoteFactory(
 		peer:         remote.NewCatalogPeer(cfg.Remote, config.GetXDGPaths().CacheHome),
 	}
 
-	services.Catalog, services.Watcher, services.Attach, services.Peer = adapter, adapter, adapter, adapter.peer
+	services.Remote, services.Peer = adapter, adapter.peer
 
 	return services, nil
 }
 
-func (adapter *pickerAdapter) LoadRemoteCatalog() (tui.RemoteCatalog, error) {
+func (adapter *pickerAdapter) LoadCatalog() (tui.RemoteCatalog, error) {
 	catalog, dir, err := loadRemoteCatalog()
 	if dir != nil {
 		defer func() { _ = dir.Close() }()
@@ -109,7 +95,7 @@ func (adapter *pickerAdapter) LoadRemoteCatalog() (tui.RemoteCatalog, error) {
 	return pickerCatalog(catalog), nil
 }
 
-func (adapter *pickerAdapter) WatchRemoteCatalog(
+func (adapter *pickerAdapter) WatchCatalog(
 	ctx context.Context,
 	publish func(tui.RemoteCatalog, error),
 ) (resultErr error) {
@@ -189,7 +175,7 @@ func pickerCatalog(catalog remote.Catalog) tui.RemoteCatalog {
 	return tui.RemoteCatalog{GeneratedAt: catalog.GeneratedAt, Connections: connections}
 }
 
-func (adapter *pickerAdapter) AttachRemoteSession(
+func (adapter *pickerAdapter) Attach(
 	ctx context.Context,
 	target session.Session,
 	paneID string,
@@ -233,6 +219,26 @@ func (adapter *pickerAdapter) AttachRemoteSession(
 		fresh,
 		paneID,
 	)
+}
+
+func (adapter *pickerAdapter) Open(ctx context.Context, connectionID string, target string) error {
+	connection, err := remote.FindConnection(adapter.cfg.Remote, connectionID)
+	if err != nil {
+		return oops.In("cli").
+			With("operation", "open_remote_evidence").
+			With("connection_id", connectionID).
+			Wrap(remote.ErrConnectionChanged)
+	}
+
+	if err := remote.OpenRemoteTarget(ctx, connection.Host, remote.OpenTarget{
+		Target: target,
+		Line:   0,
+		Column: 0,
+	}); err != nil {
+		return oops.In("cli").With("operation", "open_remote_evidence").Wrap(err)
+	}
+
+	return nil
 }
 
 func (command *attachExec) SetStdin(reader io.Reader)  { command.command.Stdin = reader }
@@ -517,21 +523,19 @@ func originReturnAction(
 	}, nil
 }
 
-func (adapter *originPickerAdapter) LoadOriginSessions(
-	ctx context.Context,
-) (string, []session.Session, error) {
+func (adapter *originPickerAdapter) LoadSessions(ctx context.Context) ([]session.Session, error) {
 	client, err := adapter.client(ctx)
 	if errors.Is(err, remote.ErrBridgeSocketRequired) {
-		return "", nil, nil
+		return nil, nil
 	}
 
 	if err != nil {
-		return "", nil, cliError("origin_picker_adapter_client", err)
+		return nil, cliError("origin_picker_adapter_client", err)
 	}
 
 	catalog, err := client.GetCatalog(ctx)
 	if err != nil {
-		return "", nil, cliError("load_origin_picker_catalog", err)
+		return nil, cliError("load_origin_picker_catalog", err)
 	}
 
 	rows := make([]session.Session, 0, len(catalog.Sessions))
@@ -581,7 +585,7 @@ func (adapter *originPickerAdapter) LoadOriginSessions(
 		})
 	}
 
-	return catalog.OriginLabel, rows, nil
+	return rows, nil
 }
 
 func (adapter *originPickerAdapter) Accepts(at action.Location, id action.ID) bool {

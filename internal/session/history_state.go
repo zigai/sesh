@@ -48,19 +48,19 @@ type HistoryVersionError struct {
 }
 
 type SwitchHistoryEntry struct {
-	Session        Identity `json:"session"`
-	LastSwitchUnix int64    `json:"lastSwitch"`
+	Session        HistoryIdentity `json:"session"`
+	LastSwitchUnix int64           `json:"lastSwitch"`
 }
 
 type RemoteSwitchHistoryEntry struct {
-	Session        Identity `json:"session"`
-	LastSwitchUnix int64    `json:"lastSwitch"`
+	Session        HistoryIdentity `json:"session"`
+	LastSwitchUnix int64           `json:"lastSwitch"`
 }
 
 type AgentViewHistoryEntry struct {
-	Session          Identity `json:"session"`
-	PaneID           string   `json:"paneId"`
-	ViewedAtUnixNano int64    `json:"viewedAt"`
+	Session          HistoryIdentity `json:"session"`
+	PaneID           string          `json:"paneId"`
+	ViewedAtUnixNano int64           `json:"viewedAt"`
 }
 
 // PopupHeight is the popup height, in terminal rows, that showed every row of a display mode
@@ -71,10 +71,8 @@ type PopupHeight struct {
 }
 
 type KeyAssignment struct {
-	// Session is a key identity (see Identity.KeyIdentity), so the key follows a session between
-	// live and saved.
-	Session Identity `json:"session"`
-	Key     string   `json:"key"`
+	Session ShortcutIdentity `json:"session"`
+	Key     string           `json:"key"`
 }
 
 type State struct {
@@ -88,20 +86,36 @@ type State struct {
 	PopupHeights        []PopupHeight              `json:"popupHeights"`
 }
 
-type ServiceDeps struct {
-	FaultHook func(phase string) error
-}
-
-type Service struct {
-	faultHook func(phase string) error
+// HistoryStore reads and writes the history file at one path. Save and Update hold an exclusive
+// lock file beside it and publish by atomic rename. An error that wraps ErrUncertain means the new
+// state was renamed into place but may not be durable.
+type HistoryStore struct {
+	path  string
+	fault func(phase string) error
 }
 
 type StateUpdate func(*State)
 
-func NewService(deps ServiceDeps) *Service {
-	return &Service{
-		faultHook: deps.FaultHook,
-	}
+// historyFile is the stored form of State. A key assignment stores its session as a
+// HistoryIdentity whose socket and repository source are empty.
+type historyFile struct {
+	Version             int                        `json:"version"`
+	SwitchHistory       []SwitchHistoryEntry       `json:"switchHistory"`
+	RemoteSwitchHistory []RemoteSwitchHistoryEntry `json:"remoteSwitchHistory"`
+	AgentViewHistory    []AgentViewHistoryEntry    `json:"agentViewHistory"`
+	LastAutosaveUnix    int64                      `json:"lastAutosaveTimestamp"`
+	PopupDisplayMode    string                     `json:"popupDisplayMode"`
+	SessionKeys         []storedKeyAssignment      `json:"sessionKeys"`
+	PopupHeights        []PopupHeight              `json:"popupHeights"`
+}
+
+type storedKeyAssignment struct {
+	Session HistoryIdentity `json:"session"`
+	Key     string          `json:"key"`
+}
+
+func NewHistoryStore(path string) HistoryStore {
+	return HistoryStore{path: path, fault: nil}
 }
 
 func (s *State) Validate() error {
@@ -145,19 +159,16 @@ func (s *State) Validate() error {
 	return validatePopupHeights(s.PopupHeights)
 }
 
-func LoadState(path string) (*State, error) {
-	return NewService(ServiceDeps{FaultHook: nil}).LoadState(path)
-}
-
-func (s *Service) LoadState(path string) (*State, error) {
-	if path == "" {
+// Load returns the default state when the history file or its directory does not exist.
+func (s HistoryStore) Load() (*State, error) {
+	if s.path == "" {
 		return nil, oops.In("session").
 			Code("history_failed").
 			With("operation", "load_history").
 			Wrap(ErrEmptyStatePath)
 	}
 
-	dirPath, fileName, err := validatePath(path)
+	dirPath, fileName, err := validatePath(s.path)
 	if err != nil {
 		return nil, oops.In("session").
 			Code("history_failed").
@@ -197,16 +208,13 @@ func (s *Service) LoadState(path string) (*State, error) {
 	return state, nil
 }
 
-func SaveState(ctx context.Context, path string, current *State) error {
-	return NewService(ServiceDeps{FaultHook: nil}).SaveState(ctx, path, current)
-}
-
-func (s *Service) SaveState(ctx context.Context, path string, current *State) error {
+// Save replaces the history file with current. It refuses to overwrite a file that does not load.
+func (s HistoryStore) Save(ctx context.Context, current *State) error {
 	if err := ctx.Err(); err != nil {
 		return oops.In("session").Code("history_failed").With("operation", "save_history").Wrap(err)
 	}
 
-	if path == "" {
+	if s.path == "" {
 		return oops.In("session").
 			Code("history_failed").
 			With("operation", "save_history").
@@ -224,7 +232,7 @@ func (s *Service) SaveState(ctx context.Context, path string, current *State) er
 		return oops.In("session").Code("history_failed").With("operation", "save_history").Wrap(err)
 	}
 
-	dirPath, fileName, err := validatePath(path)
+	dirPath, fileName, err := validatePath(s.path)
 	if err != nil {
 		return oops.In("session").Code("history_failed").With("operation", "save_history").Wrap(err)
 	}
@@ -280,15 +288,9 @@ func (s *Service) SaveState(ctx context.Context, path string, current *State) er
 	return nil
 }
 
-func UpdateState(ctx context.Context, path string, update StateUpdate) (*State, error) {
-	return NewService(ServiceDeps{FaultHook: nil}).UpdateState(ctx, path, update)
-}
-
-func (s *Service) UpdateState(
-	ctx context.Context,
-	path string,
-	update StateUpdate,
-) (*State, error) {
+// Update applies update to a copy of the stored state and saves the result, both under the lock,
+// and returns the saved state.
+func (s HistoryStore) Update(ctx context.Context, update StateUpdate) (*State, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, oops.In("session").
 			Code("history_failed").
@@ -296,7 +298,7 @@ func (s *Service) UpdateState(
 			Wrap(err)
 	}
 
-	if path == "" {
+	if s.path == "" {
 		return nil, oops.In("session").
 			Code("history_failed").
 			With("operation", "update_history").
@@ -310,7 +312,7 @@ func (s *Service) UpdateState(
 			Wrap(ErrNilStateUpdate)
 	}
 
-	dirPath, fileName, err := validatePath(path)
+	dirPath, fileName, err := validatePath(s.path)
 	if err != nil {
 		return nil, oops.In("session").
 			Code("history_failed").
@@ -376,7 +378,7 @@ func (e *HistoryVersionError) Unwrap() error {
 	return ErrInvalidHistoryVersion
 }
 
-func (s *Service) executeStateUpdate(
+func (s HistoryStore) executeStateUpdate(
 	ctx context.Context,
 	dir *privatefs.Dir,
 	fileName string,
@@ -406,7 +408,7 @@ func (s *Service) executeStateUpdate(
 	return mutated, nil
 }
 
-func (s *Service) loadStateFromDir(dir *privatefs.Dir, fileName string) (*State, error) {
+func (s HistoryStore) loadStateFromDir(dir *privatefs.Dir, fileName string) (*State, error) {
 	data, err := dir.Read(fileName, maxHistoryFileSize)
 	if err != nil {
 		if isPureNotExist(err) {
@@ -433,19 +435,28 @@ func (s *Service) loadStateFromDir(dir *privatefs.Dir, fileName string) (*State,
 }
 
 func encodeState(current *State) ([]byte, error) {
-	toWrite := State{
+	toWrite := historyFile{
 		Version:             CurrentHistoryVersion,
 		SwitchHistory:       cloneSwitchHistory(current.SwitchHistory),
 		RemoteSwitchHistory: cloneRemoteSwitchHistory(current.RemoteSwitchHistory),
 		AgentViewHistory:    cloneAgentViewHistory(current.AgentViewHistory),
 		LastAutosaveUnix:    current.LastAutosaveUnix,
 		PopupDisplayMode:    current.PopupDisplayMode,
-		SessionKeys:         slices.Clone(current.SessionKeys),
+		SessionKeys:         make([]storedKeyAssignment, 0, len(current.SessionKeys)),
 		PopupHeights:        slices.Clone(current.PopupHeights),
 	}
 
-	if toWrite.SessionKeys == nil {
-		toWrite.SessionKeys = []KeyAssignment{}
+	for _, entry := range current.SessionKeys {
+		toWrite.SessionKeys = append(toWrite.SessionKeys, storedKeyAssignment{
+			Session: HistoryIdentity{
+				Origin:           entry.Session.Origin,
+				ConnectionID:     entry.Session.ConnectionID,
+				Socket:           "",
+				RepositorySource: "",
+				Name:             entry.Session.Name,
+			},
+			Key: entry.Key,
+		})
 	}
 
 	if toWrite.PopupHeights == nil {
@@ -476,7 +487,7 @@ func encodeState(current *State) ([]byte, error) {
 	return data, nil
 }
 
-func (s *Service) saveStateToDir(
+func (s HistoryStore) saveStateToDir(
 	ctx context.Context,
 	dir *privatefs.Dir,
 	fileName string,
@@ -504,13 +515,13 @@ func (s *Service) saveStateToDir(
 	return s.publishTempState(ctx, dir, tempName, fileName)
 }
 
-func (s *Service) publishTempState(
+func (s HistoryStore) publishTempState(
 	ctx context.Context,
 	dir *privatefs.Dir,
 	tempName string, fileName string,
 ) error {
-	if s.faultHook != nil {
-		if fault := s.faultHook("rename"); fault != nil {
+	if s.fault != nil {
+		if fault := s.fault("rename"); fault != nil {
 			removeErr := dir.Remove(tempName)
 			return errors.Join(fault, removeErr)
 		}
@@ -525,8 +536,8 @@ func (s *Service) publishTempState(
 		return errors.Join(fmt.Errorf("rename history file: %w", err), removeErr)
 	}
 
-	if s.faultHook != nil {
-		if fault := s.faultHook("sync_dir"); fault != nil {
+	if s.fault != nil {
+		if fault := s.fault("sync_dir"); fault != nil {
 			return errors.Join(ErrUncertain, fault)
 		}
 	}
@@ -538,7 +549,7 @@ func (s *Service) publishTempState(
 	return nil
 }
 
-func (s *Service) writeTempState(dir *privatefs.Dir, tempName string, data []byte) error {
+func (s HistoryStore) writeTempState(dir *privatefs.Dir, tempName string, data []byte) error {
 	tempFile, err := dir.File(tempName, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL)
 	if err != nil {
 		return fmt.Errorf("create temp history file: %w", err)
@@ -551,8 +562,8 @@ func (s *Service) writeTempState(dir *privatefs.Dir, tempName string, data []byt
 		return errors.Join(closeErr, removeErr)
 	}
 
-	if s.faultHook != nil {
-		if fault := s.faultHook("write"); fault != nil {
+	if s.fault != nil {
+		if fault := s.fault("write"); fault != nil {
 			return errors.Join(fault, cleanup())
 		}
 	}
@@ -561,8 +572,8 @@ func (s *Service) writeTempState(dir *privatefs.Dir, tempName string, data []byt
 		return errors.Join(fmt.Errorf("write temp history file: %w", err), cleanup())
 	}
 
-	if s.faultHook != nil {
-		if fault := s.faultHook("sync_file"); fault != nil {
+	if s.fault != nil {
+		if fault := s.fault("sync_file"); fault != nil {
 			return errors.Join(fault, cleanup())
 		}
 	}
@@ -571,8 +582,8 @@ func (s *Service) writeTempState(dir *privatefs.Dir, tempName string, data []byt
 		return errors.Join(fmt.Errorf("sync temp history file: %w", err), cleanup())
 	}
 
-	if s.faultHook != nil {
-		if fault := s.faultHook("close_file"); fault != nil {
+	if s.fault != nil {
+		if fault := s.fault("close_file"); fault != nil {
 			return errors.Join(fault, cleanup())
 		}
 	}
@@ -601,13 +612,13 @@ func validatePath(path string) (string, string, error) {
 }
 
 func decodeState(data []byte) (State, error) {
-	state, err := strictjson.Decode[State](data)
+	stored, err := strictjson.Decode[historyFile](data)
 	if err == nil {
-		if state.Version != CurrentHistoryVersion {
-			return State{}, &HistoryVersionError{Version: state.Version}
+		if stored.Version != CurrentHistoryVersion {
+			return State{}, &HistoryVersionError{Version: stored.Version}
 		}
 
-		return state, nil
+		return decodedState(stored)
 	}
 
 	var header struct {
@@ -620,6 +631,36 @@ func decodeState(data []byte) (State, error) {
 	}
 
 	return State{}, errors.Join(strictjson.ErrInvalid, err)
+}
+
+func decodedState(stored historyFile) (State, error) {
+	keys := make([]KeyAssignment, 0, len(stored.SessionKeys))
+
+	for _, entry := range stored.SessionKeys {
+		if err := entry.Session.Validate(); err != nil {
+			return State{}, errors.Join(strictjson.ErrInvalid, err)
+		}
+
+		if entry.Session.Socket != "" || entry.Session.RepositorySource != "" {
+			return State{}, errors.Join(strictjson.ErrInvalid, ErrInvalidSessionKey)
+		}
+
+		keys = append(
+			keys,
+			KeyAssignment{Session: entry.Session.ShortcutIdentity(), Key: entry.Key},
+		)
+	}
+
+	return State{
+		Version:             stored.Version,
+		SwitchHistory:       stored.SwitchHistory,
+		RemoteSwitchHistory: stored.RemoteSwitchHistory,
+		AgentViewHistory:    stored.AgentViewHistory,
+		LastAutosaveUnix:    stored.LastAutosaveUnix,
+		PopupDisplayMode:    stored.PopupDisplayMode,
+		SessionKeys:         keys,
+		PopupHeights:        stored.PopupHeights,
+	}, nil
 }
 
 func defaultState() *State {
@@ -688,7 +729,7 @@ func openHistoryDir(dirPath string, create bool) (*privatefs.Dir, error) {
 	return d, nil
 }
 
-func (s *State) RecordSwitch(ident Identity) {
+func (s *State) RecordSwitch(ident HistoryIdentity) {
 	if ident.Name == "" {
 		return
 	}
@@ -719,7 +760,7 @@ func (s *State) RecordSwitch(ident Identity) {
 	}
 }
 
-func (s *State) GetLastSwitch(ident Identity) int64 {
+func (s *State) GetLastSwitch(ident HistoryIdentity) int64 {
 	if ident.Name == "" {
 		return 0
 	}
@@ -739,7 +780,7 @@ func (s *State) GetLastSwitch(ident Identity) int64 {
 	return 0
 }
 
-func (s *State) RecordRemoteSwitch(ident Identity) {
+func (s *State) RecordRemoteSwitch(ident HistoryIdentity) {
 	if ident.Name == "" {
 		return
 	}
@@ -774,7 +815,7 @@ func (s *State) RecordRemoteSwitch(ident Identity) {
 	s.RecordSwitch(ident)
 }
 
-func (s *State) GetLastRemoteSwitch(ident Identity) int64 {
+func (s *State) GetLastRemoteSwitch(ident HistoryIdentity) int64 {
 	if ident.Name == "" {
 		return 0
 	}
@@ -788,11 +829,11 @@ func (s *State) GetLastRemoteSwitch(ident Identity) int64 {
 	return 0
 }
 
-func (s *State) RecordAgentView(ident Identity, paneID string) {
+func (s *State) RecordAgentView(ident HistoryIdentity, paneID string) {
 	s.RecordAgentViewAt(ident, paneID, time.Now())
 }
 
-func (s *State) RecordAgentViewAt(ident Identity, paneID string, viewedAt time.Time) {
+func (s *State) RecordAgentViewAt(ident HistoryIdentity, paneID string, viewedAt time.Time) {
 	if ident.Name == "" || paneID == "" || viewedAt.IsZero() {
 		return
 	}
@@ -828,7 +869,7 @@ func (s *State) RecordAgentViewAt(ident Identity, paneID string, viewedAt time.T
 	}
 }
 
-func (s *State) GetLastAgentView(ident Identity, paneID string) int64 {
+func (s *State) GetLastAgentView(ident HistoryIdentity, paneID string) int64 {
 	if ident.Name == "" || paneID == "" {
 		return 0
 	}
@@ -842,7 +883,7 @@ func (s *State) GetLastAgentView(ident Identity, paneID string) int64 {
 	return 0
 }
 
-func (s *State) DeleteSession(ident Identity) {
+func (s *State) DeleteSession(ident HistoryIdentity) {
 	if ident.Name == "" {
 		return
 	}
@@ -866,7 +907,7 @@ func (s *State) DeleteSession(ident Identity) {
 	)
 }
 
-func (s *State) RenameSession(oldIdent Identity, newIdent Identity) {
+func (s *State) RenameSession(oldIdent HistoryIdentity, newIdent HistoryIdentity) {
 	if oldIdent.Name == "" || newIdent.Name == "" || oldIdent == newIdent {
 		return
 	}
@@ -892,20 +933,20 @@ func (s *State) RenameSession(oldIdent Identity, newIdent Identity) {
 		}
 	}
 
-	oldKeyIdent, newKeyIdent := oldIdent.KeyIdentity(), newIdent.KeyIdentity()
+	oldShortcut, newShortcut := oldIdent.ShortcutIdentity(), newIdent.ShortcutIdentity()
 	s.SessionKeys = slices.DeleteFunc(s.SessionKeys, func(entry KeyAssignment) bool {
-		return entry.Session == newKeyIdent
+		return entry.Session == newShortcut
 	})
 
 	for index := range s.SessionKeys {
 		entry := &s.SessionKeys[index]
-		if entry.Session == oldKeyIdent {
-			entry.Session = newKeyIdent
+		if entry.Session == oldShortcut {
+			entry.Session = newShortcut
 		}
 	}
 }
 
-func (s *State) SessionKey(ident Identity) (string, bool) {
+func (s *State) SessionKey(ident ShortcutIdentity) (string, bool) {
 	for _, entry := range s.SessionKeys {
 		if entry.Session == ident {
 			return entry.Key, true
@@ -966,7 +1007,7 @@ func cloneAgentViewHistory(in []AgentViewHistoryEntry) []AgentViewHistoryEntry {
 }
 
 func validateSwitchHistory(entries []SwitchHistoryEntry) error {
-	seenSwitch := make(map[Identity]struct{}, len(entries))
+	seenSwitch := make(map[HistoryIdentity]struct{}, len(entries))
 
 	for _, entry := range entries {
 		if err := entry.Session.Validate(); err != nil {
@@ -988,7 +1029,7 @@ func validateSwitchHistory(entries []SwitchHistoryEntry) error {
 }
 
 func validateRemoteSwitchHistory(entries []RemoteSwitchHistoryEntry) error {
-	seenRemote := make(map[Identity]struct{}, len(entries))
+	seenRemote := make(map[HistoryIdentity]struct{}, len(entries))
 
 	for _, entry := range entries {
 		if err := entry.Session.Validate(); err != nil {
@@ -1011,7 +1052,7 @@ func validateRemoteSwitchHistory(entries []RemoteSwitchHistoryEntry) error {
 
 func validateAgentViewHistory(entries []AgentViewHistoryEntry) error {
 	type agentKey struct {
-		session Identity
+		session HistoryIdentity
 		paneID  string
 	}
 
@@ -1082,15 +1123,15 @@ func (s *State) PopupHeight(mode string) int {
 }
 
 func validateSessionKeys(entries []KeyAssignment) error {
-	seenSessions := make(map[Identity]struct{}, len(entries))
+	seenSessions := make(map[ShortcutIdentity]struct{}, len(entries))
 	seenKeys := make(map[string]struct{}, len(entries))
 
 	for _, entry := range entries {
-		if err := entry.Session.Validate(); err != nil {
+		if err := validateShortcutIdentity(entry.Session); err != nil {
 			return errors.Join(strictjson.ErrInvalid, err)
 		}
 
-		if entry.Session != entry.Session.KeyIdentity() || !config.ValidSessionKey(entry.Key) {
+		if !config.ValidSessionKey(entry.Key) {
 			return errors.Join(strictjson.ErrInvalid, ErrInvalidSessionKey)
 		}
 

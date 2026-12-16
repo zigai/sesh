@@ -279,7 +279,7 @@ func (m *Model) suggestedPath(request pendingAction, param action.Param) (string
 		return param.Default, nil
 	}
 
-	cwd, err := m.deps.WorkingDirectory.GetWorkingDirectory()
+	cwd, err := m.deps.Sessions.WorkingDirectory()
 	if err != nil {
 		return "", oops.In("tui").With("operation", "suggest_path").Wrap(err)
 	}
@@ -510,7 +510,7 @@ func (m *Model) followAction(msg actionResultMsg) tea.Cmd {
 		}
 	case action.SwitchedSession:
 		if at.Kind == action.LocationOrigin {
-			m.originDetachAfterQuit = true
+			m.result = Result{Action: DetachOrigin}
 
 			return tea.Quit
 		}
@@ -519,7 +519,7 @@ func (m *Model) followAction(msg actionResultMsg) tea.Cmd {
 			return m.runLiveSessionAction(output.Sessions[0].Session(at))
 		}
 	case action.RenamedSession:
-		previous := msg.request.subject.Sessions[0].SemanticIdentity()
+		previous := msg.request.subject.Sessions[0].HistoryIdentity()
 		renamed := previous
 		renamed.Name = output.Name
 
@@ -527,7 +527,7 @@ func (m *Model) followAction(msg actionResultMsg) tea.Cmd {
 			func(current *session.State) { current.RenameSession(previous, renamed) },
 		)
 	case action.DeletedSession:
-		deleted := msg.request.subject.Sessions[0].SemanticIdentity()
+		deleted := msg.request.subject.Sessions[0].HistoryIdentity()
 
 		m.recordActionState(func(current *session.State) { current.DeleteSession(deleted) })
 	case action.StartedTaskMerge, action.StartedTaskAction:
@@ -742,7 +742,7 @@ func (m *Model) finishDeletingSessions(targets []session.Session, deleted bool) 
 		}
 
 		index := slices.IndexFunc(m.deletingSessions, func(pending session.Session) bool {
-			return pending.SemanticIdentity() == target.SemanticIdentity()
+			return pending.HistoryIdentity() == target.HistoryIdentity()
 		})
 		if index >= 0 {
 			m.deletingSessions = slices.Delete(m.deletingSessions, index, index+1)
@@ -760,7 +760,7 @@ func (m *Model) beingDeleted(row session.Session) bool {
 }
 
 func deletedBy(row session.Session, target session.Session) bool {
-	if row.SemanticIdentity() == target.SemanticIdentity() {
+	if row.HistoryIdentity() == target.HistoryIdentity() {
 		return true
 	}
 

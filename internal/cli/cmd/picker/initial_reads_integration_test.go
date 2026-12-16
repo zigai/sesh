@@ -14,7 +14,6 @@ import (
 	"github.com/zigai/sesh/internal/app"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
-	"github.com/zigai/sesh/internal/tui"
 )
 
 func TestPickerInitialLoadMatchesDirectReadsWithoutControlClient(t *testing.T) {
@@ -41,7 +40,7 @@ func TestPickerInitialLoadMatchesDirectReadsWithoutControlClient(t *testing.T) {
 		t.Fatalf("initial catalog: %v", err)
 	}
 
-	initialPanes, err := initial.TmuxPaneLocations(ctx)
+	initialPanes, err := initial.PaneLocations(ctx)
 	if err != nil {
 		t.Fatalf("initial panes: %v", err)
 	}
@@ -55,7 +54,7 @@ func TestPickerInitialLoadMatchesDirectReadsWithoutControlClient(t *testing.T) {
 		t.Fatalf("control clients during initial load = %d, want 0", got)
 	}
 
-	initial.FinishInitialLoad()
+	initial.FinishFirstLoad()
 
 	direct := newInitialReadsServices(t, server, string(origin.ID), originPane)
 
@@ -64,7 +63,7 @@ func TestPickerInitialLoadMatchesDirectReadsWithoutControlClient(t *testing.T) {
 		t.Fatalf("subprocess catalog: %v", err)
 	}
 
-	directPanes, err := direct.TmuxPaneLocations(ctx)
+	directPanes, err := direct.PaneLocations(ctx)
 	if err != nil {
 		t.Fatalf("subprocess panes: %v", err)
 	}
@@ -105,7 +104,7 @@ func TestPickerCloseCompletesBeforeInitialLoadFinishes(t *testing.T) {
 	services := newInitialReadsServices(t, server, string(origin.ID), firstPane(t, origin.Handle()))
 	services.startInitialReads(ctx)
 
-	if _, err := services.TmuxPaneLocations(ctx); err != nil {
+	if _, err := services.PaneLocations(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -222,5 +221,3 @@ func assertPickerCatalogsEqual(
 		t.Fatalf("catalog = %+v, want %+v", got, want)
 	}
 }
-
-var _ tui.InitialLoadFinisher = (*services)(nil)

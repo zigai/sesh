@@ -71,11 +71,11 @@ func altBlockedSessionKeys(cfg *config.Config, bindings []action.Binding) map[st
 	return blocked
 }
 
-func localSessionIdentity(ident session.Identity) bool {
+func localSessionIdentity(ident session.ShortcutIdentity) bool {
 	return ident.Origin == "" || ident.Origin == string(session.OriginLocal)
 }
 
-func (rules sessionKeyRules) override(ident session.Identity) (string, bool) {
+func (rules sessionKeyRules) override(ident session.ShortcutIdentity) (string, bool) {
 	if !localSessionIdentity(ident) {
 		return "", false
 	}
@@ -97,23 +97,23 @@ func (rules sessionKeyRules) overrideLetter(letter string) bool {
 
 func assignSessionKeys(
 	entries []session.KeyAssignment,
-	listed []session.Identity,
+	listed []session.ShortcutIdentity,
 	rules sessionKeyRules,
 	reclaimFromUnlisted bool,
 ) ([]session.KeyAssignment, bool) {
-	present := make(map[session.Identity]bool, len(listed))
+	present := make(map[session.ShortcutIdentity]bool, len(listed))
 	for _, ident := range listed {
-		present[ident.KeyIdentity()] = true
+		present[ident] = true
 	}
 
 	assigned, taken := keptSessionKeys(entries, rules)
 
-	recorded := make(map[session.Identity]bool, len(assigned))
+	recorded := make(map[session.ShortcutIdentity]bool, len(assigned))
 	for _, entry := range assigned {
 		recorded[entry.Session] = true
 	}
 
-	unassigned := make([]session.Identity, 0, len(present))
+	unassigned := make([]session.ShortcutIdentity, 0, len(present))
 
 	for ident := range present {
 		if _, overridden := rules.override(ident); !overridden && !recorded[ident] {
@@ -165,7 +165,7 @@ func keptSessionKeys(
 
 func reclaimKeyFromUnlistedSession(
 	assigned []session.KeyAssignment,
-	present map[session.Identity]bool,
+	present map[session.ShortcutIdentity]bool,
 ) ([]session.KeyAssignment, string, bool) {
 	index := slices.IndexFunc(
 		assigned,
@@ -180,7 +180,7 @@ func reclaimKeyFromUnlistedSession(
 	return slices.Delete(assigned, index, index+1), letter, true
 }
 
-func compareKeyIdentities(left session.Identity, right session.Identity) int {
+func compareKeyIdentities(left session.ShortcutIdentity, right session.ShortcutIdentity) int {
 	return cmp.Or(
 		cmp.Compare(left.Name, right.Name),
 		cmp.Compare(left.Origin, right.Origin),
@@ -222,7 +222,7 @@ func (m *Model) sessionKey(row session.Session) string {
 		return m.inboxGroupKeys[row.ID]
 	}
 
-	ident := row.SemanticIdentity().KeyIdentity()
+	ident := row.ShortcutIdentity()
 
 	if letter, ok := m.sessionKeys.override(ident); ok {
 		return letter
@@ -391,11 +391,11 @@ func (m *Model) handleSessionPrefixKeys(msg tea.KeyPressMsg) func() (tea.Model, 
 	return m.focusOrOpenSession(target)
 }
 
-func sessionKeyIdentities(rows []session.Session) []session.Identity {
-	idents := make([]session.Identity, 0, len(rows))
+func sessionKeyIdentities(rows []session.Session) []session.ShortcutIdentity {
+	idents := make([]session.ShortcutIdentity, 0, len(rows))
 	for _, row := range rows {
 		if row.Name != "" {
-			idents = append(idents, row.SemanticIdentity().KeyIdentity())
+			idents = append(idents, row.ShortcutIdentity())
 		}
 	}
 
@@ -422,7 +422,7 @@ func (m *Model) assignLoadedSessionKeys(reclaimFromUnlisted bool) tea.Cmd {
 
 		var saved []session.KeyAssignment
 
-		err := m.deps.State.UpdateModelState(ctx, func(current *session.State) {
+		err := m.deps.History.Update(ctx, func(current *session.State) {
 			current.SessionKeys, _ = assignSessionKeys(
 				current.SessionKeys,
 				listed,

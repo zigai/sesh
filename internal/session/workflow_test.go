@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/samber/oops"
+	gotmux "github.com/zigai/gotmux/tmux"
 
 	"github.com/zigai/sesh/internal/session"
 )
@@ -31,7 +32,7 @@ func TestWorkflow_CreateValidation(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{})
+	wf := session.NewWorkflow(session.WorkflowOptions{})
 
 	invalid := []string{
 		"",
@@ -47,7 +48,7 @@ func TestWorkflow_CreateValidation(t *testing.T) {
 		"$042",
 	}
 	for _, name := range invalid {
-		if _, err := wf.CreateSession(
+		if _, err := wf.Create(
 			ctx,
 			name,
 			"/tmp",
@@ -55,12 +56,12 @@ func TestWorkflow_CreateValidation(t *testing.T) {
 			err,
 			session.ErrInvalidSessionName,
 		) {
-			t.Fatalf("CreateSession(%q) error = %v, want ErrInvalidSessionName", name, err)
+			t.Fatalf("Create(%q) error = %v, want ErrInvalidSessionName", name, err)
 		}
 	}
 
 	for _, name := range []string{"$", "$a1", "a$1", "$1a", "émoji"} {
-		if _, err := wf.CreateSession(
+		if _, err := wf.Create(
 			ctx,
 			name,
 			"/tmp",
@@ -68,7 +69,7 @@ func TestWorkflow_CreateValidation(t *testing.T) {
 			err,
 			session.ErrInvalidSessionName,
 		) {
-			t.Fatalf("CreateSession(%q) error = %v, want the name accepted", name, err)
+			t.Fatalf("Create(%q) error = %v, want the name accepted", name, err)
 		}
 	}
 }
@@ -77,19 +78,17 @@ func TestWorkflow_RenameValidation(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{})
+	wf := session.NewWorkflow(session.WorkflowOptions{})
 
 	for _, name := range []string{"", "invalid:name", "$3", "line\nbreak"} {
-		if _, err := wf.RenameSessionTargetOutcome(
+		if _, err := wf.Rename(
 			ctx,
-			"old",
-			name,
-			"",
+			session.RenameRequest{Session: session.NamedSession{Name: "old"}, NewName: name},
 		); !errors.Is(
 			err,
 			session.ErrInvalidSessionName,
 		) {
-			t.Fatalf("RenameSessionOutcome(%q) error = %v, want ErrInvalidSessionName", name, err)
+			t.Fatalf("Rename(%q) error = %v, want ErrInvalidSessionName", name, err)
 		}
 	}
 }
@@ -98,9 +97,9 @@ func TestWorkflow_EnterValidation(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{})
+	wf := session.NewWorkflow(session.WorkflowOptions{})
 
-	if _, err := wf.EnterOrCreateSession(
+	if _, err := wf.EnterOrCreate(
 		ctx,
 		"has:colon",
 		"/tmp",
@@ -108,7 +107,7 @@ func TestWorkflow_EnterValidation(t *testing.T) {
 		err,
 		session.ErrInvalidSessionName,
 	) {
-		t.Fatalf("EnterOrCreateSession error = %v, want ErrInvalidSessionName", err)
+		t.Fatalf("EnterOrCreate error = %v, want ErrInvalidSessionName", err)
 	}
 }
 
@@ -116,39 +115,49 @@ func TestWorkflow_RequiresEndpointBeforeTmuxWork(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	wf := session.NewWorkflowWithOptions(session.WorkflowOptions{})
+	wf := session.NewWorkflow(session.WorkflowOptions{})
 
 	operations := map[string]func() error{
 		"create": func() error {
-			_, err := wf.CreateSession(ctx, "dev", "/tmp")
+			_, err := wf.Create(ctx, "dev", "/tmp")
 
 			return wrapWorkflowCall("create", err)
 		},
 		"enter": func() error {
-			_, err := wf.EnterOrCreateSession(ctx, "dev", "/tmp")
+			_, err := wf.EnterOrCreate(ctx, "dev", "/tmp")
 
 			return wrapWorkflowCall("enter", err)
 		},
 		"switch": func() error {
-			_, err := wf.SwitchSessionOutcome(ctx, "dev")
+			_, err := wf.Switch(ctx, session.SwitchRequest{Name: "dev"})
 
 			return wrapWorkflowCall("switch", err)
 		},
 		"attach": func() error {
-			_, err := wf.AttachSession(ctx, "dev")
+			_, err := wf.Attach(ctx, "dev")
 
 			return wrapWorkflowCall("attach", err)
 		},
 		"rename": func() error {
-			_, err := wf.RenameSessionTargetOutcome(ctx, "dev", "renamed", "")
+			_, err := wf.Rename(ctx, session.RenameRequest{
+				Session: session.NamedSession{Name: "dev"},
+				NewName: "renamed",
+			})
 
 			return wrapWorkflowCall("rename", err)
 		},
 		"kill": func() error {
-			return wrapWorkflowCall("kill", wf.KillSessionTarget(ctx, "dev", "", false))
+			return wrapWorkflowCall(
+				"kill",
+				wf.Kill(ctx, session.KillRequest{Session: session.NamedSession{Name: "dev"}}),
+			)
 		},
 		"delete": func() error {
-			_, err := wf.DeleteSessionEverywhere(ctx, "dev", false)
+			_, err := wf.Delete(
+				ctx,
+				nil,
+				session.DeleteRequest{Session: session.NamedSession{Name: "dev"}},
+			)
 
 			return wrapWorkflowCall("delete", err)
 		},
@@ -162,6 +171,58 @@ func TestWorkflow_RequiresEndpointBeforeTmuxWork(t *testing.T) {
 
 		if code := workflowErrorCode(err); code != "endpoint_required" {
 			t.Fatalf("%s error code = %q, want endpoint_required", name, code)
+		}
+	}
+}
+
+func TestWorkflow_SwitchRefusesIncompleteRequestsBeforeTmuxWork(t *testing.T) {
+	t.Parallel()
+
+	wf := session.NewWorkflow(session.WorkflowOptions{})
+	target := &session.Session{
+		ID:     "$1",
+		Name:   "dev",
+		Kind:   session.KindLive,
+		Origin: session.OriginLocal,
+	}
+	client := &session.InvokingClient{Name: "/dev/pts/1", OriginSessionID: "$0"}
+
+	tests := map[string]struct {
+		req  session.SwitchRequest
+		want error
+	}{
+		"client without origin": {
+			req: session.SwitchRequest{
+				Name:   "dev",
+				Client: &session.InvokingClient{Name: "/dev/pts/1"},
+			},
+			want: session.ErrInvokingClientUnavailable,
+		},
+		"origin without client": {
+			req: session.SwitchRequest{
+				Target: target,
+				Client: &session.InvokingClient{OriginSessionID: "$0"},
+			},
+			want: session.ErrInvokingClientUnavailable,
+		},
+		"target without client": {
+			req:  session.SwitchRequest{Target: target},
+			want: session.ErrInvokingClientUnavailable,
+		},
+		"neither name nor target": {
+			req:  session.SwitchRequest{Client: client},
+			want: gotmux.ErrInvalidArgument,
+		},
+		"name and target": {
+			req:  session.SwitchRequest{Name: "dev", Target: target, Client: client},
+			want: gotmux.ErrInvalidArgument,
+		},
+	}
+
+	for name, test := range tests {
+		_, err := wf.Switch(t.Context(), test.req)
+		if !errors.Is(err, test.want) {
+			t.Fatalf("%s: Switch error = %v, want %v", name, err, test.want)
 		}
 	}
 }

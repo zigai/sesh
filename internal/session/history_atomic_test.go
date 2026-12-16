@@ -41,24 +41,23 @@ func TestSaveRenameFailureLeavesOriginalFile(t *testing.T) {
 		t.Fatalf("writing original state failed: %v", err)
 	}
 
-	svc := NewService(ServiceDeps{
-		FaultHook: func(phase string) error {
-			if phase == "rename" {
-				return errInjectedFault
-			}
+	historyStore := NewHistoryStore(statePath)
+	historyStore.fault = func(phase string) error {
+		if phase == "rename" {
+			return errInjectedFault
+		}
 
-			return nil
-		},
-	})
+		return nil
+	}
 
-	err := svc.SaveState(t.Context(), statePath, &State{
+	err := historyStore.Save(t.Context(), &State{
 		Version: CurrentHistoryVersion,
 		SwitchHistory: []SwitchHistoryEntry{
-			{Session: Identity{Name: "new"}, LastSwitchUnix: 2},
+			{Session: HistoryIdentity{Name: "new"}, LastSwitchUnix: 2},
 		},
 	})
 	if !errors.Is(err, errInjectedFault) {
-		t.Fatalf("SaveState() error = %v, want injected fault", err)
+		t.Fatalf("Save() error = %v, want injected fault", err)
 	}
 
 	data, err := os.ReadFile(statePath)
@@ -83,13 +82,13 @@ func TestLoadInvalidJSONPreservesTypedCauseAndFixedMessage(t *testing.T) {
 		t.Fatalf("writing invalid state failed: %v", err)
 	}
 
-	_, err := LoadState(statePath)
+	_, err := NewHistoryStore(statePath).Load()
 	if err == nil {
-		t.Fatal("LoadState() error = nil, want non-nil")
+		t.Fatal("Load() error = nil, want non-nil")
 	}
 
 	if !errors.Is(err, strictjson.ErrInvalid) {
-		t.Fatalf("LoadState() error = %v, want strictjson.ErrInvalid", err)
+		t.Fatalf("Load() error = %v, want strictjson.ErrInvalid", err)
 	}
 
 	oopsErr, ok := oops.AsOops(err)
@@ -109,28 +108,27 @@ func TestLoadInvalidJSONPreservesTypedCauseAndFixedMessage(t *testing.T) {
 func TestSaveSyncDirFailureReportsErrUncertain(t *testing.T) {
 	stateDir := testAtomicStateDir(t)
 	statePath := filepath.Join(stateDir, "state.json")
-	svc := NewService(ServiceDeps{
-		FaultHook: func(phase string) error {
-			if phase == "sync_dir" {
-				return errInjectedFault
-			}
+	historyStore := NewHistoryStore(statePath)
+	historyStore.fault = func(phase string) error {
+		if phase == "sync_dir" {
+			return errInjectedFault
+		}
 
-			return nil
-		},
-	})
+		return nil
+	}
 
-	err := svc.SaveState(t.Context(), statePath, &State{
+	err := historyStore.Save(t.Context(), &State{
 		Version: CurrentHistoryVersion,
 		SwitchHistory: []SwitchHistoryEntry{
-			{Session: Identity{Name: historyTestSessionName}, LastSwitchUnix: 100},
+			{Session: HistoryIdentity{Name: historyTestSessionName}, LastSwitchUnix: 100},
 		},
 	})
 	if !errors.Is(err, ErrUncertain) {
-		t.Fatalf("SaveState() error = %v, want ErrUncertain on post-rename sync failure", err)
+		t.Fatalf("Save() error = %v, want ErrUncertain on post-rename sync failure", err)
 	}
 
 	if !errors.Is(err, errInjectedFault) {
-		t.Fatalf("SaveState() error = %v, want joined errInjectedFault", err)
+		t.Fatalf("Save() error = %v, want joined errInjectedFault", err)
 	}
 }
 
@@ -146,24 +144,23 @@ func TestSaveWriteFailureCleansUpTempFileAndPreservesOriginal(t *testing.T) {
 		t.Fatalf("writing original state failed: %v", err)
 	}
 
-	svc := NewService(ServiceDeps{
-		FaultHook: func(phase string) error {
-			if phase == "write" {
-				return errInjectedFault
-			}
+	historyStore := NewHistoryStore(statePath)
+	historyStore.fault = func(phase string) error {
+		if phase == "write" {
+			return errInjectedFault
+		}
 
-			return nil
-		},
-	})
+		return nil
+	}
 
-	err := svc.SaveState(t.Context(), statePath, &State{
+	err := historyStore.Save(t.Context(), &State{
 		Version: CurrentHistoryVersion,
 		SwitchHistory: []SwitchHistoryEntry{
-			{Session: Identity{Name: historyTestSessionName}, LastSwitchUnix: 1},
+			{Session: HistoryIdentity{Name: historyTestSessionName}, LastSwitchUnix: 1},
 		},
 	})
 	if !errors.Is(err, errInjectedFault) {
-		t.Fatalf("SaveState() error = %v, want errInjectedFault", err)
+		t.Fatalf("Save() error = %v, want errInjectedFault", err)
 	}
 
 	data, err := os.ReadFile(statePath)

@@ -244,7 +244,7 @@ func (w *Workflow) moveWindowHistory(
 		return nil
 	}
 
-	_, err := UpdateState(ctx, w.historyPath, func(state *State) {
+	_, err := w.history.Update(ctx, func(state *State) {
 		state.MoveAgentViews(source, destination, panes)
 	})
 

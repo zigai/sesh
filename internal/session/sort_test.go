@@ -18,15 +18,15 @@ func TestSessionSorter(t *testing.T) {
 	st := &State{
 		SwitchHistory: []SwitchHistoryEntry{
 			{
-				Session:        Identity{Name: "recent-switch"},
+				Session:        HistoryIdentity{Name: "recent-switch"},
 				LastSwitchUnix: now.Add(-5 * time.Minute).Unix(),
 			},
 			{
-				Session:        Identity{Name: "older-switch"},
+				Session:        HistoryIdentity{Name: "older-switch"},
 				LastSwitchUnix: now.Add(-1 * time.Hour).Unix(),
 			},
 			{
-				Session:        Identity{Name: "newer-activity"},
+				Session:        HistoryIdentity{Name: "newer-activity"},
 				LastSwitchUnix: now.Add(-15 * time.Minute).Unix(),
 			},
 		},
@@ -93,7 +93,7 @@ func TestSessionSortUsesConnectionScopedSemanticKeys(t *testing.T) {
 	st := &State{
 		RemoteSwitchHistory: []RemoteSwitchHistoryEntry{
 			{
-				Session: Identity{
+				Session: HistoryIdentity{
 					Origin:       "ssh",
 					ConnectionID: "two",
 					Name:         historyTestSessionName,
@@ -128,7 +128,7 @@ func TestSessionSortIsolatesSameNameOnDifferentSockets(t *testing.T) {
 	st := &State{
 		SwitchHistory: []SwitchHistoryEntry{
 			{
-				Session: Identity{
+				Session: HistoryIdentity{
 					Socket: "/tmp/tmux-1000/active",
 					Name:   "work",
 				},

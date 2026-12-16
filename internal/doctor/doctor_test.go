@@ -911,19 +911,23 @@ func TestHistoryState_Valid(t *testing.T) {
 	validState := &session.State{
 		Version: session.CurrentHistoryVersion,
 		SwitchHistory: []session.SwitchHistoryEntry{
-			{Session: session.Identity{Name: "dev"}, LastSwitchUnix: 12345},
+			{Session: session.HistoryIdentity{Name: "dev"}, LastSwitchUnix: 12345},
 		},
 		RemoteSwitchHistory: []session.RemoteSwitchHistoryEntry{
-			{Session: session.Identity{Name: "remote-box"}, LastSwitchUnix: 67890},
+			{Session: session.HistoryIdentity{Name: "remote-box"}, LastSwitchUnix: 67890},
 		},
 		AgentViewHistory: []session.AgentViewHistoryEntry{
-			{Session: session.Identity{Name: "agent-sess"}, PaneID: "%1", ViewedAtUnixNano: 11111},
+			{
+				Session:          session.HistoryIdentity{Name: "agent-sess"},
+				PaneID:           "%1",
+				ViewedAtUnixNano: 11111,
+			},
 		},
 		LastAutosaveUnix: 0,
 		PopupDisplayMode: "",
 	}
 
-	if err := session.SaveState(t.Context(), historyPath, validState); err != nil {
+	if err := session.NewHistoryStore(historyPath).Save(t.Context(), validState); err != nil {
 		t.Fatalf("saving valid state: %v", err)
 	}
 
@@ -1060,7 +1064,7 @@ func TestHistoryState_BytesUntouched(t *testing.T) {
 	validState := &session.State{
 		Version: session.CurrentHistoryVersion,
 		SwitchHistory: []session.SwitchHistoryEntry{
-			{Session: session.Identity{Name: "important-project"}, LastSwitchUnix: 999999},
+			{Session: session.HistoryIdentity{Name: "important-project"}, LastSwitchUnix: 999999},
 		},
 		RemoteSwitchHistory: nil,
 		AgentViewHistory:    nil,
@@ -1068,7 +1072,7 @@ func TestHistoryState_BytesUntouched(t *testing.T) {
 		PopupDisplayMode:    "",
 	}
 
-	if err := session.SaveState(t.Context(), historyPath, validState); err != nil {
+	if err := session.NewHistoryStore(historyPath).Save(t.Context(), validState); err != nil {
 		t.Fatal(err)
 	}
 

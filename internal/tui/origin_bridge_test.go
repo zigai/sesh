@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
 )
@@ -22,8 +23,8 @@ func TestOriginCatalogAddsDistinctRowsWithoutReplacingLocalNames(t *testing.T) {
 				},
 			}, nil
 		},
-		LoadOriginSessions: func(context.Context) (string, []session.Session, error) {
-			return "Laptop", []session.Session{
+		LoadOriginSessions: func(context.Context) ([]session.Session, error) {
+			return []session.Session{
 				{
 					ID:     "$1",
 					Name:   "work",
@@ -43,7 +44,7 @@ func TestOriginCatalogAddsDistinctRowsWithoutReplacingLocalNames(t *testing.T) {
 		t.Fatalf("combined rows = %#v, %v", result.sessions, result.catalogErr)
 	}
 
-	if result.sessions[0].SemanticIdentity() == result.sessions[1].SemanticIdentity() {
+	if result.sessions[0].HistoryIdentity() == result.sessions[1].HistoryIdentity() {
 		t.Fatal("origin and local names collided")
 	}
 }
@@ -56,10 +57,10 @@ func TestInitialLocalRowsAppearBeforeOriginDiscoveryCompletes(t *testing.T) {
 				Sessions: []session.Session{{ID: "$1", Name: "local", Kind: session.KindLive}},
 			}, nil
 		},
-		LoadOriginSessions: func(ctx context.Context) (string, []session.Session, error) {
+		LoadOriginSessions: func(ctx context.Context) ([]session.Session, error) {
 			select {
 			case <-releaseOrigin:
-				return "origin", []session.Session{
+				return []session.Session{
 					{
 						ID:     "$2",
 						Name:   "origin",
@@ -68,7 +69,7 @@ func TestInitialLocalRowsAppearBeforeOriginDiscoveryCompletes(t *testing.T) {
 					},
 				}, nil
 			case <-ctx.Done():
-				return "", nil, ctx.Err()
+				return nil, ctx.Err()
 			}
 		},
 	})
@@ -146,11 +147,11 @@ func TestOriginSwitchLogsOnlyItsFailureBoundary(t *testing.T) {
 
 	leaked := loggingTestWithCapturedStdStreams(t, func() {
 		trace := pressTestKey(t, model, keyCode(tea.KeyEnter))
-		if len(trace.results) != 1 || trace.quit || model.DeferredOriginDetach() {
+		if len(trace.results) != 1 || trace.quit || model.Result().Action != NoAction {
 			t.Fatalf(
-				"failed origin switch trace = %+v, detach %t",
+				"failed origin switch trace = %+v, result %+v",
 				trace,
-				model.DeferredOriginDetach(),
+				model.Result(),
 			)
 		}
 	})
@@ -173,7 +174,7 @@ func TestOriginDiscoveryDeadlinePreservesLocalCatalog(t *testing.T) {
 				Sessions: []session.Session{{ID: "$1", Name: "local"}},
 			}, nil
 		},
-		LoadOriginSessions: func(ctx context.Context) (string, []session.Session, error) {
+		LoadOriginSessions: func(ctx context.Context) ([]session.Session, error) {
 			deadline, present := ctx.Deadline()
 			if !present || time.Until(deadline) > originDiscoveryTimeout {
 				t.Error("optional origin discovery was not bounded")
@@ -182,7 +183,7 @@ func TestOriginDiscoveryDeadlinePreservesLocalCatalog(t *testing.T) {
 			<-ctx.Done()
 			expired = ctx.Err()
 
-			return "", nil, ctx.Err()
+			return nil, ctx.Err()
 		},
 	})
 
@@ -236,11 +237,13 @@ func checkOriginSelectionOutcome(t *testing.T, refused bool) {
 	}
 
 	trace := runActionTrace(t, model, command)
-	if calls != 1 || model.DeferredOriginDetach() == refused || trace.quit == refused {
+
+	detach := model.Result().Action == DetachOrigin
+	if calls != 1 || detach == refused || trace.quit == refused {
 		t.Fatalf(
 			"calls = %d, detach = %t, quit = %t",
 			calls,
-			model.DeferredOriginDetach(),
+			detach,
 			trace.quit,
 		)
 	}
@@ -261,21 +264,53 @@ func TestRemoteEntryDefersSSHUntilPickerCloses(t *testing.T) {
 		Kind:   session.KindLive,
 		Origin: session.OriginSSH,
 	}
-	model.deps.RemoteAttach = &testServiceAdapter{deps: &Dependencies{
-		AttachRemoteSession: func(context.Context, session.Session, string) (tea.ExecCommand, error) {
-			t.Fatal("SSH began before the picker released the terminal")
-			return nil, errTmuxUnavailable
-		},
-	}}
+	dependenciesForTest(model).AttachRemoteSession = func(
+		context.Context,
+		session.Session,
+		string,
+	) (tea.ExecCommand, error) {
+		t.Fatal("SSH began before the picker released the terminal")
+		return nil, errTmuxUnavailable
+	}
 
 	_, command := model.handleRemoteEnter(target, popupListRow{})()
 	if _, ok := command().(tea.QuitMsg); !ok {
 		t.Fatal("remote entry did not release the picker")
 	}
 
-	selected, _, present := model.DeferredRemoteAttach()
-	if !present || selected.ID != target.ID {
-		t.Fatal("remote entry lost its selected identity")
+	if result := model.Result(); result.Action != AttachRemote || result.Target.ID != target.ID {
+		t.Fatalf("Result() = %+v, want a remote attach to %q", result, target.ID)
+	}
+}
+
+func TestRemoteResumeAttachesItsPaneOnceTheSessionIsListed(t *testing.T) {
+	model := newTestModel()
+
+	t.Cleanup(func() { model.Close(t.Context()) })
+
+	resumed := action.ResumedAgent{Item: "w1", Session: testLiveRef("$4", "api"), Pane: "%6"}
+	if cmd := model.followResume(action.Peer("vps"), resumed); cmd != nil ||
+		model.Result().Action != NoAction {
+		t.Fatalf("resume before its session is listed = %+v, want the picker open", model.Result())
+	}
+
+	row := session.Session{ID: "$4", Name: "api", Kind: session.KindLive, Origin: session.OriginSSH}
+	row.RuntimeIdentity.ConnectionID = "vps"
+	model.sessions = []session.Session{row}
+
+	cmd := model.attachPendingResumeWhenListed()
+	if cmd == nil {
+		t.Fatal("listed remote session did not release the picker")
+	}
+
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("listed remote session did not quit the picker")
+	}
+
+	result := model.Result()
+	if result.Action != AttachRemote || result.Target.ID != "$4" ||
+		result.Target.RuntimeIdentity.ConnectionID != "vps" || result.PaneID != "%6" {
+		t.Fatalf("Result() = %+v, want a remote attach to vps $4 pane %%6", result)
 	}
 }
 

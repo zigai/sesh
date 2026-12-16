@@ -29,7 +29,7 @@ func TestPaneActionsRejectMissingServerOrInvalidPane(t *testing.T) {
 	workflow := &Workflow{}
 	target := Session{ID: "$1", Name: "dev", Kind: KindLive}
 
-	if _, err := workflow.ClosePaneTarget(
+	if _, err := workflow.ClosePane(
 		t.Context(),
 		target,
 		"%1",
@@ -38,30 +38,26 @@ func TestPaneActionsRejectMissingServerOrInvalidPane(t *testing.T) {
 		err,
 		errServerRequired,
 	) {
-		t.Fatalf("ClosePaneTarget without server = %v, want errServerRequired", err)
+		t.Fatalf("ClosePane without server = %v, want errServerRequired", err)
 	}
 
-	if _, err := workflow.RenameWindowTarget(
+	if _, err := workflow.RenameWindow(
 		t.Context(),
-		target,
-		"%1",
-		"review",
+		RenameWindowRequest{Session: target, PaneID: "%1", Name: "review"},
 	); !errors.Is(
 		err,
 		errServerRequired,
 	) {
-		t.Fatalf("RenameWindowTarget without server = %v, want errServerRequired", err)
+		t.Fatalf("RenameWindow without server = %v, want errServerRequired", err)
 	}
 
-	if _, err := workflow.RenameWindowTarget(
+	if _, err := workflow.RenameWindow(
 		t.Context(),
-		target,
-		"%1",
-		"   ",
+		RenameWindowRequest{Session: target, PaneID: "%1", Name: "   "},
 	); !errors.Is(
 		err,
 		ErrInvalidWindowName,
 	) {
-		t.Fatalf("RenameWindowTarget empty name = %v, want ErrInvalidWindowName", err)
+		t.Fatalf("RenameWindow empty name = %v, want ErrInvalidWindowName", err)
 	}
 }

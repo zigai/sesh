@@ -88,12 +88,12 @@ func TestPickerAgentSelectionSwitchesClientAndFocusesPane(t *testing.T) {
 	assertPickerClientDisplays(t, server, clientName, targetSession.ID())
 	assertPickerActiveWindow(t, targetSession, agentWindow)
 
-	st, err := session.LoadState(historyPath)
+	st, err := session.NewHistoryStore(historyPath).Load()
 	if err != nil {
 		t.Fatalf("loading history after switch: %v", err)
 	}
 
-	if got := st.GetLastAgentView(target.SemanticIdentity(), string(agentPane)); got == 0 {
+	if got := st.GetLastAgentView(target.HistoryIdentity(), string(agentPane)); got == 0 {
 		t.Fatal("deferred switch did not record agent view in history")
 	}
 }
@@ -172,7 +172,7 @@ func TestPopupHandoffSwitchesOnlyOpeningClientAfterPopupSelection(t *testing.T) 
 	}
 
 	originView := tui.AgentView{
-		Session: session.Identity{
+		Session: session.HistoryIdentity{
 			Origin: "local",
 			Socket: server.Endpoint().SocketPath,
 			Name:   "origin-agent-session",
@@ -197,7 +197,7 @@ func TestPopupHandoffSwitchesOnlyOpeningClientAfterPopupSelection(t *testing.T) 
 		ctx,
 		runtime.workspace,
 		gotmux.Streams{In: nil, Out: nil, Err: nil},
-		RemoteServices{Catalog: nil, Watcher: nil, Peer: nil, Attach: nil, OriginBridge: nil},
+		RemoteServices{Remote: nil, Peer: nil, OriginBridge: nil, Origin: nil},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -214,12 +214,12 @@ func TestPopupHandoffSwitchesOnlyOpeningClientAfterPopupSelection(t *testing.T) 
 	assertPickerClientDisplays(t, server, openingClient, targetSession.ID())
 	assertPickerClientDisplays(t, server, otherClient, origin.ID)
 
-	st, err := session.LoadState(runtime.workspace.History)
+	st, err := session.NewHistoryStore(runtime.workspace.History).Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	switched := session.Identity{
+	switched := session.HistoryIdentity{
 		Origin: "local",
 		Socket: server.Endpoint().SocketPath,
 		Name:   "mobile-target",

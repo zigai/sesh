@@ -4,10 +4,13 @@ package picker
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/samber/oops"
 
+	"github.com/zigai/sesh/internal/app"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/tui"
 )
@@ -37,22 +40,39 @@ func TestBuildPickerModelUnknownPresentation(t *testing.T) {
 func TestPopupPickerDefersAgentViewsInMemory(t *testing.T) {
 	t.Parallel()
 
-	alpha := session.Identity{Origin: "local", Socket: "/tmp/tmux.sock", Name: "alpha"}
-	beta := session.Identity{Origin: "local", Socket: "/tmp/tmux.sock", Name: "beta"}
+	alpha := session.HistoryIdentity{Origin: "local", Socket: "/tmp/tmux.sock", Name: "alpha"}
+	beta := session.HistoryIdentity{Origin: "local", Socket: "/tmp/tmux.sock", Name: "beta"}
 
-	inline := &services{popupChild: false}
-	if inline.DeferAgentViews([]tui.AgentView{{Session: alpha, PaneID: "%1"}}) {
-		t.Fatal("an inline picker deferred agent views; it must record them itself")
+	dir := filepath.Join(t.TempDir(), "history")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	history := filepath.Join(dir, "history.json")
+	inline := &services{popupChild: false, workspace: app.Workspace{History: history}}
+
+	write := inline.RecordAgentViews([]tui.AgentView{{Session: alpha, PaneID: "%1"}})
+	if write == nil {
+		t.Fatal("an inline picker deferred agent views; it must hand back their write")
+	}
+
+	if err := write(t.Context()); err != nil {
+		t.Fatalf("inline agent view write error = %v", err)
+	}
+
+	saved, err := session.NewHistoryStore(history).Load()
+	if err != nil || saved.GetLastAgentView(alpha, "%1") == 0 {
+		t.Fatalf("inline agent view write saved %+v, %v; want the alpha view", saved, err)
 	}
 
 	popup := &services{popupChild: true}
-	if !popup.DeferAgentViews(
+	if popup.RecordAgentViews(
 		[]tui.AgentView{{Session: alpha, PaneID: "%1"}, {Session: beta, PaneID: "%2"}},
-	) {
-		t.Fatal("a popup picker recorded agent views itself; it must defer them")
+	) != nil {
+		t.Fatal("a popup picker handed back a history write; it must keep the views")
 	}
 
-	popup.DeferAgentViews([]tui.AgentView{{Session: alpha, PaneID: "%1"}})
+	popup.RecordAgentViews([]tui.AgentView{{Session: alpha, PaneID: "%1"}})
 
 	got := popup.takeDeferredAgentViews()
 	want := []tui.AgentView{{Session: beta, PaneID: "%2"}, {Session: alpha, PaneID: "%1"}}

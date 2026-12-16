@@ -28,6 +28,12 @@ const (
 	barrierPendingRewrite = "pending_rewrite"
 )
 
+// DeleteRequest deletes an attached live session only when Force is set.
+type DeleteRequest struct {
+	Session NamedSession
+	Force   bool
+}
+
 type deleteStep struct {
 	Generation string
 	SessionIDs []string
@@ -36,79 +42,6 @@ type deleteStep struct {
 type deleteLiveTarget struct {
 	session   gotmux.Session
 	serverPID int
-}
-
-func (w *Workflow) DeleteSavedSessionTarget(
-	ctx context.Context,
-	generationID string, sessionID string,
-) (string, error) {
-	if w.server == nil {
-		return "", oops.In("session").Code("endpoint_required").Wrap(errServerRequired)
-	}
-
-	if w.repo == nil {
-		return "", oops.In("session").Code("repository_unavailable").Wrap(errRepositoryRequired)
-	}
-
-	ctx = withSessionLog(ctx, "", sessionID)
-
-	lease, err := w.acquireDeleteLease(ctx)
-	if err != nil {
-		return "", w.fail(ctx, "delete_saved", err)
-	}
-
-	rewriteID, deleteErr := w.deleteSavedSessionTarget(ctx, generationID, sessionID)
-
-	closeErr := closeLease(lease)
-	if err := errors.Join(deleteErr, closeErr); err != nil {
-		return rewriteID, w.fail(ctx, "delete_saved", err)
-	}
-
-	zerolog.Ctx(ctx).Info().
-		Str("component", "session").
-		Str("operation", "delete_saved").
-		Str("status", "ok").
-		Str("generation", generationID).
-		Func(sessionLogFields(ctx)).
-		Msg("saved session deleted")
-
-	return rewriteID, nil
-}
-
-func manifestHasSessionID(manifest model.Manifest, sessionID string) bool {
-	if sessionID == "" {
-		return false
-	}
-
-	for _, saved := range manifest.Sessions {
-		if saved.ID == sessionID {
-			return true
-		}
-	}
-
-	return false
-}
-
-func savedRewriteError(rewriteID string, err error) error {
-	switch {
-	case errors.Is(err, store.ErrUncertain):
-		return oops.In("session").
-			Code("publication_uncertain").
-			With("operation", "remove_sessions").
-			With("rewrite_id", rewriteID).
-			Wrap(err)
-	case errors.Is(err, store.ErrRecoveryRequired):
-		return oops.In("session").
-			Code("recovery_required").
-			With("operation", "remove_sessions").
-			With("rewrite_id", rewriteID).
-			Wrap(err)
-	default:
-		return oops.In("session").
-			Code("rewrite_failed").
-			With("operation", "remove_sessions").
-			Wrap(err)
-	}
 }
 
 func initialDeleteOutcome() DeleteOutcome {
@@ -143,20 +76,15 @@ func logDeleteSuccess(ctx context.Context, operation string, out DeleteOutcome) 
 		Msg("session deleted")
 }
 
-func (w *Workflow) DeleteSessionEverywhere(
+// Delete removes the live session and the session from the current saved generation. A nil
+// repo deletes only the live session. When Session.ExpectedID is set, a missing live session
+// also fails with ErrSessionReplaced.
+func (w *Workflow) Delete(
 	ctx context.Context,
-	name string,
-	force bool,
+	repo *store.Repository,
+	req DeleteRequest,
 ) (DeleteOutcome, error) {
-	return w.DeleteSessionTargetEverywhere(ctx, name, "", force)
-}
-
-func (w *Workflow) DeleteSessionTargetEverywhere(
-	ctx context.Context,
-	name string,
-	expectedSessionID string,
-	force bool,
-) (DeleteOutcome, error) {
+	name, expectedSessionID, force := req.Session.Name, req.Session.ExpectedID, req.Force
 	out := initialDeleteOutcome()
 
 	if w.server == nil {
@@ -182,6 +110,7 @@ func (w *Workflow) DeleteSessionTargetEverywhere(
 
 	live, plan, prepErr := w.prepareDeleteTargetAndPlan(
 		ctx,
+		repo,
 		name,
 		expectedSessionID,
 		endpointScope,
@@ -209,12 +138,13 @@ func (w *Workflow) DeleteSessionTargetEverywhere(
 
 	out.HistoryUpdated = true
 
-	if applyErr := w.applySavedDelete(ctx, plan, &out); applyErr != nil {
+	if applyErr := applySavedDelete(ctx, repo, plan, &out); applyErr != nil {
 		return out, w.fail(ctx, "delete", errors.Join(applyErr, closeLease(lease)))
 	}
 
 	if killErr := w.revalidateAndDeleteLive(
 		ctx,
+		repo,
 		live,
 		name,
 		endpointScope,
@@ -233,9 +163,13 @@ func (w *Workflow) DeleteSessionTargetEverywhere(
 	return out, nil
 }
 
-// DeleteSavedSession removes the named session from the current saved generation and leaves a
-// live session with the same name running.
-func (w *Workflow) DeleteSavedSession(ctx context.Context, name string) (DeleteOutcome, error) {
+// DeleteSaved removes the named session from the current saved generation and leaves a live
+// session with the same name running. A nil repo finds no saved session.
+func (w *Workflow) DeleteSaved(
+	ctx context.Context,
+	repo *store.Repository,
+	name string,
+) (DeleteOutcome, error) {
 	out := initialDeleteOutcome()
 
 	if w.server == nil {
@@ -249,7 +183,7 @@ func (w *Workflow) DeleteSavedSession(ctx context.Context, name string) (DeleteO
 		return out, w.fail(ctx, "delete_saved", leaseErr)
 	}
 
-	deleteErr := w.deleteSavedSession(ctx, name, &out)
+	deleteErr := w.deleteSavedSession(ctx, repo, name, &out)
 
 	if err := errors.Join(deleteErr, closeLease(lease)); err != nil {
 		return out, w.fail(ctx, "delete_saved", err)
@@ -260,7 +194,12 @@ func (w *Workflow) DeleteSavedSession(ctx context.Context, name string) (DeleteO
 	return out, nil
 }
 
-func (w *Workflow) deleteSavedSession(ctx context.Context, name string, out *DeleteOutcome) error {
+func (w *Workflow) deleteSavedSession(
+	ctx context.Context,
+	repo *store.Repository,
+	name string,
+	out *DeleteOutcome,
+) error {
 	endpointScope, err := model.EndpointScope(w.server.Endpoint().SocketPath)
 	if err != nil {
 		return oops.In("session").
@@ -269,7 +208,7 @@ func (w *Workflow) deleteSavedSession(ctx context.Context, name string, out *Del
 			Wrap(err)
 	}
 
-	plan, err := w.planSavedDelete(ctx, name, endpointScope, out)
+	plan, err := planSavedDelete(ctx, repo, name, endpointScope, out)
 	if err != nil {
 		return err
 	}
@@ -280,66 +219,12 @@ func (w *Workflow) deleteSavedSession(ctx context.Context, name string, out *Del
 			Wrapf(ErrSessionNotFound, "saved session %q not found", name)
 	}
 
-	return w.applySavedDelete(ctx, plan, out)
-}
-
-func (w *Workflow) deleteSavedSessionTarget(
-	ctx context.Context,
-	generationID string, sessionID string,
-) (string, error) {
-	endpointScope, err := model.EndpointScope(w.server.Endpoint().SocketPath)
-	if err != nil {
-		return "", oops.In("session").
-			Code("invalid_endpoint").
-			With("operation", "scope_endpoint").
-			Wrap(err)
-	}
-
-	manifest, err := w.repo.Read(ctx, generationID)
-	if err != nil {
-		return "", oops.In("session").
-			Code("repository_unavailable").
-			With("operation", "read_generation").
-			Wrap(err)
-	}
-
-	if manifest.Source.EndpointScope == "" {
-		return "", savedSessionScopeConflict("", "delete_saved")
-	}
-
-	if manifest.Source.EndpointScope != endpointScope {
-		return "", oops.In("session").
-			Code("saved_session_scope_conflict").
-			With("operation", "delete_saved").
-			Wrap(ErrSavedSessionScopeConflict)
-	}
-
-	if !manifestHasSessionID(manifest, sessionID) {
-		return "", oops.In("session").
-			Code("not_found").
-			With("operation", "delete_saved").
-			Wrap(ErrSessionNotFound)
-	}
-
-	rewriteID, err := newRewriteID()
-	if err != nil {
-		return "", err
-	}
-
-	result, err := w.repo.RemoveSessions(ctx, rewriteID, generationID, []string{sessionID})
-	if err == nil {
-		return result.ID, nil
-	}
-
-	if errors.Is(err, store.ErrRecoveryRequired) || errors.Is(err, store.ErrUncertain) {
-		return rewriteID, savedRewriteError(rewriteID, err)
-	}
-
-	return "", savedRewriteError("", err)
+	return applySavedDelete(ctx, repo, plan, out)
 }
 
 func (w *Workflow) prepareDeleteTargetAndPlan(
 	ctx context.Context,
+	repo *store.Repository,
 	name string,
 	expectedSessionID string,
 	endpointScope string,
@@ -358,7 +243,7 @@ func (w *Workflow) prepareDeleteTargetAndPlan(
 			Wrap(ErrSessionReplaced)
 	}
 
-	plan, planErr := w.planSavedDelete(ctx, name, endpointScope, out)
+	plan, planErr := planSavedDelete(ctx, repo, name, endpointScope, out)
 	if planErr != nil {
 		return deleteLiveTarget{}, nil, planErr
 	}
@@ -374,13 +259,14 @@ func (w *Workflow) prepareDeleteTargetAndPlan(
 
 func (w *Workflow) revalidateAndDeleteLive(
 	ctx context.Context,
+	repo *store.Repository,
 	live deleteLiveTarget,
 	name string,
 	endpointScope string,
 	force bool,
 	out *DeleteOutcome,
 ) error {
-	if revalErr := w.revalidateSavedDeletions(ctx, name, endpointScope); revalErr != nil {
+	if revalErr := revalidateSavedDeletions(ctx, repo, name, endpointScope); revalErr != nil {
 		return revalErr
 	}
 
@@ -487,16 +373,17 @@ func (w *Workflow) prepareRequiredLiveTarget(
 	return deleteLiveTarget{session: sess, serverPID: probe.Identity.PID}, nil
 }
 
-func (w *Workflow) planSavedDelete(
+func planSavedDelete(
 	ctx context.Context,
+	repo *store.Repository,
 	name string, endpointScope string,
 	out *DeleteOutcome,
 ) ([]deleteStep, error) {
-	if w.repo == nil {
+	if repo == nil {
 		return nil, nil
 	}
 
-	catalog, err := w.repo.SettleAbandonedAttempts(ctx)
+	catalog, err := repo.SettleAbandonedAttempts(ctx)
 	if err != nil {
 		return nil, oops.In("session").
 			Code("repository_unavailable").
@@ -515,7 +402,7 @@ func (w *Workflow) planSavedDelete(
 		return nil, nil
 	}
 
-	manifest, err := w.repo.Read(ctx, catalog.Current)
+	manifest, err := repo.Read(ctx, catalog.Current)
 	if err != nil {
 		return nil, oops.In("session").
 			Code("repository_unavailable").
@@ -553,8 +440,9 @@ func (w *Workflow) planSavedDelete(
 	return []deleteStep{{Generation: catalog.Current, SessionIDs: sessionIDs}}, nil
 }
 
-func (w *Workflow) applySavedDelete(
+func applySavedDelete(
 	ctx context.Context,
+	repo *store.Repository,
 	plan []deleteStep,
 	out *DeleteOutcome,
 ) error {
@@ -567,7 +455,7 @@ func (w *Workflow) applySavedDelete(
 				Wrap(err)
 		}
 
-		result, err := w.repo.RemoveSessions(ctx, rewriteID, step.Generation, step.SessionIDs)
+		result, err := repo.RemoveSessions(ctx, rewriteID, step.Generation, step.SessionIDs)
 		if err != nil {
 			if errors.Is(err, store.ErrRecoveryRequired) || errors.Is(err, store.ErrUncertain) {
 				out.PendingRewrites = append(out.PendingRewrites, rewriteID)
@@ -706,16 +594,17 @@ func sameLiveDeleteTarget(
 		initialSessionID != "" && initialSessionID == currentSessionID
 }
 
-func (w *Workflow) revalidateSavedDeletions(
+func revalidateSavedDeletions(
 	ctx context.Context,
+	repo *store.Repository,
 	name string,
 	endpointScope string,
 ) error {
-	if w.repo == nil {
+	if repo == nil {
 		return nil
 	}
 
-	catalogAfter, catErr := w.repo.Inspect(ctx)
+	catalogAfter, catErr := repo.Inspect(ctx)
 	if catErr != nil {
 		return oops.In("session").
 			Code("repository_unavailable").
@@ -727,7 +616,7 @@ func (w *Workflow) revalidateSavedDeletions(
 		return nil
 	}
 
-	manifest, readErr := w.repo.Read(ctx, catalogAfter.Current)
+	manifest, readErr := repo.Read(ctx, catalogAfter.Current)
 	if readErr != nil {
 		return oops.In("session").
 			Code("repository_unavailable").
@@ -800,7 +689,7 @@ func (w *Workflow) deleteHistory(ctx context.Context, name string) error {
 		return nil
 	}
 
-	_, err := UpdateState(ctx, w.historyPath, func(st *State) {
+	_, err := w.history.Update(ctx, func(st *State) {
 		st.DeleteSession(ident)
 	})
 

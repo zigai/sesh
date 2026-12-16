@@ -93,17 +93,13 @@ func TestOriginPickerAdapterResolvesClientFromContextOutsideTmuxEnv(t *testing.T
 
 	popupCtx := cmdpicker.WithInvokingClient(ctx, clientName, gotmux.TmuxVars{})
 
-	label, rows, err := services.OriginBridge.LoadOriginSessions(popupCtx)
+	rows, err := services.OriginBridge.LoadSessions(popupCtx)
 	if err != nil {
-		t.Fatalf("LoadOriginSessions(popupCtx) error = %v, want nil for non-bridged client", err)
+		t.Fatalf("LoadSessions(popupCtx) error = %v, want nil for non-bridged client", err)
 	}
 
-	if label != "" || rows != nil {
-		t.Fatalf(
-			"LoadOriginSessions(popupCtx) = (%q, %#v), want empty non-bridged result",
-			label,
-			rows,
-		)
+	if rows != nil {
+		t.Fatalf("LoadSessions(popupCtx) = %#v, want empty non-bridged result", rows)
 	}
 
 	if _, err := originReturnAction(popupCtx, server.Endpoint().SocketPath); err != nil {

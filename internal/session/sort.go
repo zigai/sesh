@@ -17,8 +17,8 @@ func SortSessions(sessions []Session, st *State) {
 		bLastSwitch := int64(0)
 
 		if st != nil {
-			aLastSwitch = st.GetLastSwitch(a.SemanticIdentity())
-			bLastSwitch = st.GetLastSwitch(b.SemanticIdentity())
+			aLastSwitch = st.GetLastSwitch(a.HistoryIdentity())
+			bLastSwitch = st.GetLastSwitch(b.HistoryIdentity())
 		}
 
 		if order := cmp.Compare(bLastSwitch, aLastSwitch); order != 0 {
@@ -33,6 +33,6 @@ func SortSessions(sessions []Session, st *State) {
 			return order
 		}
 
-		return cmp.Compare(a.EntityKey(), b.EntityKey())
+		return cmp.Compare(a.CatalogKey(), b.CatalogKey())
 	})
 }

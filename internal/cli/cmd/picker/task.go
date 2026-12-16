@@ -620,7 +620,7 @@ func loadTaskChoices(
 		return choices, oops.In("cli").With("operation", "configure_remote_task").Wrap(err)
 	}
 
-	if choices.remote.Catalog == nil || choices.remote.Peer == nil {
+	if choices.remote.Remote == nil || choices.remote.Peer == nil {
 		return choices, nil
 	}
 
@@ -690,7 +690,7 @@ func taskPickerOptions(project string, offered action.TaskOffered) taskpicker.Op
 }
 
 func handOffRemoteTask(ctx context.Context, handoffPath string, picked pickedTask) error {
-	if picked.remote.Watcher == nil {
+	if picked.remote.Remote == nil {
 		return oops.In("cli").
 			With("operation", "attach_remote_task").
 			Wrap(errRemoteAttachUnavailable)
@@ -759,7 +759,7 @@ func waitRemoteTaskSession(
 	)
 
 	// A new project session reaches the remote catalog only with the peer's next inventory.
-	err := picked.remote.Watcher.WatchRemoteCatalog(
+	err := picked.remote.Remote.WatchCatalog(
 		watching,
 		func(catalog tui.RemoteCatalog, err error) {
 			if err != nil || listed {
@@ -830,14 +830,7 @@ func emptyCaller() action.Caller {
 }
 
 func emptyRemoteServices() RemoteServices {
-	return RemoteServices{
-		Catalog:      nil,
-		Watcher:      nil,
-		Peer:         nil,
-		Attach:       nil,
-		OriginBridge: nil,
-		Origin:       nil,
-	}
+	return RemoteServices{Remote: nil, Peer: nil, OriginBridge: nil, Origin: nil}
 }
 
 func emptyTaskOffered() action.TaskOffered {
@@ -866,7 +859,7 @@ func checkoutDirectories(locations []task.Location) []string {
 }
 
 func (choices *taskChoices) listMachines() ([]taskpicker.Machine, error) {
-	catalog, err := choices.remote.Catalog.LoadRemoteCatalog()
+	catalog, err := choices.remote.Remote.LoadCatalog()
 	if err != nil {
 		return nil, err
 	}

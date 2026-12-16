@@ -444,7 +444,7 @@ func appendCustomFieldTargets(
 
 func customFieldSessionRowKey(row session.Session) string {
 	if row.Saved() {
-		return row.EntityKey()
+		return row.CatalogKey()
 	}
 
 	return row.RuntimeIdentity.ConnectionID + "|session:" + row.ID

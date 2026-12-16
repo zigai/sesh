@@ -867,7 +867,7 @@ func (m *Model) agentIdleUnread(row session.Session, agent session.AgentSession)
 
 	lastViewed := int64(0)
 	if m.state != nil {
-		lastViewed = m.state.GetLastAgentView(row.SemanticIdentity(), agent.PaneID)
+		lastViewed = m.state.GetLastAgentView(row.HistoryIdentity(), agent.PaneID)
 	}
 
 	return lastViewed < agent.StatusSince.UnixNano()
@@ -889,9 +889,9 @@ func (m *Model) hasActiveAgentView(row session.Session, agent session.AgentSessi
 	if m.state != nil {
 		var lastSwitch int64
 		if row.Origin == session.OriginSSH {
-			lastSwitch = m.state.GetLastRemoteSwitch(row.SemanticIdentity())
+			lastSwitch = m.state.GetLastRemoteSwitch(row.HistoryIdentity())
 		} else {
-			lastSwitch = m.state.GetLastSwitch(row.SemanticIdentity())
+			lastSwitch = m.state.GetLastSwitch(row.HistoryIdentity())
 		}
 
 		if lastSwitch >= agent.StatusSince.Unix() {

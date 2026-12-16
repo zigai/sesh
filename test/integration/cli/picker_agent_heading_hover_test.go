@@ -26,7 +26,7 @@ func TestAgentsPopupHoverKeepsVisibleSessionHeadingInPlace(t *testing.T) {
 	fixture := newCLISessionFixture(t)
 
 	registryPath := prepareHeadingHoverRegistry(t, fixture, root)
-	if err := session.SaveState(t.Context(), fixture.historyPath, &session.State{
+	if err := session.NewHistoryStore(fixture.historyPath).Save(t.Context(), &session.State{
 		Version: session.CurrentHistoryVersion, PopupDisplayMode: "agents",
 	}); err != nil {
 		t.Fatal(err)

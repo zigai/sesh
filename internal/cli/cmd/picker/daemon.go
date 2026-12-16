@@ -865,16 +865,15 @@ func (d *pickerDaemon) finishDaemonPopup(
 	runErr error,
 ) (byte, bool) {
 	completed := runErr == nil && ctx.Err() == nil
-	target, selected := finalModel.DeferredSwitchTarget()
-	_, _, remoteAttach := finalModel.DeferredRemoteAttach()
-	remoteAttach = completed && remoteAttach
+	result := finalModel.Result()
 
-	if !parsed.popupChild || remoteAttach {
+	if !parsed.popupChild || (completed && result.Action == tui.AttachRemote) {
 		code := finishDirectPopup(
 			ctx,
 			inFile,
 			outFile,
 			finalModel,
+			result,
 			svc,
 			state,
 			popupFields(clientName, parsed.mode),
@@ -890,7 +889,7 @@ func (d *pickerDaemon) finishDaemonPopup(
 	_ = inFile.Close()
 	_ = outFile.Close()
 
-	if completed && selected && validPopupTarget(target) {
+	if completed && result.Action == tui.SwitchSession && validPopupTarget(result.Target) {
 		return d.finishDaemonSwitch(
 			ctx,
 			conn,
@@ -900,7 +899,7 @@ func (d *pickerDaemon) finishDaemonPopup(
 			state,
 			parsed,
 			clientName,
-			target,
+			result,
 		)
 	}
 
@@ -908,6 +907,7 @@ func (d *pickerDaemon) finishDaemonPopup(
 		ctx,
 		conn,
 		finalModel,
+		result,
 		svc,
 		workspace,
 		state,
@@ -927,17 +927,12 @@ func (d *pickerDaemon) finishDaemonSwitch(
 	state *session.State,
 	parsed daemonPopupArgs,
 	clientName string,
-	target session.Session,
+	result tui.Result,
 ) (byte, bool) {
-	paneID := finalModel.DeferredSwitchPane()
+	target := result.Target
+	paneID := result.PaneID
 
-	var (
-		navLock    *agents.NavigationLock
-		navLockErr error
-	)
-	if paneID != "" {
-		navLock, navLockErr = svc.acquireAgentNavigationLock(ctx, clientName)
-	}
+	focus := svc.beginPickerFocus(ctx, clientName, target, paneID)
 
 	res, switchErr := svc.workflow.SwitchPopupClient(ctx, session.PopupSwitchRequest{
 		Target:          target,
@@ -976,8 +971,7 @@ func (d *pickerDaemon) finishDaemonSwitch(
 			target,
 			paneID,
 			res,
-			navLock,
-			navLockErr,
+			focus,
 			views,
 			heights,
 			switchErr,
@@ -991,6 +985,7 @@ func (d *pickerDaemon) finishDaemonNonSwitch(
 	ctx context.Context,
 	conn *net.UnixConn,
 	finalModel *tui.Model,
+	result tui.Result,
 	svc *services,
 	workspace app.Workspace,
 	state *session.State,
@@ -999,10 +994,15 @@ func (d *pickerDaemon) finishDaemonNonSwitch(
 	completed bool,
 	runErr error,
 ) (byte, bool) {
-	replay := finalModel.ReplayKey()
-	project := finalModel.TaskProject()
-	originDetach := completed && finalModel.DeferredOriginDetach()
-	needsExplicitClose := completed && (replay != "" || project != "" || originDetach)
+	replay := completed && result.Action == tui.ReplayKey
+
+	project := ""
+	if result.Action == tui.OpenTaskProject {
+		project = result.Project
+	}
+
+	originDetach := completed && result.Action == tui.DetachOrigin
+	needsExplicitClose := replay || (completed && project != "") || originDetach
 
 	if needsExplicitClose {
 		_ = closePopupByName(ctx, svc.server, clientName)
@@ -1013,8 +1013,8 @@ func (d *pickerDaemon) finishDaemonNonSwitch(
 		detachErr = svc.detachInvokingClient(ctx)
 	}
 
-	if completed && replay != "" {
-		_ = replayPickerKey(ctx, svc.server, replay, clientName)
+	if replay {
+		_ = replayPickerKey(ctx, svc.server, result.Key, clientName)
 	}
 
 	code := byte(0)
@@ -1107,25 +1107,26 @@ func (d *pickerDaemon) finishPopupBookkeeping(
 	target session.Session,
 	paneID string,
 	res session.PopupSwitchResult,
-	navLock *agents.NavigationLock,
-	navLockErr error,
+	focus *agents.PendingFocus,
 	views []tui.AgentView,
 	heights []session.PopupHeight,
 	switchErr error,
 ) {
 	defer finalModel.Close(ctx)
-	defer func() {
-		if navLock != nil {
-			logPickerDegraded(ctx, "release_navigation_lock", "lock_release_failed",
-				"agent navigation lock was not released", navLock.Release(ctx))
-		}
-	}()
+
+	cancelFocus := func() {
+		logPickerDegraded(ctx, "cancel_agent_focus", "navigation_lock_failed",
+			"agent navigation lock could not be taken or released", focus.Cancel(ctx))
+	}
+	defer cancelFocus()
 
 	if svc.initialReads != nil {
 		svc.initialReads.finish()
 	}
 
 	if switchErr != nil {
+		cancelFocus()
+
 		switchedName := ""
 		if res.Outcome.Started {
 			switchedName = res.Outcome.SessionName
@@ -1142,14 +1143,11 @@ func (d *pickerDaemon) finishPopupBookkeeping(
 	}
 
 	if viewPaneID != "" {
-		views = append(views, tui.AgentView{Session: target.SemanticIdentity(), PaneID: viewPaneID})
+		views = append(views, tui.AgentView{Session: target.HistoryIdentity(), PaneID: viewPaneID})
 	}
 
-	if paneID != "" {
-		err := svc.recordFocusedAgentPaneLocked(ctx, navLock, navLockErr, target, paneID, res)
-		logPickerDegraded(ctx, "focus_picker_pane", "focus_failed",
-			"selected agent pane was not focused", err)
-	}
+	logPickerDegraded(ctx, "focus_picker_pane", "focus_failed",
+		"could not finish agent pane navigation", recordPickerFocus(ctx, focus, res))
 
 	logPickerStateFailure(ctx, svc.recordPickerState(ctx, res.Outcome.SessionName, views, heights))
 
@@ -1468,6 +1466,7 @@ func finishDirectPopup(
 	inFile *os.File,
 	outFile *os.File,
 	finalModel *tui.Model,
+	result tui.Result,
 	svc *services,
 	state *session.State,
 	fields func(*zerolog.Event),
@@ -1477,7 +1476,7 @@ func finishDirectPopup(
 	var deferredErr error
 	if completed {
 		// Remote sessions and non-popup selections run directly in the popup's terminal.
-		deferredErr = runPickerDeferred(ctx, inFile, outFile, outFile, finalModel, svc)
+		deferredErr = runPickerDeferred(ctx, inFile, outFile, outFile, result, svc)
 		if deferredErr != nil {
 			logPopupFailure(ctx, "run_picker_deferred", "deferred_action_failed",
 				"daemon picker selection failed", fields, deferredErr)

@@ -56,7 +56,7 @@ func TestPickAttachTargetPrecedence(t *testing.T) {
 		}
 		hist := []session.SwitchHistoryEntry{
 			{
-				Session: session.Identity{
+				Session: session.HistoryIdentity{
 					Origin: string(session.OriginLocal),
 					Name:   "alpha",
 				},
@@ -73,11 +73,14 @@ func TestPickAttachTargetPrecedence(t *testing.T) {
 	t.Run("history beats main when neither live nor snapshot has timestamps", func(t *testing.T) {
 		hist := []session.SwitchHistoryEntry{
 			{
-				Session:        session.Identity{Origin: string(session.OriginSSH), Name: "beta"},
+				Session: session.HistoryIdentity{
+					Origin: string(session.OriginSSH),
+					Name:   "beta",
+				},
 				LastSwitchUnix: 900,
 			},
 			{
-				Session: session.Identity{
+				Session: session.HistoryIdentity{
 					Origin: string(session.OriginLocal),
 					Name:   "alpha",
 				},

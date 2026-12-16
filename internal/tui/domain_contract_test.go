@@ -187,8 +187,8 @@ func TestStandaloneLiveEnterDefersTerminalAttachToApplication(t *testing.T) {
 
 	model := newTestModelWithDeps(Dependencies{
 		TmuxIsInsideTmux: func() bool { return false },
-		EnterSession: func(_ context.Context, s session.Session) (EnterOutcome, error) {
-			return EnterOutcome{SessionName: s.Name, Action: EnterNeedsAttach, Restored: false}, nil
+		PrepareEntry: func(_ context.Context, s session.Session) (Result, error) {
+			return Result{Action: AttachLocal, Target: s}, nil
 		},
 	})
 	model.mode = modeFullscreen
@@ -217,17 +217,13 @@ func TestStandaloneLiveEnterDefersTerminalAttachToApplication(t *testing.T) {
 		t.Fatalf("nextModel = %T, want *Model", nextModel)
 	}
 
-	deferredTarget, ok := res.DeferredAttachTarget()
-	if !ok {
-		t.Fatal("DeferredAttachTarget() reported false, want true")
+	result := res.Result()
+	if result.Action != AttachLocal {
+		t.Fatalf("Result().Action = %v, want AttachLocal", result.Action)
 	}
 
-	if deferredTarget.ID != target.ID || deferredTarget.Name != target.Name {
-		t.Fatalf("deferred target = %+v, want %+v", deferredTarget, target)
-	}
-
-	if res.DeferredAttachSession() != target.Name {
-		t.Fatalf("DeferredAttachSession() = %q, want %q", res.DeferredAttachSession(), target.Name)
+	if result.Target.ID != target.ID || result.Target.Name != target.Name {
+		t.Fatalf("attach target = %+v, want %+v", result.Target, target)
 	}
 }
 
@@ -349,14 +345,14 @@ func TestActionsPreserveImmutableTargetIdentityDuringConcurrentRefresh(t *testin
 	var receivedTarget session.Session
 
 	model := newTestModelWithDeps(Dependencies{
-		EnterSession: func(_ context.Context, s session.Session) (EnterOutcome, error) {
+		PrepareEntry: func(_ context.Context, s session.Session) (Result, error) {
 			receivedTarget = s
 
 			close(actionDispatched)
 
 			<-refreshCompleted
 
-			return EnterOutcome{SessionName: s.Name, Action: EnterCompleted, Restored: false}, nil
+			return Result{Action: SwitchSession, Target: s}, nil
 		},
 	})
 	model.mode = modeInline
@@ -408,8 +404,13 @@ func TestActionsPreserveImmutableTargetIdentityDuringConcurrentRefresh(t *testin
 		t.Fatalf("action received target = %+v, want targetA %+v", receivedTarget, targetA)
 	}
 
-	if resultMsg.target.ID != targetA.ID {
-		t.Fatalf("resultMsg.target.ID = %q, want %q", resultMsg.target.ID, targetA.ID)
+	if resultMsg.target.ID != targetA.ID || resultMsg.exit.Target.ID != targetA.ID {
+		t.Fatalf(
+			"result target = %q, exit target = %q, want %q",
+			resultMsg.target.ID,
+			resultMsg.exit.Target.ID,
+			targetA.ID,
+		)
 	}
 }
 

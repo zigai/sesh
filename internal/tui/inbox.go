@@ -2,7 +2,6 @@ package tui
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -39,11 +38,6 @@ const (
 	inboxOfflineIDPrefix = inboxGroupIDPrefix + "offline:"
 	taskRunPollInterval  = time.Second
 )
-
-type TaskSource interface {
-	LoadTasks(ctx context.Context) ([]task.Live, error)
-	SyncTasks(ctx context.Context, titles map[string]string) (bool, error)
-}
 
 type taskRunTickMsg struct{}
 

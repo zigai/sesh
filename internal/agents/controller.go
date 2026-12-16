@@ -17,13 +17,21 @@ import (
 
 const defaultLockTimeout = 3 * time.Second
 
-type Controller interface {
+type controller interface {
 	CurrentContext(ctx context.Context) (CurrentContext, error)
 	Panes(ctx context.Context) ([]PaneLocation, error)
 	SessionWindows(ctx context.Context, sessionID string) ([]SessionWindow, error)
 	Activate(ctx context.Context, current CurrentContext, target PaneLocation) error
 	History(ctx context.Context, clientKey string) (string, error)
 	SetHistory(ctx context.Context, clientKey string, raw string) error
+	// UpdateHistories reads both raw values, passes them to update and writes the results
+	// together; tmux refuses the write when its server restarted in between. An empty result
+	// unsets its key, and an update error leaves both values unchanged.
+	UpdateHistories(
+		ctx context.Context,
+		toggleKey string, historyKey string,
+		update func(toggle string, history string) (string, string, error),
+	) error
 	Lock(ctx context.Context, channel string) error
 	Unlock(ctx context.Context, channel string) error
 }
@@ -37,7 +45,7 @@ type tmuxController struct {
 	serverPID int
 }
 
-func NewTmuxController(server *gotmux.Server, target CurrentTarget) Controller {
+func newTmuxController(server *gotmux.Server, target CurrentTarget) *tmuxController {
 	return &tmuxController{server: server, target: target, getenv: os.Getenv, serverPID: 0}
 }
 
@@ -192,6 +200,46 @@ func (c *tmuxController) SetHistory(ctx context.Context, clientKey string, raw s
 		batch.UnsetGlobalSessionUserOption(option)
 	} else {
 		batch.SetGlobalSessionUserOption(option, raw)
+	}
+
+	if err := batch.Run(ctx); err != nil {
+		return oops.In("agents").Code("tmux_failed").With("operation", "write_history").Wrap(err)
+	}
+
+	return nil
+}
+
+func (c *tmuxController) UpdateHistories(
+	ctx context.Context,
+	toggleKey string, historyKey string,
+	update func(toggle string, history string) (string, string, error),
+) error {
+	toggleOpt := historyOptionName(toggleKey)
+	historyOpt := historyOptionName(historyKey)
+
+	res, err := c.server.Read(ctx, gotmux.ReadRequest{
+		GlobalSessionOptions: []string{toggleOpt, historyOpt},
+	})
+	if err != nil {
+		return oops.In("agents").Code("tmux_failed").With("operation", "read_history").Wrap(err)
+	}
+
+	rawToggle, _ := res.GlobalSessionOptions[toggleOpt].Get()
+	rawHistory, _ := res.GlobalSessionOptions[historyOpt].Get()
+
+	nextToggle, nextHistory, err := update(rawToggle, rawHistory)
+	if err != nil {
+		return err
+	}
+
+	batch := c.server.Batch().GuardServer(res.Server.Identity)
+
+	for _, option := range [][2]string{{toggleOpt, nextToggle}, {historyOpt, nextHistory}} {
+		if option[1] == "" {
+			batch.UnsetGlobalSessionUserOption(option[0])
+		} else {
+			batch.SetGlobalSessionUserOption(option[0], option[1])
+		}
 	}
 
 	if err := batch.Run(ctx); err != nil {

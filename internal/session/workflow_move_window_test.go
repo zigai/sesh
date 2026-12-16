@@ -46,9 +46,9 @@ func TestWindowMoveRejectsUnstableRemoteAndIdenticalTargets(t *testing.T) {
 func TestMovingAgentViewsPreservesSeenAndUnseenForEveryPane(t *testing.T) {
 	t.Parallel()
 
-	source := Identity{Origin: "local", Socket: "/socket", Name: "source"}
-	destination := Identity{Origin: "local", Socket: "/socket", Name: "dest"}
-	other := Identity{Origin: "ssh", ConnectionID: "other", Name: "source"}
+	source := HistoryIdentity{Origin: "local", Socket: "/socket", Name: "source"}
+	destination := HistoryIdentity{Origin: "local", Socket: "/socket", Name: "dest"}
+	other := HistoryIdentity{Origin: "ssh", ConnectionID: "other", Name: "source"}
 	state := defaultState()
 	state.AgentViewHistory = []AgentViewHistoryEntry{
 		{Session: source, PaneID: "%1", ViewedAtUnixNano: 100},

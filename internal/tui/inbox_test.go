@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,7 +126,7 @@ func refreshInbox(model *Model) {
 }
 
 func markViewed(model *Model, pane string, at time.Time) {
-	model.state.RecordAgentViewAt(model.sessions[0].SemanticIdentity(), pane, at)
+	model.state.RecordAgentViewAt(model.sessions[0].HistoryIdentity(), pane, at)
 }
 
 func inboxRowsForTest(model *Model) map[string][]string {
@@ -517,10 +518,10 @@ func TestInboxGroupKeyOnlyOpensASelectionInItsGroup(t *testing.T) {
 			runSessionKey(model, letter)
 
 			if tt.leaveGroup {
-				if model.DeferredSwitchSession() != "" {
+				if switchedSession(model) != "" {
 					t.Fatalf(
 						"the group key opened a different group's session %q",
-						model.DeferredSwitchSession(),
+						switchedSession(model),
 					)
 				}
 
@@ -534,10 +535,10 @@ func TestInboxGroupKeyOnlyOpensASelectionInItsGroup(t *testing.T) {
 						model.focusedSession,
 					)
 				}
-			} else if model.DeferredSwitchPane() != "%2" {
+			} else if switchedPane(model) != "%2" {
 				t.Fatalf(
 					"switch pane = %q, want the selected second agent",
-					model.DeferredSwitchPane(),
+					switchedPane(model),
 				)
 			}
 		})
@@ -906,7 +907,7 @@ func TestInboxReadsEachFinishedTurnsEvidenceOnceAndShowsIt(t *testing.T) {
 	reports := &fakeReports{reports: map[string]string{
 		finished.SessionID: "Done.\n\n**Evidence**\n- `shots/login.png`\n- https://example.com/pr/4\n",
 	}}
-	model.deps.Evidence = reports
+	dependenciesForTest(model).LastReport = reports.LastReport
 
 	loadEvidence(t, model)
 	loadEvidence(t, model)
@@ -944,7 +945,7 @@ func TestInboxTriesAnUnreadableReportAgainOnlyAfterTheNextTurn(t *testing.T) {
 
 	model := newInboxTestModel(t, nil, []session.AgentSession{finished})
 	reports := &fakeReports{reports: nil, err: errTranscriptUnreadable}
-	model.deps.Evidence = reports
+	dependenciesForTest(model).LastReport = reports.LastReport
 
 	loadEvidence(t, model)
 	loadEvidence(t, model)
@@ -984,6 +985,65 @@ func (opener *fakeRemoteOpener) OpenRemote(
 }
 
 func TestInboxReadsAndOpensRemoteAgentEvidence(t *testing.T) {
+	model, remoteAgent := remoteEvidenceModel(t)
+	reports := &fakeReports{reports: map[string]string{
+		remoteAgent.SessionID: "Done.\n\n**Evidence**\n- `shots/proof.png`\n",
+	}}
+	opener := &fakeRemoteOpener{}
+	dependenciesForTest(model).LastReport = reports.LastReport
+	dependenciesForTest(model).OpenRemote = opener.OpenRemote
+	loadEvidence(t, model)
+
+	if !slices.Equal(reports.reads, []string{remoteAgent.SessionID}) {
+		t.Fatalf("reports read = %v, want remote agent report read once", reports.reads)
+	}
+
+	updateTestModel(t, model, openFirstEvidence(t, model, "there")())
+
+	wantTarget := remoteAgent.CWD + "/shots/proof.png"
+	if len(opener.calls) != 1 || opener.calls[0].connectionID != inboxTestHost ||
+		opener.calls[0].target != wantTarget {
+		t.Fatalf(
+			"remote opener calls = %+v, want (%q, %q)",
+			opener.calls,
+			inboxTestHost,
+			wantTarget,
+		)
+	}
+}
+
+func TestInboxRefusesRemoteEvidenceFileWithoutRemoteService(t *testing.T) {
+	model, remoteAgent := remoteEvidenceModel(t)
+	reports := &fakeReports{reports: map[string]string{
+		remoteAgent.SessionID: "Done.\n\n**Evidence**\n- `shots/proof.png`\n",
+	}}
+	dependenciesForTest(model).LastReport = reports.LastReport
+	loadEvidence(t, model)
+
+	model.deps.Remote = nil
+	model.execRunner = func(command *exec.Cmd, _ func(error) tea.Msg) tea.Cmd {
+		t.Fatalf("remote evidence ran local opener %v", command.Args)
+
+		return nil
+	}
+
+	msg := openFirstEvidence(t, model, "there")()
+
+	opened, ok := msg.(openedMsg)
+	if !ok || !errors.Is(opened.err, errRemoteOpenUnavailable) {
+		t.Fatalf("opening remote evidence without remote service = %#v, want unavailable", msg)
+	}
+
+	updateTestModel(t, model, msg)
+
+	if model.statusLevel != statusError || !strings.HasPrefix(model.statusMessage, "Open failed") {
+		t.Fatalf("status = %q (%v), want open failure", model.statusMessage, model.statusLevel)
+	}
+}
+
+func remoteEvidenceModel(t *testing.T) (*Model, session.AgentSession) {
+	t.Helper()
+
 	cfg := config.DefaultConfig()
 	cfg.Remote.Enabled = true
 	cfg.Remote.Connections = []config.RemoteConnectionConfig{
@@ -1017,42 +1077,25 @@ func TestInboxReadsAndOpensRemoteAgentEvidence(t *testing.T) {
 	model.displayMode = displayModeInbox
 	refreshInbox(model)
 
-	reports := &fakeReports{reports: map[string]string{
-		remoteAgent.SessionID: "Done.\n\n**Evidence**\n- `shots/proof.png`\n",
-	}}
-	opener := &fakeRemoteOpener{}
-	model.deps.Evidence = reports
-	model.deps.RemoteOpen = opener
-	loadEvidence(t, model)
+	return model, remoteAgent
+}
 
-	if !slices.Equal(reports.reads, []string{remoteAgent.SessionID}) {
-		t.Fatalf("reports read = %v, want remote agent report read once", reports.reads)
-	}
+func openFirstEvidence(t *testing.T, model *Model, row string) tea.Cmd {
+	t.Helper()
 
-	selectInboxRow(t, model, "there")
+	selectInboxRow(t, model, row)
 	runHandler(t, model, model.invokeAction(action.InboxEvidence.ID, action.Values{}))
 
 	if model.menu == nil || len(model.menu.entries) != 1 {
-		t.Fatalf("evidence menu = %+v, want 1 remote item", model.menu)
+		t.Fatalf("evidence menu = %+v, want 1 item", model.menu)
 	}
 
 	_, cmd := model.menu.entries[0].run()
 	if cmd == nil {
-		t.Fatal("opening remote evidence returned nil command")
+		t.Fatal("opening evidence returned nil command")
 	}
 
-	updateTestModel(t, model, cmd())
-
-	wantTarget := remoteAgent.CWD + "/shots/proof.png"
-	if len(opener.calls) != 1 || opener.calls[0].connectionID != inboxTestHost ||
-		opener.calls[0].target != wantTarget {
-		t.Fatalf(
-			"remote opener calls = %+v, want (%q, %q)",
-			opener.calls,
-			inboxTestHost,
-			wantTarget,
-		)
-	}
+	return cmd
 }
 
 func TestInboxSkipsRemoteEvidenceWhenRemoteDisabled(t *testing.T) {
@@ -1596,10 +1639,11 @@ func TestNewTaskOnATaskRowClosesThePickerForItsProject(t *testing.T) {
 
 	_, cmd := model.invokeAction(action.InboxTask.ID, action.Values{})()
 
-	if model.TaskProject() != "/work/api" || cmd == nil {
+	result := model.Result()
+	if result.Action != OpenTaskProject || result.Project != "/work/api" || cmd == nil {
 		t.Fatalf(
-			"TaskProject() = %q, cmd = %v, want /work/api and the picker closing",
-			model.TaskProject(),
+			"Result() = %+v, cmd = %v, want a task project at /work/api and the picker closing",
+			result,
 			cmd,
 		)
 	}
@@ -1619,10 +1663,10 @@ func TestNewTaskIsUnavailableOnAConversationOutsideAProject(t *testing.T) {
 
 	_, cmd := model.invokeAction(action.InboxTask.ID, action.Values{})()
 
-	if model.TaskProject() != "" || cmd != nil {
+	if result := model.Result(); result.Action != NoAction || cmd != nil {
 		t.Fatalf(
-			"TaskProject() = %q, cmd = %v, want no project and the picker open",
-			model.TaskProject(),
+			"Result() = %+v, cmd = %v, want no follow-up and the picker open",
+			result,
 			cmd,
 		)
 	}

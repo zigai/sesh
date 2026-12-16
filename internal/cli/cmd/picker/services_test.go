@@ -59,7 +59,7 @@ func TestPickerServicesLoadAndWatchPiConversationNames(t *testing.T) {
 
 	services := &services{agentStore: agents.NewAHTStore(statePath)}
 
-	snapshot, err := services.LoadAgentSummaries(t.Context())
+	snapshot, err := services.LoadSummaries(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestPickerServicesLoadAndWatchPiConversationNames(t *testing.T) {
 
 	published := 0
 
-	err = services.WatchAgentSummaries(
+	err = services.WatchSummaries(
 		t.Context(),
 		func(_ uint64, snapshot tui.AgentSnapshot, publishErr error) error {
 			if publishErr != nil {
@@ -159,7 +159,7 @@ func TestPickerServicesLoadAndWatchClaudeNativeTitles(t *testing.T) {
 		}
 	}
 
-	snapshot, err := services.LoadAgentSummaries(t.Context())
+	snapshot, err := services.LoadSummaries(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestPickerServicesLoadAndWatchClaudeNativeTitles(t *testing.T) {
 
 	published := 0
 
-	err = services.WatchAgentSummaries(
+	err = services.WatchSummaries(
 		t.Context(),
 		func(_ uint64, snapshot tui.AgentSnapshot, publishErr error) error {
 			if publishErr != nil {
@@ -272,7 +272,7 @@ func TestPickerServicesLoadCodexAndOmpNativeTitles(t *testing.T) {
 
 	services := &services{agentStore: nameWatchSource{sessions: []aht.Session{codex, omp}}}
 
-	snapshot, err := services.LoadAgentSummaries(t.Context())
+	snapshot, err := services.LoadSummaries(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,12 +382,12 @@ func TestServicesInvokingClientPropagationAndNilBridge(t *testing.T) {
 	}
 	svc.bindOriginActions()
 
-	if svc.TUIServices().OriginBridge != nil {
-		t.Fatal("TUIServices().OriginBridge != nil when remote.OriginBridge is nil")
+	if svc.TUIServices().Origin != nil {
+		t.Fatal("TUIServices().Origin != nil when remote.OriginBridge is nil")
 	}
 
-	if !svc.TmuxIsInsideTmux() {
-		t.Fatal("TmuxIsInsideTmux() = false when tmuxVars.TMUX is set")
+	if !svc.InsideTmux() {
+		t.Fatal("InsideTmux() = false when tmuxVars.TMUX is set")
 	}
 
 	if _, err := svc.actions.Origin.Dispatch(t.Context(), action.Invocation{}); err != nil {

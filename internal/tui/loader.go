@@ -148,7 +148,7 @@ func loadSessionRowsWithOptions(
 
 	loaders.Go(func() {
 		started := time.Now()
-		catalogResult, catalogErr = deps.Catalog.LoadCatalog(ctx)
+		catalogResult, catalogErr = deps.Sessions.LoadCatalog(ctx)
 		timing.catalog = time.Since(started)
 	})
 
@@ -183,16 +183,16 @@ func loadSessionRowsWithOptions(
 
 	if remoteSessionsEnabled(cfg, deps) {
 		loaders.Go(func() {
-			remoteCatalog, remoteErr = deps.Remote.LoadRemoteCatalog()
+			remoteCatalog, remoteErr = deps.Remote.LoadCatalog()
 		})
 	}
 
-	if deps.OriginBridge != nil {
+	if deps.Origin != nil {
 		loaders.Go(func() {
 			bridgeCtx, cancel := context.WithTimeout(ctx, originDiscoveryTimeout)
 			defer cancel()
 
-			_, originRows, originErr = deps.OriginBridge.LoadOriginSessions(bridgeCtx)
+			originRows, originErr = deps.Origin.LoadSessions(bridgeCtx)
 		})
 	}
 
@@ -201,7 +201,7 @@ func loadSessionRowsWithOptions(
 	if catalogErr != nil && len(catalogResult.Sessions) == 0 {
 		return sessionLoadResultMsg{
 			sessions:          nil,
-			originQueried:     deps.OriginBridge != nil,
+			originQueried:     deps.Origin != nil,
 			originErr:         originErr,
 			status:            catalogResult.Status,
 			catalogErr:        catalogErr,
@@ -238,7 +238,7 @@ func loadSessionRowsWithOptions(
 
 	return sessionLoadResultMsg{
 		sessions:          mergeRemoteSessionRows(localRows, remoteCatalog, cfg, nil, time.Now()),
-		originQueried:     deps.OriginBridge != nil,
+		originQueried:     deps.Origin != nil,
 		originErr:         originErr,
 		status:            catalogResult.Status,
 		catalogErr:        catalogErr,
@@ -272,7 +272,7 @@ func loadInitialSessionRows(
 	deps Services,
 	includeInbox bool,
 ) sessionLoadResultMsg {
-	deps.OriginBridge = nil
+	deps.Origin = nil
 
 	return loadSessionRowsWithOptions(ctx, cfg, deps, includeInbox)
 }
@@ -306,7 +306,7 @@ func loadAgentSummaries(
 		return nil, AgentLoadTiming{List: 0, Names: 0, Titles: 0, Panes: 0}, nil
 	}
 
-	snapshot, err := deps.Agents.LoadAgentSummaries(ctx)
+	snapshot, err := deps.Agents.LoadSummaries(ctx)
 	if err != nil {
 		return nil, snapshot.Timing, oops.In("tui").
 			Code("load_agents_failed").
@@ -759,13 +759,12 @@ func (m *Model) observeOriginLoad(err error) {
 }
 
 func (m *Model) startRemoteCatalogWatchCommand() tea.Cmd {
-	if !remoteSessionsEnabled(m.config, m.deps) || m.deps.RemoteWatcher == nil ||
-		m.remoteCatalogWatchStarted {
+	if !remoteSessionsEnabled(m.config, m.deps) || m.remoteCatalogWatchStarted {
 		return nil
 	}
 
 	m.remoteCatalogWatchStarted = true
-	watcher := m.deps.RemoteWatcher
+	remote := m.deps.Remote
 	updates := m.remoteCatalogUpdates
 	ctx := m.operationContext()
 
@@ -775,7 +774,7 @@ func (m *Model) startRemoteCatalogWatchCommand() tea.Cmd {
 		}
 		defer m.lifecycle.EndWorker()
 
-		watchErr := watcher.WatchRemoteCatalog(ctx, func(catalog RemoteCatalog, err error) {
+		watchErr := remote.WatchCatalog(ctx, func(catalog RemoteCatalog, err error) {
 			select {
 			case updates <- remoteCatalogMsg{catalog: catalog, err: err}:
 			case <-ctx.Done():
@@ -939,11 +938,11 @@ func (m *Model) recordActiveAgentViews() []agentViewStateUpdate {
 			}
 
 			if m.state != nil {
-				m.state.RecordAgentView(row.SemanticIdentity(), agent.PaneID)
+				m.state.RecordAgentView(row.HistoryIdentity(), agent.PaneID)
 			}
 
 			views = append(views, agentViewStateUpdate{
-				identity: row.SemanticIdentity(),
+				identity: row.HistoryIdentity(),
 				paneID:   agent.PaneID,
 			})
 		}
@@ -957,12 +956,13 @@ func (m *Model) persistAgentViewsCommand(views []agentViewStateUpdate) tea.Cmd {
 		return nil
 	}
 
-	deferred := make([]AgentView, 0, len(views))
+	recorded := make([]AgentView, 0, len(views))
 	for _, view := range views {
-		deferred = append(deferred, AgentView{Session: view.identity, PaneID: view.paneID})
+		recorded = append(recorded, AgentView{Session: view.identity, PaneID: view.paneID})
 	}
 
-	if m.deps.State.DeferAgentViews(deferred) {
+	write := m.deps.History.RecordAgentViews(recorded)
+	if write == nil {
 		return nil
 	}
 
@@ -974,15 +974,7 @@ func (m *Model) persistAgentViewsCommand(views []agentViewStateUpdate) tea.Cmd {
 		}
 		defer m.lifecycle.EndWorker()
 
-		if err := m.saveState(ctx, func(current *session.State) {
-			for _, view := range views {
-				current.RecordAgentView(view.identity, view.paneID)
-			}
-		}); err != nil {
-			return stateUpdateResultMsg{err: err}
-		}
-
-		return stateUpdateResultMsg{err: nil}
+		return stateUpdateResultMsg{err: m.writeState(ctx, write)}
 	}
 }
 
@@ -1015,9 +1007,7 @@ func (m *Model) loadInitialSessionsCommand() tea.Cmd {
 
 		loaders.Go(func() {
 			result = loadInitialSessionRows(ctx, cfg, deps, includeInbox)
-			if finisher, ok := deps.Catalog.(InitialLoadFinisher); ok {
-				finisher.FinishInitialLoad()
-			}
+			deps.Sessions.FinishFirstLoad()
 		})
 
 		if gitEnabled {
@@ -1151,12 +1141,12 @@ func (m *Model) handleInboxDataLoaded(msg inboxDataLoadedMsg) tea.Cmd {
 }
 
 func (m *Model) loadOriginSessionsCommand() tea.Cmd {
-	if m.deps.OriginBridge == nil {
+	if m.deps.Origin == nil {
 		return nil
 	}
 
 	ctx := m.operationContext()
-	bridge := m.deps.OriginBridge
+	bridge := m.deps.Origin
 	observation := m.originObservation
 
 	return func() tea.Msg {
@@ -1168,7 +1158,7 @@ func (m *Model) loadOriginSessionsCommand() tea.Cmd {
 		queryCtx, cancel := context.WithTimeout(ctx, originInitialDiscoveryTimeout)
 		defer cancel()
 
-		_, rows, err := bridge.LoadOriginSessions(queryCtx)
+		rows, err := bridge.LoadSessions(queryCtx)
 
 		return originSessionsMsg{rows: rows, observation: observation, err: err}
 	}
@@ -1205,12 +1195,12 @@ func (m *Model) loadAgentSummariesCommand() tea.Cmd {
 }
 
 func (m *Model) startAgentSummaryWatchCommand() tea.Cmd {
-	if m.deps.AgentWatcher == nil || m.agentSummaryWatchStarted || !m.agentSummaryWatchEnabled() {
+	if m.agentSummaryWatchStarted || !m.agentSummaryWatchEnabled() {
 		return nil
 	}
 
 	m.agentSummaryWatchStarted = true
-	watcher := m.deps.AgentWatcher
+	source := m.deps.Agents
 	updates := m.agentSummaryUpdates
 	ctx := m.operationContext()
 	pollAvailable := m.agentSummaryRefreshEnabled()
@@ -1221,7 +1211,7 @@ func (m *Model) startAgentSummaryWatchCommand() tea.Cmd {
 		}
 		defer m.lifecycle.EndWorker()
 
-		watchErr := watcher.WatchAgentSummaries(
+		watchErr := source.WatchSummaries(
 			ctx,
 			func(revision uint64, snapshot AgentSnapshot, err error) error {
 				summaries := snapshot.Summaries

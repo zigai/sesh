@@ -42,11 +42,6 @@ type SavedSnapshots interface {
 	ReadListing(ctx context.Context, id string) (store.Listing, error)
 }
 
-type LiveRead struct {
-	Result gotmux.ReadResult
-	Err    error
-}
-
 type CatalogOptions struct {
 	Server           *gotmux.Server
 	Repository       SavedSnapshots
@@ -54,10 +49,12 @@ type CatalogOptions struct {
 	GenerationID     string
 	CurrentPane      string
 	CurrentSessionID string
+	// Prefetch, when set, supplies a tmux read taken before the call, so the live listing need
+	// not wait on its own. It reports false when it holds no read; the listing then reads Server,
+	// unless Prefetch also returned an error, which fails the live listing. A read it holds
+	// carries the error that read ended with.
 	//exhaustruct:optional
-	LiveRead *LiveRead
-	//exhaustruct:optional
-	LiveReadFunc func(context.Context) (gotmux.ReadResult, bool, error)
+	Prefetch func(context.Context) (gotmux.ReadResult, bool, error)
 }
 
 type CatalogResult struct {
@@ -92,8 +89,7 @@ func ListCatalog(ctx context.Context, opts CatalogOptions) (CatalogResult, error
 		liveSessions, liveErr = fetchLiveSessions(
 			ctx,
 			opts.Server,
-			opts.LiveRead,
-			opts.LiveReadFunc,
+			opts.Prefetch,
 			opts.CurrentPane,
 			opts.CurrentSessionID,
 		)
@@ -363,22 +359,22 @@ func buildLiveRows(
 func listLiveFromRead(
 	ctx context.Context,
 	server *gotmux.Server,
-	liveRead *LiveRead,
+	read gotmux.ReadResult, readErr error,
 	currentPane string, currentSessionID string,
 ) ([]Session, error) {
-	if liveRead.Err != nil {
+	if readErr != nil {
 		return nil, oops.In("session").
 			Code("catalog_failed").
 			With("operation", "list_live").
-			Wrapf(liveRead.Err, "listing live sessions")
+			Wrapf(readErr, "listing live sessions")
 	}
 
-	sessionInfos := liveRead.Result.Sessions
+	sessionInfos := read.Sessions
 	if len(sessionInfos) == 0 {
 		return nil, nil
 	}
 
-	identity := liveRead.Result.Server.Identity
+	identity := read.Server.Identity
 	if identity.PID == 0 {
 		identity = sessionInfos[0].Handle().ServerIdentity()
 	}
@@ -386,7 +382,7 @@ func listLiveFromRead(
 	currentSession, invokingPane, currentErr := catalogInvokingPaneFromRead(
 		ctx,
 		server,
-		liveRead.Result,
+		read,
 		currentPane,
 		currentSessionID,
 	)
@@ -586,25 +582,28 @@ func windowLinkedToSession(
 }
 
 func (opts CatalogOptions) hasLiveSource() bool {
-	return opts.Server != nil || opts.LiveRead != nil || opts.LiveReadFunc != nil
+	return opts.Server != nil || opts.Prefetch != nil
 }
 
 func fetchLiveSessions(
 	ctx context.Context,
 	server *gotmux.Server,
-	liveRead *LiveRead,
-	liveReadFunc func(context.Context) (gotmux.ReadResult, bool, error),
+	prefetch func(context.Context) (gotmux.ReadResult, bool, error),
 	currentPane string, currentSessionID string,
 ) ([]Session, error) {
-	if server == nil && liveRead == nil && liveReadFunc == nil {
+	if server == nil && prefetch == nil {
 		return nil, nil
 	}
 
-	if liveRead == nil && liveReadFunc != nil {
-		res, ok, readErr := liveReadFunc(ctx)
-		if ok {
-			liveRead = &LiveRead{Result: res, Err: readErr}
-		} else if readErr != nil {
+	var (
+		read       gotmux.ReadResult
+		readErr    error
+		prefetched bool
+	)
+
+	if prefetch != nil {
+		read, prefetched, readErr = prefetch(ctx)
+		if !prefetched && readErr != nil {
 			return nil, oops.In("session").
 				Code("catalog_failed").
 				With("operation", "list_live").
@@ -617,8 +616,8 @@ func fetchLiveSessions(
 		err  error
 	)
 
-	if liveRead != nil {
-		live, err = listLiveFromRead(ctx, server, liveRead, currentPane, currentSessionID)
+	if prefetched {
+		live, err = listLiveFromRead(ctx, server, read, readErr, currentPane, currentSessionID)
 	} else {
 		live, err = listLive(ctx, server, currentPane, currentSessionID)
 	}

@@ -83,7 +83,7 @@ func (local *Local) advanceUnreadAgent(
 		return action.FocusedPane{}, err
 	}
 
-	state, err := session.LoadState(local.historyPath)
+	state, err := session.NewHistoryStore(local.historyPath).Load()
 	if err != nil {
 		return action.FocusedPane{}, oops.In("app").With("operation", "agent_unread").Wrap(err)
 	}
@@ -231,7 +231,7 @@ func (local *Local) closeAgent(
 		return result, oops.In("app").With("operation", "agent_close").Wrap(stopErr)
 	}
 
-	outcome, err := local.workflow.ClosePaneTarget(ctx, target, input.Pane, input.Force)
+	outcome, err := local.workflow.ClosePane(ctx, target, input.Pane, input.Force)
 	result.Window = outcome.WindowID
 	result.Closed = outcome.Closed
 
@@ -278,11 +278,9 @@ func (local *Local) navigator(caller action.Caller) (*agents.Navigator, error) {
 	}
 
 	navigator, err := agents.NewNavigator(agents.NavigatorOptions{
-		Server:     local.server,
-		StatePath:  "",
-		Target:     current,
-		Controller: nil,
-		Source:     local.agentSource,
+		Server: local.server,
+		Target: current,
+		Source: local.agentSource,
 	})
 	if err != nil {
 		return nil, oops.In("app").With("operation", "agent_navigator").Wrap(err)
@@ -296,7 +294,7 @@ func (local *Local) recordAgentView(ctx context.Context, target agents.PaneLocat
 		return
 	}
 
-	_, err := session.UpdateState(ctx, local.historyPath, func(state *session.State) {
+	_, err := session.NewHistoryStore(local.historyPath).Update(ctx, func(state *session.State) {
 		state.RecordAgentView(localIdentity(target.ServerSocket, target.SessionName), target.PaneID)
 	})
 	if err != nil {
@@ -316,7 +314,7 @@ func (local *Local) acknowledgeUnread(ctx context.Context, visit agents.AgentVis
 		return nil
 	}
 
-	_, err := session.UpdateState(ctx, local.historyPath, func(state *session.State) {
+	_, err := session.NewHistoryStore(local.historyPath).Update(ctx, func(state *session.State) {
 		if origin := visit.Origin; origin != nil {
 			state.RecordAgentViewAt(
 				localIdentity(origin.ServerSocket, origin.SessionName),
@@ -343,8 +341,8 @@ func (local *Local) acknowledgeUnread(ctx context.Context, visit agents.AgentVis
 	return nil
 }
 
-func localIdentity(socket string, name string) session.Identity {
-	return session.Identity{
+func localIdentity(socket string, name string) session.HistoryIdentity {
+	return session.HistoryIdentity{
 		Origin:           string(session.OriginLocal),
 		ConnectionID:     "",
 		Socket:           socket,

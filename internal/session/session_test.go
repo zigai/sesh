@@ -18,15 +18,15 @@ func TestSessionIdentityKeysPreserveLocalName(t *testing.T) {
 			},
 		}
 
-		wantIdentity := session.Identity{
+		wantIdentity := session.HistoryIdentity{
 			Origin:           string(origin),
 			ConnectionID:     "ignored",
 			Socket:           "",
 			RepositorySource: "",
 			Name:             "dev",
 		}
-		if got := item.SemanticIdentity(); got != wantIdentity {
-			t.Fatalf("SemanticIdentity() = %#v, want %#v", got, wantIdentity)
+		if got := item.HistoryIdentity(); got != wantIdentity {
+			t.Fatalf("HistoryIdentity() = %#v, want %#v", got, wantIdentity)
 		}
 
 		if got := item.RuntimeKey(); got == "" {
@@ -35,7 +35,7 @@ func TestSessionIdentityKeysPreserveLocalName(t *testing.T) {
 	}
 }
 
-func TestRemoteSessionIdentityKeysSeparateSemanticAndRuntimeIdentity(t *testing.T) {
+func TestRemoteSessionIdentityKeysSeparateHistoryAndRuntimeIdentity(t *testing.T) {
 	item := session.Session{
 		Name:   "dev",
 		ID:     "$1",
@@ -52,15 +52,15 @@ func TestRemoteSessionIdentityKeysSeparateSemanticAndRuntimeIdentity(t *testing.
 		},
 	}
 
-	wantIdentity := session.Identity{
+	wantIdentity := session.HistoryIdentity{
 		Origin:           "ssh",
 		ConnectionID:     "work",
 		Socket:           "/tmp/tmux-1000/default",
 		RepositorySource: "",
 		Name:             "dev",
 	}
-	if got := item.SemanticIdentity(); got != wantIdentity {
-		t.Fatalf("SemanticIdentity() = %#v, want %#v", got, wantIdentity)
+	if got := item.HistoryIdentity(); got != wantIdentity {
+		t.Fatalf("HistoryIdentity() = %#v, want %#v", got, wantIdentity)
 	}
 
 	runtimeKey := item.RuntimeKey()
@@ -79,7 +79,7 @@ func TestRemoteSessionIdentityKeysSeparateSemanticAndRuntimeIdentity(t *testing.
 	}
 }
 
-func TestRemoteSemanticIdentityDoesNotCollideWhenNamesContainDelimiters(t *testing.T) {
+func TestRemoteHistoryIdentityDoesNotCollideWhenNamesContainDelimiters(t *testing.T) {
 	first := session.Session{
 		Name:   "b:c",
 		Origin: session.OriginSSH,
@@ -95,8 +95,8 @@ func TestRemoteSemanticIdentityDoesNotCollideWhenNamesContainDelimiters(t *testi
 		},
 	}
 
-	if first.SemanticIdentity() == second.SemanticIdentity() {
-		t.Fatal("distinct connection and session names produced the same semantic identity")
+	if first.HistoryIdentity() == second.HistoryIdentity() {
+		t.Fatal("distinct connection and session names produced the same history identity")
 	}
 }
 
@@ -112,16 +112,16 @@ func TestLocalSessionIdentitiesOnDifferentSocketsDoNotCollide(t *testing.T) {
 		Origin:           session.OriginLocal,
 	}
 
-	if first.SemanticIdentity() == second.SemanticIdentity() {
-		t.Fatal("sessions on different sockets produced the same semantic identity")
+	if first.HistoryIdentity() == second.HistoryIdentity() {
+		t.Fatal("sessions on different sockets produced the same history identity")
 	}
 
-	if first.EntityKey() == second.EntityKey() {
-		t.Fatal("sessions on different sockets produced the same entity key")
+	if first.CatalogKey() == second.CatalogKey() {
+		t.Fatal("sessions on different sockets produced the same catalog key")
 	}
 }
 
-func TestSessionEntityKeyDistinguishesLiveSavedAndGenerations(t *testing.T) {
+func TestSessionCatalogKeyDistinguishesLiveSavedAndGenerations(t *testing.T) {
 	live := session.Session{
 		ID:               "$0",
 		Name:             "dev",
@@ -142,20 +142,20 @@ func TestSessionEntityKeyDistinguishesLiveSavedAndGenerations(t *testing.T) {
 	}
 
 	keys := map[string]bool{
-		live.EntityKey():      true,
-		savedGen1.EntityKey(): true,
-		savedGen2.EntityKey(): true,
+		live.CatalogKey():      true,
+		savedGen1.CatalogKey(): true,
+		savedGen2.CatalogKey(): true,
 	}
 
 	if len(keys) != 3 {
 		t.Fatalf(
-			"expected 3 distinct entity keys for live and saved generations, got %d",
+			"expected 3 distinct catalog keys for live and saved generations, got %d",
 			len(keys),
 		)
 	}
 }
 
-func TestSavedSessionSemanticIdentity(t *testing.T) {
+func TestSavedSessionHistoryIdentity(t *testing.T) {
 	s := session.Session{
 		ID:         "s1",
 		Name:       "my-project",
@@ -163,7 +163,7 @@ func TestSavedSessionSemanticIdentity(t *testing.T) {
 		Generation: "gen-abc",
 	}
 
-	ident := s.SemanticIdentity()
+	ident := s.HistoryIdentity()
 	if ident.Name != "my-project" {
 		t.Fatalf("ident.Name = %q, want my-project", ident.Name)
 	}
@@ -189,11 +189,11 @@ func TestSavedSessionIdentitySeparatesRepositories(t *testing.T) {
 		RepositorySource: "/repo/two",
 	}
 
-	if s1.SemanticIdentity() == s2.SemanticIdentity() {
-		t.Fatal("saved sessions from different repositories produced the same semantic identity")
+	if s1.HistoryIdentity() == s2.HistoryIdentity() {
+		t.Fatal("saved sessions from different repositories produced the same history identity")
 	}
 
-	if s1.EntityKey() == s2.EntityKey() {
-		t.Fatal("saved sessions from different repositories produced the same entity key")
+	if s1.CatalogKey() == s2.CatalogKey() {
+		t.Fatal("saved sessions from different repositories produced the same catalog key")
 	}
 }

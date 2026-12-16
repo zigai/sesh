@@ -342,7 +342,7 @@ func TestOriginPickerDiscoveryDoesNotRequireOutboundConnections(t *testing.T) {
 	cfg.Remote.Enabled = false
 
 	services, err := DefaultPickerRemoteFactory(t.Context(), cfg, "/tmp/unused-origin-test.sock")
-	if err != nil || services.OriginBridge == nil || services.Attach != nil {
+	if err != nil || services.OriginBridge == nil || services.Remote != nil {
 		t.Fatalf("origin-only services were not wired: %#v, %v", services, err)
 	}
 

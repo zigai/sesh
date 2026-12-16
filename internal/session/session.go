@@ -47,6 +47,9 @@ type (
 	AgentStatus  string
 )
 
+// RuntimeIdentity describes the connection and tmux server incarnation a session was observed
+// through. RuntimeKey combines it with the session's origin, name, socket and tmux ID;
+// ConnectionLabel and TmuxServerSocket are not part of that key.
 type RuntimeIdentity struct {
 	ConnectionID         string    `json:"-"`
 	ConnectionLabel      string    `json:"-"`
@@ -164,13 +167,14 @@ func (s Session) Saved() bool {
 	return s.Kind == KindSaved
 }
 
-func (s Session) SemanticIdentity() Identity {
+// HistoryIdentity uses TmuxServerSocket, or RuntimeIdentity.TmuxServerSocket when that is empty.
+func (s Session) HistoryIdentity() HistoryIdentity {
 	socket := s.TmuxServerSocket
 	if socket == "" && s.RuntimeIdentity.TmuxServerSocket != "" {
 		socket = s.RuntimeIdentity.TmuxServerSocket
 	}
 
-	return Identity{
+	return HistoryIdentity{
 		Origin:           string(s.Origin),
 		ConnectionID:     s.RuntimeIdentity.ConnectionID,
 		Socket:           socket,
@@ -179,6 +183,13 @@ func (s Session) SemanticIdentity() Identity {
 	}
 }
 
+func (s Session) ShortcutIdentity() ShortcutIdentity {
+	return s.HistoryIdentity().ShortcutIdentity()
+}
+
+// RuntimeKey names one observed incarnation of a session. It changes with the origin, connection,
+// TmuxServerSocket, name, tmux session ID, config digest, peer, stream instance, tmux server PID or
+// start time, or session creation time, so a recreated or renamed session gets a new key.
 func (s Session) RuntimeKey() string {
 	identity := s.RuntimeIdentity
 
@@ -197,7 +208,10 @@ func (s Session) RuntimeKey() string {
 	}, "\x00")
 }
 
-func (s Session) EntityKey() string {
+// CatalogKey names one catalog row. It changes with the kind, origin, connection,
+// TmuxServerSocket, repository source, generation, tmux session ID or name, and ignores runtime
+// metadata and live state, so live and saved rows and each saved generation stay distinct.
+func (s Session) CatalogKey() string {
 	parts := []string{
 		string(s.Kind),
 		string(s.Origin),

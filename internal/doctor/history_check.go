@@ -38,7 +38,7 @@ func (s *Service) checkHistory() Result {
 		return s.unsafeHistory()
 	}
 
-	state, loadErr := session.LoadState(path)
+	state, loadErr := session.NewHistoryStore(path).Load()
 	if loadErr == nil {
 		return newResult(CheckHistoryFile, StatusOK, fmt.Sprintf(
 			"%s, %s, %s",

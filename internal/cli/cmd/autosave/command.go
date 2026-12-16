@@ -194,7 +194,7 @@ func addAutosaveFlags(flags *pflag.FlagSet) {
 }
 
 func loadAutosaveHistory(path string) (int64, error) {
-	state, err := session.LoadState(path)
+	state, err := session.NewHistoryStore(path).Load()
 	if err != nil {
 		return 0, oops.In("cli").With("operation", "load_autosave_history").Wrap(err)
 	}
@@ -211,7 +211,7 @@ func recordAutosave(ctx context.Context, historyPath string, stamp int64) error 
 		return nil
 	}
 
-	_, err := session.UpdateState(ctx, historyPath, func(state *session.State) {
+	_, err := session.NewHistoryStore(historyPath).Update(ctx, func(state *session.State) {
 		state.LastAutosaveUnix = stamp
 	})
 	if err != nil {

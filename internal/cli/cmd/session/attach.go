@@ -177,7 +177,7 @@ func (r *attachReads) loadHistoryEntries(
 		return nil
 	}
 
-	state, err := session.NewService(session.ServiceDeps{FaultHook: nil}).LoadState(historyPath)
+	state, err := session.NewHistoryStore(historyPath).Load()
 	if err != nil {
 		r.observe(ctx, &r.history, "history", err)
 

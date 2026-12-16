@@ -174,7 +174,7 @@ func (m *Model) deletePathInputNodeBackward() {
 }
 
 func (m *Model) refreshPathSuggestions() {
-	cwd, err := m.deps.WorkingDirectory.GetWorkingDirectory()
+	cwd, err := m.deps.Sessions.WorkingDirectory()
 	if err != nil {
 		m.pathSuggestions = nil
 		m.pathSuggestionIndex = 0
@@ -255,7 +255,7 @@ func (m *Model) createsMissingPath(request pendingAction, value string) bool {
 		return false
 	}
 
-	cwd, err := m.deps.WorkingDirectory.GetWorkingDirectory()
+	cwd, err := m.deps.Sessions.WorkingDirectory()
 	if err != nil {
 		return false
 	}

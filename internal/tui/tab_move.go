@@ -106,7 +106,7 @@ func (m *Model) tabMoveDestination(row popupListRow) bool {
 
 	return !target.Saved() && target.ID != "" && !inboxSyntheticSession(target) &&
 		action.LocationOf(target).Kind == action.LocationLocal && target.ID != source.ID &&
-		sameServerSocket(target.SemanticIdentity().Socket, source.SemanticIdentity().Socket)
+		sameServerSocket(target.HistoryIdentity().Socket, source.HistoryIdentity().Socket)
 }
 
 func (m *Model) normalizeTabMoveCursor() {
@@ -221,8 +221,8 @@ func (m *Model) finishTabMove(msg actionResultMsg) tea.Cmd {
 	m.recordAgentRelocations(moved, move.candidates)
 
 	if moved.Moved && m.state != nil {
-		m.state.MoveAgentViews(moved.Source.Session(action.Local()).SemanticIdentity(),
-			moved.Destination.Session(action.Local()).SemanticIdentity(), moved.PaneIDs)
+		m.state.MoveAgentViews(moved.Source.Session(action.Local()).HistoryIdentity(),
+			moved.Destination.Session(action.Local()).HistoryIdentity(), moved.PaneIDs)
 	}
 
 	if msg.err != nil && !moved.Moved && action.CodeOf(msg.err) != action.CodeUncertain {

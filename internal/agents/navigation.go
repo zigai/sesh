@@ -27,44 +27,101 @@ const (
 type navigationVisit uint8
 
 type NavigatorOptions struct {
-	Server     *gotmux.Server
-	StatePath  string
-	Target     CurrentTarget
-	Controller Controller
-	Source     SessionSource
+	Server *gotmux.Server
+	Target CurrentTarget
+	// Source nil makes operations that rank agents fail with ErrRegistryUnavailable, and Focus
+	// record plain pane visits.
+	Source SessionSource
 }
 
 type Navigator struct {
-	controller Controller
+	controller controller
 	source     SessionSource
 }
 
-// NavigationLock holds the shared agent navigation lock across a focus mutation and history write.
-type NavigationLock struct {
+// PendingFocus holds the agent navigation lock from BeginFocus until the first Record or
+// Cancel, so a caller can switch tmux to the pane and then record navigation history without
+// interleaving with toggle or back commands. Its single owner must call Record or Cancel; later
+// calls do nothing. It may be handed to another goroutine but is not safe for concurrent use.
+type PendingFocus struct {
 	navigator *Navigator
-	released  bool
+	focus     FocusTarget
+	err       error
+	locked    bool
+	finished  bool
+}
+
+// ConfirmedFocus is the pane change tmux reported after switching the client to the pane.
+type ConfirmedFocus struct {
+	ClientName string
+	ClientTTY  string
+	ServerPID  int
+	// Target nil means the requested pane was not live after the switch.
+	Target *gotmux.PaneInfo
+	// Previous is the pane the client showed before the requested pane was selected. Nil means
+	// tmux reported none, so Record releases the lock and focuses the pane through Focus.
+	Previous *gotmux.PaneInfo
 }
 
 func NewNavigator(opts NavigatorOptions) (*Navigator, error) {
-	controller := opts.Controller
-
-	if controller == nil {
-		if opts.Server == nil {
-			return nil, oops.In("agents").
-				Code("endpoint_required").
-				With("operation", "new_navigator").
-				Wrap(ErrServerRequired)
-		}
-
-		controller = NewTmuxController(opts.Server, opts.Target)
+	if opts.Server == nil {
+		return nil, oops.In("agents").
+			Code("endpoint_required").
+			With("operation", "new_navigator").
+			Wrap(ErrServerRequired)
 	}
 
-	source := opts.Source
-	if source == nil {
-		source = NewAHTStore(opts.StatePath)
+	return &Navigator{
+		controller: newTmuxController(opts.Server, opts.Target),
+		source:     opts.Source,
+	}, nil
+}
+
+// BeginFocus never returns nil. An empty focus.PaneID takes no lock, so Record and Cancel do
+// nothing. When the navigator cannot be built or the lock is not acquired, the caller still
+// switches, and Record or Cancel reports that failure.
+func BeginFocus(ctx context.Context, opts NavigatorOptions, focus FocusTarget) *PendingFocus {
+	if focus.PaneID == "" {
+		return beginFocus(ctx, nil, nil, focus)
 	}
 
-	return &Navigator{controller: controller, source: source}, nil
+	navigator, err := NewNavigator(opts)
+
+	return beginFocus(ctx, navigator, err, focus)
+}
+
+func beginFocus(
+	ctx context.Context,
+	navigator *Navigator,
+	buildErr error,
+	focus FocusTarget,
+) *PendingFocus {
+	pending := &PendingFocus{
+		navigator: navigator,
+		focus:     focus,
+		err:       buildErr,
+		locked:    false,
+		finished:  false,
+	}
+	if focus.PaneID == "" || buildErr != nil {
+		return pending
+	}
+
+	lockCtx, cancel := context.WithTimeout(ctx, defaultLockTimeout)
+	defer cancel()
+
+	if err := navigator.controller.Lock(lockCtx, navigationLockChannel); err != nil {
+		pending.err = oops.In("agents").
+			Code("fencing_failed").
+			With("operation", "navigation_lock").
+			Wrap(err)
+
+		return pending
+	}
+
+	pending.locked = true
+
+	return pending
 }
 
 func (n *Navigator) NextIdle(ctx context.Context, scope NavigationScope) (PaneLocation, error) {
@@ -205,36 +262,57 @@ func (n *Navigator) Focus(ctx context.Context, focus FocusTarget) (PaneLocation,
 	return target, nil
 }
 
-// AcquireNavigationLock acquires the navigation lock so callers can focus a pane and record
-// navigation history without interleaving with concurrent toggle or back commands.
-func (n *Navigator) AcquireNavigationLock(ctx context.Context) (*NavigationLock, error) {
-	lockCtx, cancel := context.WithTimeout(ctx, defaultLockTimeout)
-	defer cancel()
+// Record writes navigation history for change, which tmux confirmed after a successful switch.
+func (p *PendingFocus) Record(ctx context.Context, change ConfirmedFocus) (retErr error) {
+	skip := p.finished || p.focus.PaneID == ""
+	p.finished = true
 
-	if err := n.controller.Lock(lockCtx, navigationLockChannel); err != nil {
-		return nil, oops.In("agents").
-			Code("fencing_failed").
-			With("operation", "navigation_lock").
-			Wrap(err)
-	}
-
-	return &NavigationLock{navigator: n, released: false}, nil
-}
-
-// RecordFocusedAgent records agent navigation history and toggle state while holding the lock.
-func (l *NavigationLock) RecordFocusedAgent(
-	ctx context.Context,
-	current CurrentContext,
-	target PaneLocation,
-) error {
-	if target.PaneID == "" || current.PaneID == "" || target.PaneID == current.PaneID {
-		logNavigation(ctx, "focus", current, target, "")
-
+	if skip {
 		return nil
 	}
 
-	if err := l.navigator.recordFocusedAgentLocked(ctx, current, target); err != nil {
+	defer func() { retErr = errors.Join(retErr, p.release(ctx)) }()
+
+	if change.Target == nil {
+		return errors.Join(
+			p.err,
+			oops.In("agents").Code("pane_not_live").With("operation", "focus").Wrap(ErrPaneNotLive),
+		)
+	}
+
+	if !p.locked {
+		return p.err
+	}
+
+	target := PaneLocationFromInfo(*change.Target)
+
+	if change.Previous == nil {
+		if err := p.release(ctx); err != nil {
+			return err
+		}
+
+		_, err := p.navigator.Focus(ctx, p.focus)
+
 		return err
+	}
+
+	previous := PaneLocationFromInfo(*change.Previous)
+	current := CurrentContext{
+		ServerSocket: previous.ServerSocket,
+		ClientName:   change.ClientName,
+		ClientTTY:    change.ClientTTY,
+		SessionID:    previous.SessionID,
+		SessionName:  previous.SessionName,
+		WindowID:     previous.WindowID,
+		PaneID:       previous.PaneID,
+		PanePID:      previous.PanePID,
+		ServerPID:    change.ServerPID,
+	}
+
+	if target.PaneID != "" && current.PaneID != "" && target.PaneID != current.PaneID {
+		if err := p.navigator.recordFocusedAgentLocked(ctx, current, target); err != nil {
+			return err
+		}
 	}
 
 	logNavigation(ctx, "focus", current, target, "")
@@ -242,15 +320,26 @@ func (l *NavigationLock) RecordFocusedAgent(
 	return nil
 }
 
-// Release unlocks the shared agent navigation lock.
-func (l *NavigationLock) Release(ctx context.Context) error {
-	if l == nil || l.released {
+// Cancel releases the lock after a failed switch and reports a failure to take it.
+func (p *PendingFocus) Cancel(ctx context.Context) error {
+	skip := p.finished || p.focus.PaneID == ""
+	p.finished = true
+
+	if skip {
 		return nil
 	}
 
-	l.released = true
+	return errors.Join(p.err, p.release(ctx))
+}
 
-	return l.navigator.unlockNavigation(ctx)
+func (p *PendingFocus) release(ctx context.Context) error {
+	if !p.locked {
+		return nil
+	}
+
+	p.locked = false
+
+	return p.navigator.unlockNavigation(ctx)
 }
 
 func (n *Navigator) recordFocusedAgentLocked(
@@ -260,94 +349,44 @@ func (n *Navigator) recordFocusedAgentLocked(
 ) error {
 	clientKey := current.HistoryKey()
 
-	if ctrl, ok := n.controller.(*tmuxController); ok {
-		return n.recordFocusedAgentBatched(ctx, ctrl, clientKey, current, target)
-	}
+	err := n.controller.UpdateHistories(
+		ctx,
+		toggleHistoryKey(clientKey),
+		clientKey,
+		func(rawToggle string, rawHistory string) (string, string, error) {
+			parsedPair, hasPair, err := parseTogglePair(rawToggle)
+			if err != nil {
+				return "", "", err
+			}
 
-	_, pair, err := n.loadTogglePair(ctx, clientKey)
+			var pair *togglePair
+			if hasPair {
+				pair = &parsedPair
+			}
+
+			history, err := parseNavigationHistory(rawHistory)
+			if err != nil {
+				return "", "", err
+			}
+
+			encodedToggle, err := encodeTogglePair(n.nextTogglePair(ctx, current, target, pair))
+			if err != nil {
+				return "", "", err
+			}
+
+			encodedHistory, err := json.Marshal(appendNavigationHistory(history, current))
+			if err != nil {
+				return "", "", oops.In("agents").
+					Code("encode_history").
+					With("operation", "write_history").
+					Wrap(err)
+			}
+
+			return encodedToggle, string(encodedHistory), nil
+		},
+	)
 	if err != nil {
-		return err
-	}
-
-	nextPair := n.nextTogglePair(ctx, current, target, pair)
-	if err := n.writeTogglePair(ctx, clientKey, nextPair); err != nil {
-		return err
-	}
-
-	_, history, err := n.loadHistory(ctx, clientKey)
-	if err != nil {
-		return err
-	}
-
-	history = appendNavigationHistory(history, current)
-	_, err = n.saveHistory(ctx, clientKey, history)
-
-	return err
-}
-
-func (n *Navigator) recordFocusedAgentBatched(
-	ctx context.Context,
-	ctrl *tmuxController,
-	clientKey string,
-	current CurrentContext,
-	target PaneLocation,
-) error {
-	toggleKey := toggleHistoryKey(clientKey)
-	toggleOpt := historyOptionName(toggleKey)
-	historyOpt := historyOptionName(clientKey)
-
-	res, err := ctrl.server.Read(ctx, gotmux.ReadRequest{
-		GlobalSessionOptions: []string{toggleOpt, historyOpt},
-	})
-	if err != nil {
-		return oops.In("agents").Code("tmux_failed").With("operation", "read_history").Wrap(err)
-	}
-
-	rawToggle, _ := res.GlobalSessionOptions[toggleOpt].Get()
-	rawHistory, _ := res.GlobalSessionOptions[historyOpt].Get()
-
-	parsedPair, hasPair, err := parseTogglePair(rawToggle)
-	if err != nil {
-		return err
-	}
-
-	var pair *togglePair
-	if hasPair {
-		pair = &parsedPair
-	}
-
-	history, err := parseNavigationHistory(rawHistory)
-	if err != nil {
-		return err
-	}
-
-	nextPair := n.nextTogglePair(ctx, current, target, pair)
-	history = appendNavigationHistory(history, current)
-
-	encodedToggle, err := encodeTogglePair(nextPair)
-	if err != nil {
-		return err
-	}
-
-	encodedHistory, err := json.Marshal(history)
-	if err != nil {
-		return oops.In("agents").
-			Code("encode_history").
-			With("operation", "write_history").
-			Wrap(err)
-	}
-
-	batch := ctrl.server.Batch().GuardServer(res.Server.Identity)
-	if encodedToggle == "" {
-		batch.UnsetGlobalSessionUserOption(toggleOpt)
-	} else {
-		batch.SetGlobalSessionUserOption(toggleOpt, encodedToggle)
-	}
-
-	batch.SetGlobalSessionUserOption(historyOpt, string(encodedHistory))
-
-	if err := batch.Run(ctx); err != nil {
-		return oops.In("agents").Code("tmux_failed").With("operation", "write_history").Wrap(err)
+		return oops.In("agents").With("operation", "record_focus").Wrap(err)
 	}
 
 	return nil

@@ -623,7 +623,29 @@ func (b blockingSavedSnapshots) ReadListing(context.Context, string) (store.List
 	return b.listing, nil
 }
 
-func TestListCatalogOverlapsLiveReadFuncWithSavedSnapshotRead(t *testing.T) {
+func TestListCatalogFailsLiveListingOnPrefetchError(t *testing.T) {
+	errPrefetch := errors.New("prefetch failed")
+
+	for _, held := range []bool{false, true} {
+		result, err := ListCatalog(t.Context(), CatalogOptions{
+			Prefetch: func(context.Context) (gotmux.ReadResult, bool, error) {
+				return gotmux.ReadResult{}, held, errPrefetch
+			},
+		})
+		if !errors.Is(err, errPrefetch) || !errors.Is(result.LiveErr, errPrefetch) ||
+			result.Status != StatusFailed {
+			t.Fatalf(
+				"held read %t: ListCatalog() = (%s, live %v), %v; want failed with the prefetch error",
+				held,
+				result.Status,
+				result.LiveErr,
+				err,
+			)
+		}
+	}
+}
+
+func TestListCatalogOverlapsPrefetchWithSavedSnapshotRead(t *testing.T) {
 	savedStarted := make(chan struct{})
 	repo := blockingSavedSnapshots{
 		started: savedStarted,
@@ -642,7 +664,7 @@ func TestListCatalogOverlapsLiveReadFuncWithSavedSnapshotRead(t *testing.T) {
 	result, err := ListCatalog(t.Context(), CatalogOptions{
 		Repository:       repo,
 		RepositorySource: "/tmp/repo",
-		LiveReadFunc: func(ctx context.Context) (gotmux.ReadResult, bool, error) {
+		Prefetch: func(ctx context.Context) (gotmux.ReadResult, bool, error) {
 			select {
 			case <-savedStarted:
 				return gotmux.ReadResult{}, true, nil
