@@ -199,12 +199,12 @@ func (local *Local) restoreSnapshot(
 		return output, oops.In("app").
 			With("operation", "restore_snapshot").
 			Wrap(engineLoggedError{err})
-	case result.Uncertain:
+	case result.Uncertain():
 		return output, action.Wrap(
 			action.CodeUncertain,
 			engineLoggedError{restore.ErrExecutionUncertain},
 		)
-	case !result.Verified || (result.Status != saveStatusComplete && result.Status != saveStatusBestEffort):
+	case !result.Successful():
 		return output, action.Wrap(action.CodePartial, engineLoggedError{ErrPartialRestore})
 	default:
 		return output, nil
@@ -291,12 +291,12 @@ func restoredSnapshot(
 	output := action.RestoredSnapshot{
 		OperationID:         result.OperationID,
 		Generation:          result.Generation,
-		Status:              result.Status,
+		Status:              string(result.Status),
 		Reason:              result.Reason,
 		Sessions:            []action.SessionRef{},
 		Panes:               make([]action.RestoredPane, 0, len(result.Panes)),
 		Verified:            result.Verified,
-		Uncertain:           result.Uncertain,
+		Uncertain:           result.Uncertain(),
 		MissingRequirements: make([]action.Requirement, 0, len(result.MissingRequirements)),
 		SessionsSkipped:     make([]action.SkippedSession, 0, len(result.SessionsSkipped)),
 		Advisories:          mismatches(result.Advisories),

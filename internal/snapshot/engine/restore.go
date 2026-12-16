@@ -25,6 +25,17 @@ import (
 )
 
 const (
+	RestoreStatusFailed RestoreStatus = "failed"
+	// RestoreStatusUncertain means tmux effects may have been applied but could not be
+	// confirmed; the operation stays recoverable through its OperationID.
+	RestoreStatusUncertain RestoreStatus = "uncertain"
+	RestoreStatusComplete  RestoreStatus = "complete"
+	// RestoreStatusBestEffort means the restore verified but some saved state could not be
+	// reproduced; MissingRequirements lists what.
+	RestoreStatusBestEffort RestoreStatus = "best_effort"
+	// RestoreStatusPartial means the restored sessions verified but SessionsSkipped were left out.
+	RestoreStatusPartial RestoreStatus = "partial"
+
 	maxRestoreTargetBytes = 4096
 	journalCleanupTimeout = 15 * time.Second
 	restoreTargetPrefix   = "restore-v1\n"
@@ -102,14 +113,19 @@ type RestoreConfig struct {
 	LoginEnvironment map[string]string
 }
 
+type RestoreStatus string
+
+// RestoreResult is returned alongside any error, describing how far the restore got.
 type RestoreResult struct {
-	OperationID         string                         `json:"operationId"`
-	Generation          string                         `json:"generation"`
-	Status              string                         `json:"status"`
-	Reason              string                         `json:"reason"`
-	SessionsRestored    []string                       `json:"sessionsRestored"`
+	OperationID string        `json:"operationId"`
+	Generation  string        `json:"generation"`
+	Status      RestoreStatus `json:"status"`
+	Reason      string        `json:"reason"`
+	// SessionsRestored holds tmux session IDs.
+	SessionsRestored []string `json:"sessionsRestored"`
+	// Verified reports that independent verification passed; it stays true when a later
+	// finalize step fails.
 	Verified            bool                           `json:"verified"`
-	Uncertain           bool                           `json:"uncertain"`
 	MissingRequirements []restore.MissingRequirement   `json:"missingRequirements"`
 	Panes               []restore.PaneResult           `json:"panes,omitempty"`
 	SessionsSkipped     []SkippedSession               `json:"sessionsSkipped"`
@@ -144,6 +160,17 @@ type restoredPaneTally struct {
 
 type restoreStartedKey struct{}
 
+// Uncertain reports that tmux effects may have been applied without confirmation.
+func (r RestoreResult) Uncertain() bool {
+	return r.Status == RestoreStatusUncertain
+}
+
+// Successful reports a verified complete or best-effort restore. It does not replace checking
+// the error Restore returned.
+func (r RestoreResult) Successful() bool {
+	return r.Verified && (r.Status == RestoreStatusComplete || r.Status == RestoreStatusBestEffort)
+}
+
 func (i restoreDaemonIdentity) Equal(other restoreDaemonIdentity) bool {
 	return i.Server.Equal(other.Server) && i.Birth == other.Birth
 }
@@ -175,11 +202,10 @@ func Restore(
 	result := RestoreResult{
 		OperationID:         cfg.OperationID,
 		Generation:          "",
-		Status:              "failed",
+		Status:              RestoreStatusFailed,
 		Reason:              "admission_failed",
 		SessionsRestored:    nil,
 		Verified:            false,
-		Uncertain:           false,
 		MissingRequirements: nil,
 		Panes:               nil,
 		SessionsSkipped:     nil,
@@ -386,11 +412,10 @@ func executeRestore(
 	result := RestoreResult{
 		OperationID:         cfg.OperationID,
 		Generation:          "",
-		Status:              "failed",
+		Status:              RestoreStatusFailed,
 		Reason:              "execution_failed",
 		SessionsRestored:    nil,
 		Verified:            false,
-		Uncertain:           false,
 		MissingRequirements: nil,
 		Panes:               nil,
 		SessionsSkipped:     nil,
@@ -459,9 +484,8 @@ func executeRestore(
 	result.Panes = slices.Clone(report.Panes)
 
 	if err != nil {
-		result.Uncertain = isUncertain(err)
-		if result.Uncertain {
-			result.Status = "uncertain"
+		if isUncertain(err) {
+			result.Status = RestoreStatusUncertain
 			result.Reason = "effect_outcome_uncertain"
 		}
 
@@ -480,9 +504,8 @@ func executeRestore(
 	result.Advisories = verification.Advisories
 
 	if err != nil {
-		result.Uncertain = isUncertain(err)
-		if result.Uncertain {
-			result.Status = "uncertain"
+		if isUncertain(err) {
+			result.Status = RestoreStatusUncertain
 			result.Reason = "effect_outcome_uncertain"
 		}
 
@@ -655,10 +678,10 @@ func reinspectVerifiedRestore(
 	)
 
 	result.MissingRequirements = mergeRequirements(result.MissingRequirements, scopedMissing)
+
 	if err != nil {
-		result.Uncertain = isUncertain(err)
-		if result.Uncertain {
-			result.Status = "uncertain"
+		if isUncertain(err) {
+			result.Status = RestoreStatusUncertain
 			result.Reason = "effect_outcome_uncertain"
 		}
 
@@ -950,7 +973,7 @@ func finishRestore(
 			return *result, restoreFailure(ctx, "finalize", err)
 		}
 
-		result.Status = "best_effort"
+		result.Status = RestoreStatusBestEffort
 		result.Reason = "fidelity_limited"
 		markSkippedSessions(result)
 		logRestoreSuccess(ctx, *result)
@@ -965,7 +988,7 @@ func finishRestore(
 		return *result, restoreFailure(ctx, "finalize", err)
 	}
 
-	result.Status = "complete"
+	result.Status = RestoreStatusComplete
 	result.Reason = "ok"
 
 	markSkippedSessions(result)
@@ -979,8 +1002,8 @@ func markSkippedSessions(result *RestoreResult) {
 		return
 	}
 
-	if result.Status == "complete" || result.Status == "best_effort" {
-		result.Status = "partial"
+	if result.Status == RestoreStatusComplete || result.Status == RestoreStatusBestEffort {
+		result.Status = RestoreStatusPartial
 		result.Reason = "sessions_skipped"
 	}
 }
@@ -1485,8 +1508,8 @@ func logRestoreSuccess(ctx context.Context, result RestoreResult) {
 	outcomes := tallyRestoredPanes(result.Panes)
 
 	level := zerolog.WarnLevel
-	if result.Status == "complete" ||
-		(result.Status == "best_effort" && len(result.SessionsSkipped) == 0 &&
+	if result.Status == RestoreStatusComplete ||
+		(result.Status == RestoreStatusBestEffort && len(result.SessionsSkipped) == 0 &&
 			outcomes.unrecovered == 0 && outcomes.directoryFallback == 0) {
 		level = zerolog.InfoLevel
 	}
@@ -1494,7 +1517,7 @@ func logRestoreSuccess(ctx context.Context, result RestoreResult) {
 	event := zerolog.Ctx(ctx).WithLevel(level).
 		Str("component", "snapshot").
 		Str("operation", "restore").
-		Str("status", result.Status).
+		Str("status", string(result.Status)).
 		Str("reason", result.Reason).
 		Int("sessions", len(result.SessionsRestored)).
 		Int("skipped", len(result.SessionsSkipped)).

@@ -199,10 +199,10 @@ func restoreUnderLockWithClaim(
 
 	cmd.Annotations[clibase.AnnotationSuccessOwned] = "true"
 
-	restored := newOutcome(result.Status, result.Reason)
+	restored := newOutcome(string(result.Status), result.Reason)
 	restored.attempt = result.OperationID
 	restored.generation = result.Generation
-	restored.snapshot = result.Status
+	restored.snapshot = string(result.Status)
 	restored.repository = repositoryState(ctx, env)
 	restored.history = historyState(env)
 	restored.abandoned = state.Abandoned
