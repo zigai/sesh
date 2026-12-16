@@ -86,8 +86,6 @@ func TestCommittedManifestIsCompressedAndReadsBack(t *testing.T) {
 }
 
 func TestReadRejectsDamagedManifestFile(t *testing.T) {
-	t.Parallel()
-
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	generation := commitContentFixture(t, r, []byte("content"))

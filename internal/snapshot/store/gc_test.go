@@ -999,6 +999,8 @@ func TestCollectionIntentValidation(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			intent := valid
 			intent.Files = slices.Clone(valid.Files)
 			test.change(&intent)
@@ -1076,6 +1078,8 @@ func TestCollectionRemovesGenerationOfOtherManifestSchema(t *testing.T) {
 
 	for name, interrupt := range map[string]bool{"uninterrupted": false, "resumed after artifact removal": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			retired, current := retireOtherSchemaGeneration(t, r, path)
@@ -1157,6 +1161,8 @@ func TestCollectionPreservesOtherSchemaGenerationWithUnexpectedArtifacts(t *test
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			retired, _ := retireOtherSchemaGeneration(t, r, path)

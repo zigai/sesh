@@ -690,6 +690,8 @@ func TestInitializationUnsafeMarkerPreserved(t *testing.T) {
 			t.Run(
 				kind+map[bool]string{false: "_unpublished", true: "_published"}[published],
 				func(t *testing.T) {
+					t.Parallel()
+
 					path := filepath.Join(t.TempDir(), "repository")
 					if published {
 						openRepository(t, path)
@@ -718,6 +720,8 @@ func TestInitializationUnsafeCatalogTemporaryPreserved(t *testing.T) {
 
 	for _, kind := range []string{"symlink", "hardlink", "directory"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			if err := os.Mkdir(path, 0o700); err != nil {
 				t.Fatal(err)
@@ -756,6 +760,8 @@ func TestInitializationCancellation(t *testing.T) {
 
 	for _, phase := range []string{faultInitRecorded, faultInitStagingCreated, faultInitCatalogConfirmed} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 
 			ctx, cancel := context.WithCancel(t.Context())

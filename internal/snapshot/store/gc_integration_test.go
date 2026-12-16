@@ -18,8 +18,6 @@ import (
 )
 
 func TestProcessDeathAtCollectionBoundaries(t *testing.T) {
-	t.Parallel()
-
 	phases := []string{
 		collectionPhaseIntentSynced,
 		collectionPhaseArtifactsUnlinked,

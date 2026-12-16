@@ -331,6 +331,8 @@ func TestCollectionPreservesUnsafeRetiredGenerationEntries(t *testing.T) {
 
 	for _, test := range unsafeEntryFixtures() {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			generations := retireGenerations(t, r, 2)
@@ -481,6 +483,8 @@ func TestCollectionPreservesUnknownRetiredGenerationContent(t *testing.T) {
 
 	for _, test := range unknownContentFixtures() {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			generations := retireGenerations(t, r, 2)

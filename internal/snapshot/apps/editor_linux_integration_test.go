@@ -416,6 +416,8 @@ func TestApplicationIntegrationRequiredFixtures(t *testing.T) {
 
 	for _, fixture := range []string{"nvim", topName, "htop", "bash", "node"} {
 		t.Run(fixture, func(t *testing.T) {
+			t.Parallel()
+
 			path := requireFixture(t, fixture)
 			if !filepath.IsAbs(path) {
 				t.Fatalf("fixture path %q is not absolute", path)

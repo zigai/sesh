@@ -34,6 +34,8 @@ func TestNvimEmbeddedCoreRequiresNativeEmbedArgument(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			if got := isNvimEmbeddedCore(test.arguments); got != test.want {
 				t.Fatalf(
 					"isNvimEmbeddedCore(%q) = %t, want %t",

@@ -511,8 +511,6 @@ func TestRetentionDisabledSettings(t *testing.T) {
 }
 
 func TestRetentionInvalidPolicies(t *testing.T) {
-	t.Parallel()
-
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	now := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
@@ -884,6 +882,8 @@ func TestRetentionRemovesGenerationsWithUnsupportedSchema(t *testing.T) {
 
 	for name, policy := range policies {
 		t.Run(name+"/older generations", func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 
@@ -917,6 +917,8 @@ func TestRetentionRemovesGenerationsWithUnsupportedSchema(t *testing.T) {
 		})
 
 		t.Run(name+"/current generation", func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 

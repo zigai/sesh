@@ -872,6 +872,8 @@ func TestRemoveSessionsFaultBoundaries(t *testing.T) {
 		"catalog_replaced_commit",
 	} {
 		t.Run(boundary, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			source := commitMultiSessionFixture(t, r)

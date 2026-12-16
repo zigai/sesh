@@ -91,6 +91,8 @@ func TestCollectionResumesAfterInterruptionAtEachBoundary(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.phase, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			generations := retireGenerations(t, r, 2)
@@ -202,6 +204,8 @@ func TestCollectionQuarantinesChangedGenerationContent(t *testing.T) {
 
 	for _, test := range changedContentFixtures() {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			generations := retireGenerations(t, r, 2)
@@ -379,6 +383,8 @@ func TestCollectionPreservesUnreadableIntentRecords(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			generations := retireGenerations(t, r, 2)

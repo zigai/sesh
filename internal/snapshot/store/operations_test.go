@@ -24,6 +24,8 @@ func TestUncertainActionsCannotBeDispatchedAgain(t *testing.T) {
 
 	for _, state := range []model.ActionState{actionIssued, actionUnknown, actionConfirmed, actionVerified} {
 		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			op := pinnedLaunch(t, r)
@@ -220,6 +222,8 @@ func TestReconcileOperationAfterInterruptedRegistration(t *testing.T) {
 
 	for _, phase := range []string{faultCatalogSynced, faultCatalogReplaced} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			source := commitFixture(t, r)
@@ -289,6 +293,8 @@ func TestReconcileOperationAfterInterruptedUpdate(t *testing.T) {
 	} {
 		for _, phase := range []string{faultCatalogSynced, faultCatalogReplaced} {
 			t.Run(tt.name+"/"+phase, func(t *testing.T) {
+				t.Parallel()
+
 				path := filepath.Join(t.TempDir(), "repository")
 				r := openRepository(t, path)
 

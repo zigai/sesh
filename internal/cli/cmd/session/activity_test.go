@@ -24,6 +24,8 @@ func TestActivityFormatting(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			got := formatActivityAt(tc.at, now)
 			if got != tc.want {
 				t.Fatalf("formatActivityAt(%v) = %q, want %q", tc.at, got, tc.want)

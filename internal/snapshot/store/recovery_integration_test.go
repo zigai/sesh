@@ -20,8 +20,6 @@ import (
 )
 
 func TestProcessDeathAtPublicationBoundaries(t *testing.T) {
-	t.Parallel()
-
 	for _, phase := range []string{
 		faultStageSynced,
 		faultGenerationPublished,
@@ -281,8 +279,6 @@ func reapWorker(t *testing.T, cmd *exec.Cmd) {
 }
 
 func TestDispatchProcessDeathKeepsRecoveryPin(t *testing.T) {
-	t.Parallel()
-
 	for _, phase := range []string{faultCatalogSynced, faultCatalogReplaced} {
 		t.Run(phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")

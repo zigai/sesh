@@ -118,8 +118,6 @@ func TestFinishRefusesATaskWhosePullRequestWasClosedUnmerged(t *testing.T) {
 }
 
 func TestFinishRemovesAMergedTaskWithoutDiscard(t *testing.T) {
-	t.Parallel()
-
 	tests := []struct {
 		name            string
 		squash          bool
@@ -160,8 +158,6 @@ func TestFinishRemovesAMergedTaskWithoutDiscard(t *testing.T) {
 }
 
 func TestFinishRefusesCommitsAddedAfterPullRequestMerge(t *testing.T) {
-	t.Parallel()
-
 	for _, squash := range []bool{false, true} {
 		t.Run(map[bool]string{false: "merge", true: "squash"}[squash], func(t *testing.T) {
 			f := newFinishFixture(t)
@@ -191,8 +187,6 @@ func TestFinishRefusesCommitsAddedAfterPullRequestMerge(t *testing.T) {
 }
 
 func TestFinishRefusesCachedMergedStateWithoutFreshHeadEvidence(t *testing.T) {
-	t.Parallel()
-
 	tests := []struct {
 		name  string
 		found bool

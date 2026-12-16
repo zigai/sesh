@@ -80,8 +80,6 @@ func registerPendingRewriteFixture(
 }
 
 func TestResumeRewriteInvalidID(t *testing.T) {
-	t.Parallel()
-
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
@@ -283,6 +281,8 @@ func TestResumeRewriteDurableBoundaries(t *testing.T) {
 }
 
 func testBoundaryNoStageOrGen(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -309,6 +309,8 @@ func testBoundaryNoStageOrGen(t *testing.T) {
 }
 
 func testBoundaryFullySyncedStage(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -360,6 +362,8 @@ func testBoundaryFullySyncedStage(t *testing.T) {
 }
 
 func testBoundaryRenamedGeneration(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -408,6 +412,8 @@ func testBoundaryRenamedGeneration(t *testing.T) {
 }
 
 func testBoundaryPartialStageFiles(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -510,6 +516,8 @@ func TestResumeRewriteMalformedForeignCandidate(t *testing.T) {
 }
 
 func testForeignFileInStaging(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -531,6 +539,8 @@ func testForeignFileInStaging(t *testing.T) {
 }
 
 func testForeignArtifactInStaging(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -561,6 +571,8 @@ func testForeignArtifactInStaging(t *testing.T) {
 }
 
 func testForeignFileInGenerations(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -588,6 +600,8 @@ func testForeignFileInGenerations(t *testing.T) {
 }
 
 func testCorruptManifestDigestInGenerations(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -617,6 +631,8 @@ func testCorruptManifestDigestInGenerations(t *testing.T) {
 }
 
 func testBothStagingAndGenerationsExist(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -643,6 +659,8 @@ func testBothStagingAndGenerationsExist(t *testing.T) {
 }
 
 func testSourceGenMissingFromCatalog(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -668,6 +686,8 @@ func testSourceGenMissingFromCatalog(t *testing.T) {
 }
 
 func testTamperedPendingSessionsInCatalog(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -708,6 +728,8 @@ func TestResumeRewriteSaveOrderingAndCurrentWatermark(t *testing.T) {
 }
 
 func testRewriteCurrentMakesReplacementCurrent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -744,6 +766,8 @@ func testRewriteCurrentMakesReplacementCurrent(t *testing.T) {
 }
 
 func testRewriteOldGenPreservesNewerSaveCurrent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	g1 := commitMultiSessionFixture(t, r)
@@ -782,6 +806,8 @@ func testRewriteOldGenPreservesNewerSaveCurrent(t *testing.T) {
 }
 
 func testRetiringOldGenPreservesNewerSaveCurrent(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	g1 := commitMultiSessionFixture(t, r)
@@ -926,6 +952,8 @@ func TestResumeRewriteCancellationAndFaults(t *testing.T) {
 }
 
 func testResumeCanceledContext(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -947,6 +975,8 @@ func testResumeCanceledContext(t *testing.T) {
 }
 
 func testResumeFaultPrePublish(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
@@ -978,6 +1008,8 @@ func testResumeFaultPrePublish(t *testing.T) {
 }
 
 func testResumeFaultCatalogReplaced(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)

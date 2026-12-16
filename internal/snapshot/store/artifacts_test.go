@@ -23,6 +23,8 @@ func TestGenerationArtifactsAreBoundToSource(t *testing.T) {
 
 	for _, kind := range []string{"missing", "tampered", "truncated", "symlink", "hardlink"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			prior := commitCompleteFixture(t, r)
@@ -91,6 +93,8 @@ func TestTerminalArtifactsPreserveExactBytes(t *testing.T) {
 		"terminal bytes": []byte("\x1b[31mred\x1b[0m\x00\xff\n"),
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			generation := commitContentFixture(t, r, content)

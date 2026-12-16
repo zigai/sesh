@@ -16,6 +16,8 @@ func TestCommandSocketValidation(t *testing.T) {
 
 	for _, cmdName := range []string{"session list", "session scrollback"} {
 		t.Run(cmdName, func(t *testing.T) {
+			t.Parallel()
+
 			verifyCommandSocketValidation(t, cmdName)
 		})
 	}

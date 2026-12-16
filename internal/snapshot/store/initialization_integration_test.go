@@ -18,8 +18,6 @@ import (
 )
 
 func TestProcessDeathAtInitializationBoundaries(t *testing.T) {
-	t.Parallel()
-
 	phases := []string{
 		faultInitRecorded,
 		faultInitGenerationsCreated,

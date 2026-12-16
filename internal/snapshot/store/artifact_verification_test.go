@@ -33,6 +33,8 @@ func TestArtifactVerificationPreservesFinalReadCancellation(t *testing.T) {
 
 	for name, outputErr := range map[string]error{"successful_output": nil, "failed_output": io.ErrClosedPipe} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			file, descriptor := artifactVerificationFile(t, []byte("synthetic artifact"))
 
 			ctx, cancel := context.WithCancel(t.Context())

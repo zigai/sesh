@@ -103,6 +103,8 @@ func TestSaveEnvironmentRejectsInvalidConfiguredKeys(t *testing.T) {
 		{"excessive keys", tooMany, process.ErrEnvironmentLimitExceeded},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			cfg := config.DefaultConfig()
 			cfg.Snapshot.ProcessEnvironment = test.keys
 			local := &Local{cfg: cfg}

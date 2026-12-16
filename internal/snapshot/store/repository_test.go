@@ -174,6 +174,8 @@ func TestPublicationFaultsPreservePriorGeneration(t *testing.T) {
 		faultCatalogReplaced,
 	} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			prior := commitFixture(t, r)
@@ -211,6 +213,8 @@ func TestCorruptionAndArtifactLimits(t *testing.T) {
 
 	for _, kind := range []string{"manifest", "artifact", "trailing", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			generation := commitFixture(t, r)

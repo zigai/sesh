@@ -39,6 +39,8 @@ func TestSessionNotFoundErrorBoundary(t *testing.T) {
 		{"typed action", action.Wrap(action.CodeNotFound, missing), "notFound"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			if got := clibase.JSONErrorCode(test.err); got != test.want {
 				t.Fatalf("error code = %q, want %q", got, test.want)
 			}

@@ -1193,8 +1193,6 @@ func TestIsOnlyNotExistHelper(t *testing.T) {
 }
 
 func TestStreamLogsBoundedDrainCancellation(t *testing.T) {
-	t.Parallel()
-
 	path := filepath.Join(t.TempDir(), "bounded_drain_cancel.log")
 
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
@@ -1250,8 +1248,6 @@ func TestStreamLogsBoundedDrainCancellation(t *testing.T) {
 }
 
 func TestTruncateLockCancelNoClear(t *testing.T) {
-	t.Parallel()
-
 	tempDir := t.TempDir()
 	logPath := filepath.Join(tempDir, "active.log")
 

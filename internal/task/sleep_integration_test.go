@@ -119,8 +119,6 @@ func TestSleepRefusesWhenThePaneDoesNotRunTheHarness(t *testing.T) {
 }
 
 func TestInterruptedSleepRetainsResumeAndCanWakeSafely(t *testing.T) {
-	t.Parallel()
-
 	for _, running := range []bool{false, true} {
 		t.Run(fmt.Sprintf("harness_running=%t", running), func(t *testing.T) {
 			f := newSleepFixtureWith(t, func(dir string) {

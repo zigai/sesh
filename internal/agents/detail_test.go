@@ -17,6 +17,8 @@ func TestObservedAgentSessionsDoesNotInferWaitingFromConfigurationOrRuleNames(t 
 
 	for _, activity := range []aht.Activity{aht.ActivityWaiting, aht.ActivityRunning, aht.ActivityIdle} {
 		t.Run(string(activity), func(t *testing.T) {
+			t.Parallel()
+
 			observed := agents.ObservedAgentSessions([]aht.Session{{
 				Harness: aht.HarnessClaude, Liveness: aht.Live{Activity: activity},
 				Location: aht.Location{Kind: aht.MultiplexerTmux, PaneID: "%1"},
@@ -114,6 +116,8 @@ func TestObservedAgentSessionsUsesNormalizedDetailAndPreservesEvidence(t *testin
 		{name: "old failure is general", activity: aht.ActivityFailed, failure: "general"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			detail := test.detail
 			source := aht.Session{
 				Harness:           aht.HarnessClaude,

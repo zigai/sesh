@@ -32,8 +32,6 @@ const (
 )
 
 func TestProcessDeathResumeRewriteBoundaries(t *testing.T) {
-	t.Parallel()
-
 	testCases := []struct {
 		name     string
 		boundary string

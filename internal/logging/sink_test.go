@@ -304,6 +304,8 @@ func TestOpenRecoversIncompleteLogTail(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "sesh.log")
 			data := `{"level":"info","message":"before"}` + "\n" + tt.tail
 
@@ -366,6 +368,8 @@ func TestOpenRejectsForeignFileAndPreservesContent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "foreign.log")
 			if err := os.WriteFile(path, []byte(tt.content), logFileMode); err != nil {
 				t.Fatalf("WriteFile() error = %v", err)
@@ -658,6 +662,8 @@ func TestSinkRollsBackPartialFileWrites(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "sesh.log")
 
 			file, err := os.OpenFile(

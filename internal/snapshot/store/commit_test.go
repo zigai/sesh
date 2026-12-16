@@ -47,6 +47,8 @@ func TestPublicationNeverFallsBack(t *testing.T) {
 		faultCatalogReplaced,
 	} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			prior := commitCompleteFixture(t, r)

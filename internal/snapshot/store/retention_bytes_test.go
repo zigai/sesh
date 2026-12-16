@@ -25,18 +25,24 @@ func TestRetentionBytesExactByteBoundary(t *testing.T) {
 	t.Parallel()
 
 	t.Run("boundary_A_exact_fit", func(t *testing.T) {
+		t.Parallel()
+
 		r, _, _, total, protectedBytes := setupExactBoundaryFixture(t)
 
 		testExactBoundaryA(t, r, total, protectedBytes)
 	})
 
 	t.Run("boundary_B_prune_oldest", func(t *testing.T) {
+		t.Parallel()
+
 		r, gens, sizes, total, _ := setupExactBoundaryFixture(t)
 
 		testExactBoundaryB(t, r, gens[0].ID, total, sizes[0])
 	})
 
 	t.Run("boundary_C_exact_fit_remaining", func(t *testing.T) {
+		t.Parallel()
+
 		r, _, sizes, total, _ := setupExactBoundaryFixture(t)
 		expectedRetainedB := total - sizes[0]
 
@@ -48,6 +54,8 @@ func TestRetentionBytesExactByteBoundary(t *testing.T) {
 	})
 
 	t.Run("boundary_D_prune_second_oldest", func(t *testing.T) {
+		t.Parallel()
+
 		r, gens, sizes, total, protectedBytes := setupExactBoundaryFixture(t)
 		expectedRetainedB := total - sizes[0]
 
@@ -59,6 +67,8 @@ func TestRetentionBytesExactByteBoundary(t *testing.T) {
 	})
 
 	t.Run("boundary_E_protected_over_budget", func(t *testing.T) {
+		t.Parallel()
+
 		r, _, sizes, total, protectedBytes := setupExactBoundaryFixture(t)
 
 		if _, err := r.RetainBytes(t.Context(), total-sizes[0]-sizes[1]); err != nil {
@@ -396,6 +406,8 @@ func TestRetentionBytesPinnedSourceRace(t *testing.T) {
 }
 
 func testPermanentPinSurvival(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 
@@ -438,6 +450,8 @@ func testPermanentPinSurvival(t *testing.T) {
 }
 
 func testConcurrentPinRetainRace(t *testing.T) {
+	t.Parallel()
+
 	for trial := range 10 {
 		runConcurrentTrial(t, trial)
 	}
@@ -698,6 +712,7 @@ func TestRetentionBytesSymlinksHardlinksFIFOs(t *testing.T) {
 
 func testSymlinkArtifact(t *testing.T) {
 	t.Helper()
+	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
@@ -730,6 +745,7 @@ func testSymlinkArtifact(t *testing.T) {
 
 func testHardlinkArtifact(t *testing.T) {
 	t.Helper()
+	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
@@ -760,6 +776,7 @@ func testHardlinkArtifact(t *testing.T) {
 
 func testFIFOArtifact(t *testing.T) {
 	t.Helper()
+	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
@@ -861,6 +878,8 @@ func TestRetentionBytesCancelUncertainPublish(t *testing.T) {
 }
 
 func testRetentionBytesCancellation(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	gens := make([]Generation, 0, 7)
@@ -889,6 +908,8 @@ func testRetentionBytesCancellation(t *testing.T) {
 }
 
 func testRetentionBytesUncertainBefore(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	gens := make([]Generation, 0, 7)
@@ -931,6 +952,8 @@ func testRetentionBytesUncertainBefore(t *testing.T) {
 }
 
 func testRetentionBytesUncertainAfter(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "repo")
 	r := openRepository(t, path)
 	gens := make([]Generation, 0, 7)

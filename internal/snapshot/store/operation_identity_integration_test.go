@@ -18,8 +18,6 @@ import (
 )
 
 func TestProcessDeathAtOperationRegistrationBoundaries(t *testing.T) {
-	t.Parallel()
-
 	for _, phase := range []string{faultCatalogSynced, faultCatalogReplaced} {
 		t.Run(phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "repository")

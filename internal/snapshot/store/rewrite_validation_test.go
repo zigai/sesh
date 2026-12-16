@@ -18,6 +18,8 @@ func TestRewriteDoesNotOverrideLatestSaveOutcome(t *testing.T) {
 
 	for _, state := range []string{"pending", "failed", "incomplete"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+
 			r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 			source := commitMultiSessionFixture(t, r)
 			applySaveOutcome(t, r, state)
@@ -59,6 +61,8 @@ func TestRewriteReconciliationConfirmsEveryLookup(t *testing.T) {
 
 	for _, outcome := range []string{"absent", "pending", "completed"} {
 		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+
 			r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 			source := commitMultiSessionFixture(t, r)
 			id := newID()
@@ -124,6 +128,8 @@ func TestRewriteCatalogRejectsContradictoryHistory(t *testing.T) {
 		"pin_on_pending_source",
 	} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
 			r := openRepository(t, filepath.Join(t.TempDir(), "repository"))
 			source := commitMultiSessionFixture(t, r)
 			other := commitMultiSessionFixture(t, r)
@@ -329,6 +335,8 @@ func TestRewriteReservesCatalogCapacityBeforeEffects(t *testing.T) {
 
 	for _, empty := range []bool{false, true} {
 		t.Run(strconv.FormatBool(empty), func(t *testing.T) {
+			t.Parallel()
+
 			checkRewriteCapacity(t, empty)
 		})
 	}

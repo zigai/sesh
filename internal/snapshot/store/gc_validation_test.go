@@ -89,6 +89,8 @@ func TestCollectionResumeBudgetIncludesManifest(t *testing.T) {
 
 	for _, phase := range []string{collectionPhaseIntentSynced, collectionPhaseArtifactsUnlinked} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			retired := retireGenerations(t, r, 2)[0]

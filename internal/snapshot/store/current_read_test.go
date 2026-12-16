@@ -46,6 +46,8 @@ func TestOpenExistingPreservesInterruptedInitialization(t *testing.T) {
 
 	for _, phase := range []string{faultInitRecorded, faultCatalogReplaced} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 
 			_, err := openWithFault(t.Context(), path, func(current string) error {
@@ -453,6 +455,8 @@ func TestOpenRestoresMissingOrDamagedCurrentState(t *testing.T) {
 		"stale":     func(file string) error { return os.WriteFile(file, []byte(unavailable), 0o600) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			generation := commitFixture(t, r)

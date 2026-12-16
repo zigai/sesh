@@ -30,8 +30,6 @@ const (
 )
 
 func TestProcessDeathAtRewriteBoundaries(t *testing.T) {
-	t.Parallel()
-
 	testCases := []struct {
 		kind     string
 		boundary string

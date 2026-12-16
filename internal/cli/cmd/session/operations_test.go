@@ -35,6 +35,8 @@ func TestSessionCommandsMissingArguments(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			_, _, err := executeCommand(t, tc.args...)
 			if err == nil {
 				t.Fatalf("%s expected error, got nil", tc.name)

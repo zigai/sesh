@@ -132,8 +132,6 @@ func TestRejectedUpdateLeavesTheLedgerUnchanged(t *testing.T) {
 }
 
 func TestCorruptOrUnknownLedgersAreRejected(t *testing.T) {
-	t.Parallel()
-
 	tests := []struct {
 		name    string
 		content string

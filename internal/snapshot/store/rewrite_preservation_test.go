@@ -54,6 +54,8 @@ func TestResumeRewritePreservesCorruptKnownStageFiles(t *testing.T) {
 
 	for _, relative := range []string{manifestFileName, "artifacts/a0.bin.gz"} {
 		t.Run(relative, func(t *testing.T) {
+			t.Parallel()
+
 			r, path, rw := stagedRewriteFixture(t)
 			file := filepath.Join(path, "staging", rw.Replacement, relative)
 
@@ -115,6 +117,8 @@ func TestResumeRewriteCompletesMatchingPrefixesInPlace(t *testing.T) {
 
 	for _, relative := range []string{manifestFileName, "artifacts/a0.bin.gz"} {
 		t.Run(relative, func(t *testing.T) {
+			t.Parallel()
+
 			verifyCompletedPrefixInPlace(t, relative)
 		})
 	}
@@ -197,6 +201,8 @@ func TestResumeRewriteCancellationBeforePublication(t *testing.T) {
 
 	for _, phase := range []string{"rewrite_resume_stage_validated", "rewrite_resume_pre_publish"} {
 		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+
 			r, _, rw := stagedRewriteFixture(t)
 
 			ctx, cancel := context.WithCancel(t.Context())

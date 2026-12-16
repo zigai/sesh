@@ -252,8 +252,6 @@ func TestStartSkipsTaskNumbersWhoseBranchOrDirectoryExists(t *testing.T) {
 }
 
 func TestStartPicksABranchThatDoesNotNestWithAnExistingBranch(t *testing.T) {
-	t.Parallel()
-
 	titled := task.Request{
 		Harness:  sleepHarness,
 		Title:    "main",
@@ -813,8 +811,6 @@ func TestStartWithABackslashInTheTitleKeepsTheTitleAndNamesTheWindowWithoutIt(t 
 }
 
 func TestStartRunsTheHarnessInTheUserShellWithItsFunctions(t *testing.T) {
-	t.Parallel()
-
 	for _, shell := range []struct {
 		name   string
 		rcFile string

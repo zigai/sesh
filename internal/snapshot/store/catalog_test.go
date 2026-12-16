@@ -37,6 +37,8 @@ func TestCatalogCorruptionFailsClosed(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			commitCompleteFixture(t, r)
@@ -67,6 +69,8 @@ func TestCatalogJSONCannotGuessOrFallback(t *testing.T) {
 
 	for _, kind := range []string{"unknown", "duplicate", "missing", "null", "trailing", "oversized"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+
 			path := filepath.Join(t.TempDir(), "repository")
 			r := openRepository(t, path)
 			commitCompleteFixture(t, r)

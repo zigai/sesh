@@ -243,8 +243,6 @@ func TestRestoreLaunchesCommitRecordsResumeOnlyForPlannedPanes(t *testing.T) {
 }
 
 func TestRestoreLaunchesReconcilesCapturedAgentStates(t *testing.T) {
-	t.Parallel()
-
 	for _, policy := range []string{config.WakeOnRestorePrevious, config.WakeOnRestoreNone, "1"} {
 		t.Run(policy, func(t *testing.T) {
 			f := newRestoreFixture(t)

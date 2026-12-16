@@ -30,6 +30,8 @@ func TestCaptureSessionNotFoundClassification(t *testing.T) {
 		{"empty selection", capture.ErrSelection, action.CodeInvalidArgument},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			if got := classify(test.err); got != test.want {
 				t.Fatalf("classification = %q, want %q", got, test.want)
 			}
@@ -53,6 +55,8 @@ func TestTaskFailuresKeepLedgerUncertainty(t *testing.T) {
 		{"name held by another session", fmt.Errorf("open: %w", project.ErrNameTaken), action.CodeAlreadyExists},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			if got := classify(test.err); got != test.want {
 				t.Fatalf("classification = %q, want %q", got, test.want)
 			}

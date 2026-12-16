@@ -16,8 +16,6 @@ const (
 )
 
 func TestListBranchesKeepsEveryBranchWhenARepositoryHasTenThousandRemoteBranches(t *testing.T) {
-	t.Parallel()
-
 	root := repositoryWithManyRemoteBranches(t)
 
 	for _, describe := range []bool{false, true} {
@@ -108,6 +106,8 @@ func TestNewBranchKeepsThePreferredNameWhenItIsFree(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
 			got := NewBranch(test.title, test.base, 1, test.taken)
 			if got != test.want {
 				t.Fatalf("NewBranch() = %q, want %q", got, test.want)
@@ -133,6 +133,8 @@ func TestNewBranchDoesNotCollideWithTakenRefs(t *testing.T) {
 					branch := NewBranch(title, base, 1, taken)
 
 					t.Run(title+"_"+base+"_"+first+"_"+second, func(t *testing.T) {
+						t.Parallel()
+
 						for _, ref := range taken {
 							if refCollides(branch, ref) {
 								t.Fatalf(
