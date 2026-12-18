@@ -17,6 +17,8 @@
 - **several machines, one picker** - reach tmux on other machines over SSH.
 - **make it yours** - custom keys, menus, fields, and hooks.
 
+![sesh Agents picker browsing, filtering, and switching between coding agents inside tmux](assets/demo.avif)
+
 ---
 
 ## Installation
@@ -63,6 +65,7 @@ Usage:
 
 Available Commands:
   pick        Open the interactive session picker
+  attach      Wait for startup restore if needed and exec tmux attach-session
   session     Manage live tmux sessions
   snapshot    Manage native tmux session snapshots
   agent       Navigate between coding agents
@@ -80,23 +83,16 @@ Available Commands:
   help        Help about any command
 
 Flags:
-      --config <path>   Explicit native TOML configuration file
-      --help            Show help for this command
-      --no-config       Use built-in settings without reading configuration files
-  -V, --version         Print version
+      --config <path>        Explicit native TOML configuration file
+      --help                 Show help for this command
+      --log-level <string>   Override logging level (trace, debug, info, warn, error, disabled)
+      --no-config            Use built-in settings without reading configuration files
+  -V, --version              Print version
 
 Use "sesh [command] --help" for more information about a command.
 ```
 
 ## Configuration
-
-Configuration is optional. Create `~/.config/sesh/config.toml` with every setting and its default, commented out:
-
-```sh
-sesh config init
-```
-
-A minimal example that adds a second project folder and saves less often:
 
 ```toml
 [projects]
@@ -106,7 +102,7 @@ roots = ["~/Projects", "~/work"]
 interval = "10m"
 ```
 
-`SESH_<TABLE>_<KEY>` environment variables override single settings, such as `SESH_SETTINGS_LOG_LEVEL=warn`.
+The config file is at `~/.config/sesh/config.toml`.
 
 ## Documentation
 
