@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/samber/oops"
 	"golang.org/x/sys/unix"
@@ -61,6 +62,19 @@ type FinalSaveStatus struct {
 func (s FinalSaveStatus) CoversAnnouncedStop(serverPID int, serverStarted int64) bool {
 	return s.Announcement && s.Result == FinalSaveSaved && !s.Incomplete &&
 		serverPID > 0 && s.ServerPID == serverPID && s.ServerStarted == serverStarted
+}
+
+// CoversRecentAnnouncedStop reports whether the coordinator saved a tmux server for a shutdown or
+// sleep that is still in progress within window of now. It identifies no server, so it is only
+// meaningful when the server cannot be identified because it is already gone.
+func (s FinalSaveStatus) CoversRecentAnnouncedStop(now time.Time, window time.Duration) bool {
+	if !s.Announcement || s.Result != FinalSaveSaved || s.Incomplete || s.ServerPID <= 0 {
+		return false
+	}
+
+	age := now.Sub(time.Unix(s.CompletedAtUnix, 0))
+
+	return s.CompletedAtUnix > 0 && age >= 0 && age <= window
 }
 
 // EndAnnouncement marks a recorded coordinator save as no longer covering the current state.

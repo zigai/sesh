@@ -139,3 +139,53 @@ func TestReadFinalSaveStatusRejectsOversizedValidJSONPrefix(t *testing.T) {
 		t.Fatalf("ReadFinalSaveStatus error = %v, want ErrFinalStatusTooLarge", err)
 	}
 }
+
+func TestCoversRecentAnnouncedStopRequiresACleanRecentAnnouncedSave(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	window := time.Minute
+
+	saved := automation.FinalSaveStatus{
+		CompletedAtUnix: now.Add(-10 * time.Second).Unix(),
+		Result:          automation.FinalSaveSaved,
+		ServerPID:       42,
+		Announcement:    true,
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*automation.FinalSaveStatus)
+		want   bool
+	}{
+		{"recent announced save", func(*automation.FinalSaveStatus) {}, true},
+		{"older than the window", func(s *automation.FinalSaveStatus) {
+			s.CompletedAtUnix = now.Add(-2 * time.Minute).Unix()
+		}, false},
+		{"completed in the future", func(s *automation.FinalSaveStatus) {
+			s.CompletedAtUnix = now.Add(time.Minute).Unix()
+		}, false},
+		{"never completed", func(s *automation.FinalSaveStatus) { s.CompletedAtUnix = 0 }, false},
+		{
+			"announcement ended",
+			func(s *automation.FinalSaveStatus) { s.Announcement = false },
+			false,
+		},
+		{"incomplete", func(s *automation.FinalSaveStatus) { s.Incomplete = true }, false},
+		{
+			"failed",
+			func(s *automation.FinalSaveStatus) { s.Result = automation.FinalSaveFailed },
+			false,
+		},
+		{"no server recorded", func(s *automation.FinalSaveStatus) { s.ServerPID = 0 }, false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status := saved
+			tc.mutate(&status)
+
+			if got := status.CoversRecentAnnouncedStop(now, window); got != tc.want {
+				t.Fatalf("CoversRecentAnnouncedStop(%+v) = %v, want %v", status, got, tc.want)
+			}
+		})
+	}
+}

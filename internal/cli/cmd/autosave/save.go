@@ -24,6 +24,10 @@ const bookkeepingTimeout = 3 * time.Second
 
 const defaultFinalSaveDeadline = 20 * time.Second
 
+// announcedStopWindow bounds how long after the coordinator's save a gone server still counts as
+// that save's shutdown rather than a later failure.
+const announcedStopWindow = 2 * time.Minute
+
 const (
 	hoursPerDay           = 24
 	collectionGenerations = 10000
@@ -309,6 +313,12 @@ func runFinalSave(
 		return outcome, saveErr, nil
 	}
 
+	// A failure before the server was identified says nothing about a server the coordinator
+	// already saved, so it must not replace that record.
+	if !announced && status.ServerPID == 0 && announcedStopSavedRecently(ctx, env) {
+		return outcome, saveErr, nil
+	}
+
 	status.Announcement = announced
 	status.StartedAtUnix = started.Unix()
 	status.CompletedAtUnix = time.Now().Unix()
@@ -364,6 +374,12 @@ func executeFinalSave(
 
 	server, identity, selected, reason, err := openFinalSaveTarget(ctx, cmd, env.workspace)
 	if err != nil {
+		if !announced && serverLost(reason) && announcedStopSavedRecently(ctx, env) {
+			outcome.status, outcome.reason = statusSkipped, reasonAnnouncedStopSaved
+
+			return outcome, status, errors.Join(wrapCloseError(repo.Close()), lock.Release())
+		}
+
 		return finalSaveFailure(
 			outcome,
 			status,
@@ -521,17 +537,33 @@ func openFinalSaveTarget(
 	return server, probe.Identity, selected, "", nil
 }
 
+func serverLost(reason string) bool {
+	return reason == "server_gone" || reason == "server_unavailable"
+}
+
 func announcedStopSaved(ctx context.Context, env Env, identity gotmux.ServerIdentity) bool {
+	status, ok := readFinalSaveStatus(ctx, env)
+
+	return ok && status.CoversAnnouncedStop(identity.PID, identity.Started.Unix())
+}
+
+func announcedStopSavedRecently(ctx context.Context, env Env) bool {
+	status, ok := readFinalSaveStatus(ctx, env)
+
+	return ok && status.CoversRecentAnnouncedStop(time.Now(), announcedStopWindow)
+}
+
+func readFinalSaveStatus(ctx context.Context, env Env) (automation.FinalSaveStatus, bool) {
 	status, err := automation.ReadFinalSaveStatus(env.workspace.FinalSaveStatus)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			logStateUnavailable(ctx, "final_save_state", err)
 		}
 
-		return false
+		return status, false
 	}
 
-	return status.CoversAnnouncedStop(identity.PID, identity.Started.Unix())
+	return status, true
 }
 
 func finalSaveFailure(
