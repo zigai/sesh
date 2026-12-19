@@ -141,6 +141,12 @@ func removeFocusHooks(ctx context.Context, server *gotmux.Server) {
 			continue
 		}
 
+		// A server that is stopping fails each remaining unset the same way, so one report covers
+		// them, and hooks die with the server.
+		if _, probeErr := server.Probe(cleanupCtx); errors.Is(probeErr, gotmux.ErrNoServer) {
+			return
+		}
+
 		zerolog.Ctx(cleanupCtx).Warn().
 			Str("component", "agents").
 			Str("operation", "unset_focus_hook").
@@ -148,6 +154,8 @@ func removeFocusHooks(ctx context.Context, server *gotmux.Server) {
 			Str("hook", name).
 			Func(logging.Cause(err)).
 			Msg("agent focus hook cleanup failed")
+
+		return
 	}
 }
 
