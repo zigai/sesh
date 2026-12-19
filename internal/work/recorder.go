@@ -4,13 +4,16 @@ package work
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/samber/oops"
 	"github.com/zigai/aht/v2/pkg/aht"
 	"github.com/zigai/aht/v2/pkg/history"
 	"github.com/zigai/aht/v2/pkg/registry"
@@ -19,6 +22,8 @@ import (
 	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/task"
 )
+
+const maxIssueMessageBytes = 256
 
 type transcriptStamp struct {
 	size    int64
@@ -183,12 +188,23 @@ func (r *Recorder) enrichSightingHistory(
 		return false, nil
 	}
 
-	stamp, haveStamp := statTranscript(seen.SessionPath)
+	stamp, statErr := statTranscript(seen.SessionPath)
+	if errors.Is(statErr, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	haveStamp := statErr == nil
 	if haveStamp && r.historyTried[key] == stamp {
 		return false, nil
 	}
 
 	conversation, ok, err := r.lookupTranscriptConversation(ctx, seen.Harness, seen.SessionPath)
+	if err != nil && !ok {
+		if _, statErr := statTranscript(seen.SessionPath); errors.Is(statErr, fs.ErrNotExist) {
+			return false, nil
+		}
+	}
+
 	if !ok {
 		if haveStamp {
 			r.historyTried[key] = stamp
@@ -227,15 +243,55 @@ func (r *Recorder) lookupTranscriptConversation(
 	query.Limit = 1
 
 	listed, err := catalog.List(ctx, query)
+
+	return conversationFromListing(listed, err)
+}
+
+func conversationFromListing(listed history.Result, err error) (history.Conversation, bool, error) {
+	if len(listed.Matches) > 0 && (err == nil || errors.Is(err, history.ErrIncomplete)) {
+		return listed.Matches[0].Conversation, true, nil
+	}
+
 	if err != nil {
-		return history.Conversation{}, false, fmt.Errorf("read transcript catalog: %w", err)
+		return history.Conversation{}, false, catalogError(err, listed.Issues)
 	}
 
-	if len(listed.Matches) == 0 {
-		return history.Conversation{}, false, nil
+	return history.Conversation{}, false, nil
+}
+
+func catalogError(err error, issues []history.Issue) error {
+	builder := oops.In("work").
+		Code("transcript_catalog_failed").
+		With("operation", "read_transcript_catalog")
+
+	if issue, ok := leadingIssue(issues); ok {
+		builder = builder.With("path", issue.Path).
+			With("reason", truncateIssueMessage(issue.Message))
 	}
 
-	return listed.Matches[0].Conversation, true, nil
+	return builder.Wrapf(err, "read transcript catalog")
+}
+
+func leadingIssue(issues []history.Issue) (history.Issue, bool) {
+	for _, issue := range issues {
+		if !issue.IsRecord {
+			return issue, true
+		}
+	}
+
+	if len(issues) > 0 {
+		return issues[0], true
+	}
+
+	return history.Issue{}, false
+}
+
+func truncateIssueMessage(message string) string {
+	if len(message) <= maxIssueMessageBytes {
+		return message
+	}
+
+	return strings.ToValidUTF8(message[:maxIssueMessageBytes], "") + "…"
 }
 
 func (r *Recorder) observeCatalog(ctx context.Context, harness string, err error) {
@@ -263,13 +319,13 @@ func (r *Recorder) observeCatalog(ctx context.Context, harness string, err error
 		Msg("agent transcript reads recovered")
 }
 
-func statTranscript(path string) (transcriptStamp, bool) {
+func statTranscript(path string) (transcriptStamp, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return transcriptStamp{}, false
+		return transcriptStamp{}, fmt.Errorf("stat transcript: %w", err)
 	}
 
-	return transcriptStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}, true
+	return transcriptStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}, nil
 }
 
 func conversationTitle(conversation history.Conversation) string {
