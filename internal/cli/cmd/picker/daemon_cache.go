@@ -30,6 +30,8 @@ const (
 	daemonAgentWatchRetry  = 2 * time.Second
 	daemonWorkSyncCooldown = 5 * time.Minute
 	daemonGitCacheTTL      = 9 * time.Second
+	daemonGHCacheTTL       = time.Minute
+	daemonGHFailureTTL     = 30 * time.Second
 	daemonPaneCacheTTL     = 1500 * time.Millisecond
 )
 
@@ -90,6 +92,7 @@ type daemonCache struct {
 	titles       titleCache
 	titleRefresh chan struct{}
 	gitCache     *tui.GitMetadataCache
+	ghCache      *tui.GHMetadataCache
 
 	//exhaustruct:optional
 	panesMu    sync.RWMutex
@@ -133,6 +136,7 @@ func newDaemonCache(
 		titles:       titleCache{restored: false, cache: nil, inflight: singleflightGroup()},
 		titleRefresh: make(chan struct{}, 1),
 		gitCache:     tui.NewGitMetadataCache(daemonGitCacheTTL),
+		ghCache:      tui.NewGHMetadataCache(daemonGHCacheTTL, daemonGHFailureTTL),
 		panes:        nil,
 		panesAt:      time.Time{},
 		panesGroup:   singleflightGroup(),

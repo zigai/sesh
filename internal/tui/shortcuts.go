@@ -93,6 +93,7 @@ func (m *Model) cycleDisplayModeCommand() tea.Cmd {
 	candidates := []tea.Cmd{
 		m.saveDisplayStateCommand(),
 		m.loadAgentGitCommand(),
+		m.loadGHCommand(),
 		m.syncWorkCommand(),
 		m.agentPositionTickCommand(),
 	}

@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,7 +43,7 @@ func TestGHScanSharesRepositoryBranchResultAndRetainsMinuteCache(t *testing.T) {
 	}
 	at := time.Now()
 
-	entries, rows, _ := scanGHWithQuery(t.Context(), targets, nil, at, true, query)
+	entries, rows, _ := scanGHWithQuery(t.Context(), targets, nil, nil, at, true, query)
 	if got := rows["%1"][display.FieldAgentPR]; got.State != layout.Present || got.Text != "#12" {
 		t.Fatalf("PR cell = %+v", got)
 	}
@@ -52,10 +56,298 @@ func TestGHScanSharesRepositoryBranchResultAndRetainsMinuteCache(t *testing.T) {
 		t.Fatalf("remote PR state = %v", got)
 	}
 
-	scanGHWithQuery(t.Context(), targets, entries, at.Add(30*time.Second), true, query)
+	scanGHWithQuery(t.Context(), targets, entries, nil, at.Add(30*time.Second), true, query)
 
 	if calls != 1 {
 		t.Fatalf("gh invocations = %d, want one", calls)
+	}
+}
+
+func ghTargetsForRepos(t *testing.T, count int) []ghTarget {
+	t.Helper()
+
+	directory := t.TempDir()
+	targets := make([]ghTarget, 0, count)
+
+	for index := range count {
+		targets = append(targets, ghTarget{
+			paneID:    "%" + strconv.Itoa(index),
+			key:       ghKey{repo: "repo-" + strconv.Itoa(index), branch: "feature"},
+			directory: directory,
+			remote:    false,
+			hasRemote: true,
+		})
+	}
+
+	return targets
+}
+
+func presentGHEntry(at time.Time, number string) ghEntry {
+	return ghEntry{
+		at:  at,
+		pr:  ghCell(number, "", layout.Present),
+		ci:  ghCell("passing", "success", layout.Present),
+		err: nil,
+	}
+}
+
+func TestGHScanQueriesDistinctRepositoriesConcurrentlyWithinTheWorkerLimit(t *testing.T) {
+	targets := ghTargetsForRepos(t, ghWorkerLimit*2+1)
+
+	var (
+		inFlight    atomic.Int32
+		highWater   atomic.Int32
+		saturated   = make(chan struct{})
+		saturatedAt sync.Once
+	)
+
+	query := func(ctx context.Context, _ ghTarget, at time.Time) (ghEntry, error) {
+		current := inFlight.Add(1)
+		defer inFlight.Add(-1)
+
+		for {
+			seen := highWater.Load()
+			if current <= seen || highWater.CompareAndSwap(seen, current) {
+				break
+			}
+		}
+
+		if current == ghWorkerLimit {
+			saturatedAt.Do(func() { close(saturated) })
+		}
+
+		select {
+		case <-saturated:
+		case <-ctx.Done():
+			return ghEntry{}, ctx.Err()
+		}
+
+		return presentGHEntry(at, "#1"), nil
+	}
+
+	entries, rows, outcome := scanGHWithQuery(
+		t.Context(),
+		targets,
+		nil,
+		nil,
+		time.Now(),
+		true,
+		query,
+	)
+
+	if outcome.failure != nil {
+		t.Fatalf("scan failure = %v", outcome.failure)
+	}
+
+	if got := highWater.Load(); got != ghWorkerLimit {
+		t.Fatalf("peak concurrent queries = %d, want %d", got, ghWorkerLimit)
+	}
+
+	if len(entries) != len(targets) {
+		t.Fatalf("cached entries = %d, want %d", len(entries), len(targets))
+	}
+
+	for _, target := range targets {
+		if got := rows[target.paneID][display.FieldAgentPR].State; got != layout.Present {
+			t.Fatalf("%s PR state = %v, want present", target.paneID, got)
+		}
+	}
+}
+
+func TestGHScanReportsTheFirstFailureInTargetOrder(t *testing.T) {
+	targets := ghTargetsForRepos(t, 3)
+	first, last := errors.New("first repository failed"), errors.New("last repository failed")
+	release := make(chan struct{})
+
+	query := func(ctx context.Context, target ghTarget, at time.Time) (ghEntry, error) {
+		switch target.key.repo {
+		case "repo-0":
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+
+			return ghEntry{at: at}, first
+		case "repo-2":
+			defer close(release)
+
+			return ghEntry{at: at}, last
+		default:
+			return presentGHEntry(at, "#1"), nil
+		}
+	}
+
+	_, _, outcome := scanGHWithQuery(t.Context(), targets, nil, nil, time.Now(), true, query)
+
+	if !outcome.queried || !errors.Is(outcome.failure, first) {
+		t.Fatalf("outcome = %+v, want the first target's failure", outcome)
+	}
+}
+
+func TestGHScanLeavesUnreachedRepositoriesPendingWhenCancelled(t *testing.T) {
+	targets := ghTargetsForRepos(t, 2)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	cancel()
+
+	called := false
+	query := func(context.Context, ghTarget, time.Time) (ghEntry, error) {
+		called = true
+
+		return ghEntry{}, nil
+	}
+
+	entries, rows, outcome := scanGHWithQuery(ctx, targets, nil, nil, time.Now(), true, query)
+
+	if called || len(entries) != 0 || outcome.queried {
+		t.Fatalf("canceled scan ran %v, cached %d, outcome %+v", called, len(entries), outcome)
+	}
+
+	if got := rows["%0"][display.FieldAgentPR].State; got != layout.Pending {
+		t.Fatalf("PR state = %v, want pending", got)
+	}
+}
+
+func TestGHCacheSharesFreshEntriesAndBacksOffFailingRepositories(t *testing.T) {
+	targets := ghTargetsForRepos(t, 2)
+	cache := NewGHMetadataCache(time.Minute, 30*time.Second)
+	failure := errors.New("rate limited")
+	failing := true
+	calls := map[string]int{}
+
+	var callsMu sync.Mutex
+
+	query := func(_ context.Context, target ghTarget, at time.Time) (ghEntry, error) {
+		callsMu.Lock()
+		calls[target.key.repo]++
+		callsMu.Unlock()
+
+		if target.key.repo == "repo-1" && failing {
+			return ghEntry{
+				at: at,
+				pr: ghCell("", "", layout.Pending),
+				ci: ghCell("", "", layout.Pending),
+			}, failure
+		}
+
+		return presentGHEntry(at, "#"+target.key.repo[len("repo-"):]), nil
+	}
+	start := time.Now()
+
+	_, _, outcome := scanGHWithQuery(t.Context(), targets, nil, cache, start, true, query)
+	if !errors.Is(outcome.failure, failure) {
+		t.Fatalf("first scan failure = %v", outcome.failure)
+	}
+
+	_, rows, outcome := scanGHWithQuery(
+		t.Context(), targets, nil, cache, start.Add(10*time.Second), true, query,
+	)
+	if calls["repo-0"] != 1 || calls["repo-1"] != 1 {
+		t.Fatalf("queries after a scan from a fresh model = %v, want one each", calls)
+	}
+
+	if !outcome.queried || !errors.Is(outcome.failure, failure) {
+		t.Fatalf("backed-off scan outcome = %+v, want the cached failure", outcome)
+	}
+
+	if got := rows["%1"][display.FieldAgentPR].State; got != layout.Pending {
+		t.Fatalf("failing repository PR state = %v, want pending", got)
+	}
+
+	failing = false
+
+	_, rows, outcome = scanGHWithQuery(
+		t.Context(), targets, nil, cache, start.Add(31*time.Second), true, query,
+	)
+	if calls["repo-0"] != 1 || calls["repo-1"] != 2 {
+		t.Fatalf("queries after the backoff = %v, want only the failing repository retried", calls)
+	}
+
+	if outcome.failure != nil || rows["%1"][display.FieldAgentPR].Text != "#1" {
+		t.Fatalf(
+			"recovered scan outcome = %+v, PR = %+v",
+			outcome,
+			rows["%1"][display.FieldAgentPR],
+		)
+	}
+}
+
+func TestGHScanKeepsTheLastKnownResultWhenARefreshFails(t *testing.T) {
+	targets := ghTargetsForRepos(t, 1)
+	cache := NewGHMetadataCache(time.Minute, 30*time.Second)
+	start := time.Now()
+	succeed := func(_ context.Context, _ ghTarget, at time.Time) (ghEntry, error) {
+		return presentGHEntry(at, "#9"), nil
+	}
+	fail := func(_ context.Context, _ ghTarget, at time.Time) (ghEntry, error) {
+		return ghEntry{
+				at: at,
+				pr: ghCell("", "", layout.Pending),
+				ci: ghCell("", "", layout.Pending),
+			},
+			errors.New(
+				"timed out",
+			)
+	}
+
+	scanGHWithQuery(t.Context(), targets, nil, cache, start, true, succeed)
+
+	_, rows, outcome := scanGHWithQuery(
+		t.Context(), targets, nil, cache, start.Add(2*time.Minute), true, fail,
+	)
+	if outcome.failure == nil {
+		t.Fatal("refresh failure not reported")
+	}
+
+	if got := rows["%0"][display.FieldAgentPR]; got.Text != "#9" || got.State != layout.Present {
+		t.Fatalf("PR after a failed refresh = %+v, want the last known result", got)
+	}
+}
+
+func TestGHModelsShareFreshEntriesThroughTheDaemonCache(t *testing.T) {
+	gh := installFakeGH(t)
+	cache := NewGHMetadataCache(time.Minute, 30*time.Second)
+	model := newGHTestModel(t, t.Context())
+	model.SetGHCache(cache)
+
+	runGHScan(t, model)
+
+	model.ghEntries = nil
+
+	runGHScan(t, model)
+
+	if calls := gh.calls(t); calls != 1 {
+		t.Fatalf("gh invocations = %d, want one shared across scans", calls)
+	}
+}
+
+func TestGHRunsOnlyWhileTheActiveDisplayModeShowsGHFields(t *testing.T) {
+	installFakeGH(t)
+	model := newGHTestModel(t, t.Context())
+	model.displayMode = displayModeSesh
+	model.refreshDisplaySessions()
+
+	if model.ghEnabled() {
+		t.Fatal("gh enabled in a mode whose format has no gh fields")
+	}
+
+	if model.loadGHCommand() != nil || model.providerRunner.InFlight(providers.GH) {
+		t.Fatal("gh scan started in a mode whose format has no gh fields")
+	}
+
+	model.displayModes = []displayMode{displayModeSesh, displayModeAgents}
+	if !model.cycleDisplayMode() || model.displayMode != displayModeAgents {
+		t.Fatalf("display mode = %q, want agents", model.displayMode)
+	}
+
+	if !model.ghEnabled() {
+		t.Fatal("gh disabled in a mode whose format has gh fields")
+	}
+
+	model.cycleDisplayModeCommand()
+
+	if !model.providerRunner.InFlight(providers.GH) {
+		t.Fatal("switching into a gh mode did not start a scan")
 	}
 }
 
@@ -72,6 +364,7 @@ func TestGHScanReportsUnsupportedWithoutCLI(t *testing.T) {
 				hasRemote: true,
 			},
 		},
+		nil,
 		nil,
 		time.Now(),
 	)
@@ -270,6 +563,8 @@ func newGHTestModel(t *testing.T, ctx context.Context) *Model {
 	}
 
 	t.Cleanup(func() { model.Close(context.Background()) })
+
+	model.displayMode = displayModeAgents
 
 	directory := t.TempDir()
 	model.agentGit = map[string]agentGitCacheEntry{

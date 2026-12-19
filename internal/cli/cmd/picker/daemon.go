@@ -842,6 +842,7 @@ func (d *pickerDaemon) runPopupSession(
 	}
 
 	model.SetGitCache(d.cache.gitCache)
+	model.SetGHCache(d.cache.ghCache)
 	model.SetPopupPane(svc.popupPane())
 
 	if popupSuperseded(popupCtx) {

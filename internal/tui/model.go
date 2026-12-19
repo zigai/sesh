@@ -200,6 +200,7 @@ type Model struct {
 	resourceEpisode              logging.Episode
 	resourceProcRoot             string
 	ghEntries                    map[ghKey]ghEntry
+	ghCache                      *GHMetadataCache
 	ghEpisode                    logging.Episode
 	customFields                 customFieldState
 	agentGit                     map[string]agentGitCacheEntry
@@ -429,6 +430,7 @@ func buildModel(
 		resourceEpisode:  logging.Episode{},
 		resourceProcRoot: "",
 		ghEntries:        nil,
+		ghCache:          nil,
 		ghEpisode:        logging.Episode{},
 		customFields:     customFields,
 		agentGit:         map[string]agentGitCacheEntry{},

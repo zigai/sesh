@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -19,7 +20,9 @@ import (
 
 const (
 	ghCommandBudget = 3 * time.Second
-	ghScanBudget    = 5 * time.Second
+	ghWorkerLimit   = 6
+	ghEntryTTL      = time.Minute
+	ghFailureTTL    = 30 * time.Second
 	ghOutputLimit   = 64 * 1024
 )
 
@@ -43,9 +46,10 @@ type ghKey struct {
 }
 
 type ghEntry struct {
-	at time.Time
-	pr layout.Cell
-	ci layout.Cell
+	at  time.Time
+	pr  layout.Cell
+	ci  layout.Cell
+	err error
 }
 
 type ghTarget struct {
@@ -73,15 +77,50 @@ type ghCommandError struct {
 
 type ghQuery func(context.Context, ghTarget, time.Time) (ghEntry, error)
 
+type GHMetadataCache struct {
+	ttl        time.Duration
+	failureTTL time.Duration
+	//exhaustruct:optional
+	mu      sync.Mutex
+	entries map[ghKey]ghEntry
+}
+
+type ghQueryResult struct {
+	entry    ghEntry
+	err      error
+	ran      bool
+	canceled bool
+	observed bool
+}
+
+func NewGHMetadataCache(ttl time.Duration, failureTTL time.Duration) *GHMetadataCache {
+	return &GHMetadataCache{
+		ttl:        ttl,
+		failureTTL: failureTTL,
+		entries:    make(map[ghKey]ghEntry),
+	}
+}
+
+func emptyGHEntry() ghEntry {
+	var entry ghEntry
+
+	return entry
+}
+
 func ghCell(text string, role string, state layout.State) layout.Cell {
 	return layout.Cell{Text: text, Role: role, Variants: nil, State: state}
+}
+
+func (m *Model) SetGHCache(cache *GHMetadataCache) {
+	m.ghCache = cache
 }
 
 func (m *Model) ghEnabled() bool {
 	definition, _ := providers.DefinitionFor(providers.GH)
 
-	return agentSummariesEnabled(m.config, m.deps) &&
-		m.sessionFormats.agentRowsUseAny(definition.Fields...)
+	return m.mode == modePopup &&
+		agentSummariesEnabled(m.config, m.deps) &&
+		m.activeRowFormatUsesAny(definition.Fields...)
 }
 
 func (m *Model) ghTickCommand() tea.Cmd {
@@ -110,6 +149,7 @@ func (m *Model) loadGHCommand() tea.Cmd {
 	}
 
 	previous := m.ghEntries
+	cache := m.ghCache
 
 	return func() tea.Msg {
 		if !m.lifecycle.BeginWorker() {
@@ -117,7 +157,7 @@ func (m *Model) loadGHCommand() tea.Cmd {
 		}
 		defer m.lifecycle.EndWorker()
 
-		entries, rows, outcome := scanGH(ctx, targets, previous, time.Now())
+		entries, rows, outcome := scanGH(ctx, targets, previous, cache, time.Now())
 
 		return ghResultMsg{request: request, entries: entries, rows: rows, outcome: outcome}
 	}
@@ -165,6 +205,7 @@ func scanGH(
 	ctx context.Context,
 	targets []ghTarget,
 	previous map[ghKey]ghEntry,
+	cache *GHMetadataCache,
 	now time.Time,
 ) (map[ghKey]ghEntry, providers.Rows, ghScanOutcome) {
 	ghPath, lookupErr := exec.LookPath("gh")
@@ -173,6 +214,7 @@ func scanGH(
 		ctx,
 		targets,
 		previous,
+		cache,
 		now,
 		lookupErr == nil,
 		func(ctx context.Context, target ghTarget, at time.Time) (ghEntry, error) {
@@ -185,45 +227,176 @@ func scanGHWithQuery(
 	ctx context.Context,
 	targets []ghTarget,
 	previous map[ghKey]ghEntry,
+	cache *GHMetadataCache,
 	now time.Time,
 	available bool,
 	query ghQuery,
 ) (map[ghKey]ghEntry, providers.Rows, ghScanOutcome) {
-	parentCtx := ctx
-
-	ctx, cancel := context.WithTimeout(ctx, ghScanBudget)
-	defer cancel()
-
 	entries := make(map[ghKey]ghEntry)
-	rows := make(providers.Rows, len(targets))
-
-	var outcome ghScanOutcome
-
-	observed := func(ctx context.Context, target ghTarget, at time.Time) ghEntry {
-		entry, err := query(ctx, target, at)
-
-		if parentCtx.Err() == nil {
-			outcome.queried = true
-			if outcome.failure == nil {
-				outcome.failure = err
-			}
-		}
-
-		return entry
-	}
+	resolved := make(map[ghKey]ghEntry)
+	failures := make(map[ghKey]error)
+	seen := make(map[ghKey]bool)
+	order := make([]ghKey, 0, len(targets))
+	work := make([]ghTarget, 0, len(targets))
 
 	for _, target := range targets {
-		entry, cacheable := ghEntryForTarget(
-			ctx,
-			target,
-			entries,
-			previous,
-			now,
-			available,
-			observed,
-		)
-		if cacheable {
-			entries[target.key] = entry
+		if !ghTargetQueryable(target, available) || seen[target.key] {
+			continue
+		}
+
+		seen[target.key] = true
+		order = append(order, target.key)
+
+		fresh, ok := ghFreshEntry(target.key, previous, cache, now)
+		if !ok {
+			work = append(work, target)
+
+			continue
+		}
+
+		entries[target.key], resolved[target.key] = fresh, fresh
+		if fresh.err != nil {
+			failures[target.key] = fresh.err
+		}
+	}
+
+	outcome := ghScanOutcome{queried: len(failures) > 0, failure: nil}
+
+	batches := (len(work) + ghWorkerLimit - 1) / ghWorkerLimit
+	scanCtx, cancel := context.WithTimeout(
+		ctx,
+		time.Duration(batches)*(ghCommandBudget+gitWaitDelay),
+	)
+
+	results := ghRunQueries(ctx, scanCtx, work, now, query)
+
+	cancel()
+
+	for index, target := range work {
+		key, result := target.key, results[index]
+
+		stored, shown := ghSettle(result, key, previous, cache)
+		if stored {
+			entries[key] = shown
+		}
+
+		resolved[key] = shown
+
+		if result.observed {
+			outcome.queried = true
+
+			if result.err != nil {
+				failures[key] = result.err
+			}
+		}
+	}
+
+	for _, key := range order {
+		if err := failures[key]; err != nil {
+			outcome.failure = err
+
+			break
+		}
+	}
+
+	return entries, ghRows(targets, resolved, available), outcome
+}
+
+func ghSettle(
+	result ghQueryResult,
+	key ghKey,
+	previous map[ghKey]ghEntry,
+	cache *GHMetadataCache,
+) (bool, ghEntry) {
+	stale, hasStale := ghStaleEntry(key, previous, cache)
+
+	switch {
+	case result.ran && result.err == nil:
+		cache.put(key, result.entry)
+
+		return true, result.entry
+	case result.ran && !result.canceled:
+		failed := result.entry
+		if hasStale {
+			failed.pr, failed.ci = stale.pr, stale.ci
+		}
+
+		failed.err = result.err
+		cache.put(key, failed)
+
+		return true, failed
+	case hasStale:
+		return true, stale
+	default:
+		return false, ghEntry{
+			at:  time.Time{},
+			pr:  ghCell("", "", layout.Pending),
+			ci:  ghCell("", "", layout.Pending),
+			err: nil,
+		}
+	}
+}
+
+func ghRunQueries(
+	parent context.Context,
+	ctx context.Context,
+	work []ghTarget,
+	now time.Time,
+	query ghQuery,
+) []ghQueryResult {
+	results := make([]ghQueryResult, len(work))
+	jobs := make(chan int)
+
+	var group sync.WaitGroup
+	for range min(ghWorkerLimit, len(work)) {
+		group.Go(func() {
+			for index := range jobs {
+				if ctx.Err() != nil {
+					continue
+				}
+
+				entry, err := query(ctx, work[index], now)
+				results[index] = ghQueryResult{
+					entry:    entry,
+					err:      err,
+					ran:      true,
+					canceled: ctx.Err() != nil && err != nil,
+					observed: parent.Err() == nil,
+				}
+			}
+		})
+	}
+
+	for index := range work {
+		jobs <- index
+	}
+
+	close(jobs)
+	group.Wait()
+
+	return results
+}
+
+func ghRows(
+	targets []ghTarget,
+	resolved map[ghKey]ghEntry,
+	available bool,
+) providers.Rows {
+	rows := make(providers.Rows, len(targets))
+
+	for _, target := range targets {
+		entry := ghEntry{
+			at:  time.Time{},
+			pr:  ghCell("", "", layout.Absent),
+			ci:  ghCell("", "", layout.Absent),
+			err: nil,
+		}
+
+		switch {
+		case target.remote || !available || !target.hasRemote:
+			entry.pr.State, entry.ci.State = layout.Unsupported, layout.Unsupported
+		case ghTargetQueryable(target, available):
+			entry = resolved[target.key]
 		}
 
 		rows[target.paneID] = map[string]layout.Cell{
@@ -232,47 +405,92 @@ func scanGHWithQuery(
 		}
 	}
 
-	return entries, rows, outcome
+	return rows
 }
 
-func ghEntryForTarget(
-	ctx context.Context,
-	target ghTarget,
-	entries map[ghKey]ghEntry, previous map[ghKey]ghEntry,
+func ghTargetQueryable(target ghTarget, available bool) bool {
+	return available &&
+		!target.remote &&
+		target.hasRemote &&
+		target.key.repo != "" &&
+		target.key.branch != "" &&
+		target.directory != ""
+}
+
+func ghFreshEntry(
+	key ghKey,
+	previous map[ghKey]ghEntry,
+	cache *GHMetadataCache,
 	now time.Time,
-	available bool,
-	query func(context.Context, ghTarget, time.Time) ghEntry,
 ) (ghEntry, bool) {
-	entry := ghEntry{
-		at: time.Time{},
-		pr: ghCell("", "", layout.Absent),
-		ci: ghCell("", "", layout.Absent),
-	}
-	if target.remote || !available || !target.hasRemote {
-		entry.pr.State, entry.ci.State = layout.Unsupported, layout.Unsupported
-		return entry, false
+	if entry, ok := previous[key]; ok && ghEntryFresh(entry, now, ghEntryTTL, ghFailureTTL) {
+		return entry, true
 	}
 
-	if target.key.repo == "" || target.key.branch == "" || target.directory == "" {
-		return entry, false
+	return cache.fresh(key, now)
+}
+
+func ghStaleEntry(
+	key ghKey,
+	previous map[ghKey]ghEntry,
+	cache *GHMetadataCache,
+) (ghEntry, bool) {
+	var (
+		newest ghEntry
+		found  bool
+	)
+
+	for _, entry := range []ghEntry{previous[key], cache.get(key)} {
+		if entry.at.IsZero() || entry.pr.State == layout.Pending {
+			continue
+		}
+
+		if !found || entry.at.After(newest.at) {
+			newest, found = entry, true
+		}
 	}
 
-	if ctx.Err() != nil {
-		entry.pr.State, entry.ci.State = layout.Pending, layout.Pending
-		return entry, false
+	return newest, found
+}
+
+func ghEntryFresh(entry ghEntry, now time.Time, ttl time.Duration, failureTTL time.Duration) bool {
+	if entry.err != nil {
+		return now.Sub(entry.at) < failureTTL
 	}
 
-	if cached, ok := entries[target.key]; ok {
-		return cached, true
+	return now.Sub(entry.at) < ttl
+}
+
+func (c *GHMetadataCache) fresh(key ghKey, now time.Time) (ghEntry, bool) {
+	if c == nil {
+		return emptyGHEntry(), false
 	}
 
-	if cached, ok := previous[target.key]; ok && now.Sub(cached.at) < time.Minute {
-		return cached, true
+	entry := c.get(key)
+
+	return entry, !entry.at.IsZero() && ghEntryFresh(entry, now, c.ttl, c.failureTTL)
+}
+
+func (c *GHMetadataCache) get(key ghKey) ghEntry {
+	if c == nil {
+		return emptyGHEntry()
 	}
 
-	entry = query(ctx, target, now)
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
-	return entry, ctx.Err() == nil
+	return c.entries[key]
+}
+
+func (c *GHMetadataCache) put(key ghKey, entry ghEntry) {
+	if c == nil {
+		return
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.entries[key] = entry
 }
 
 func queryGH(
@@ -281,7 +499,12 @@ func queryGH(
 	target ghTarget,
 	now time.Time,
 ) (ghEntry, error) {
-	entry := ghEntry{at: now, pr: ghCell("", "", layout.Absent), ci: ghCell("", "", layout.Absent)}
+	entry := ghEntry{
+		at:  now,
+		pr:  ghCell("", "", layout.Absent),
+		ci:  ghCell("", "", layout.Absent),
+		err: nil,
+	}
 
 	commandCtx, cancel := context.WithTimeout(ctx, ghCommandBudget)
 	defer cancel()

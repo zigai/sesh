@@ -37,15 +37,19 @@ func (m *Model) agentGitEnabled() bool {
 
 	definition, _ := providers.DefinitionFor(providers.Git)
 
+	return m.activeRowFormatUsesAny(definition.Fields...)
+}
+
+func (m *Model) activeRowFormatUsesAny(fields ...string) bool {
 	switch m.displayMode {
 	case displayModeAgents:
-		return m.sessionFormats.agentsAgent.UsesAny(definition.Fields...)
+		return m.sessionFormats.agentsAgent.UsesAny(fields...)
 	case displayModeInbox:
-		return m.sessionFormats.inbox && m.sessionFormats.inboxAgent.UsesAny(definition.Fields...)
+		return m.sessionFormats.inbox && m.sessionFormats.inboxAgent.UsesAny(fields...)
 	case displayModeSesh:
-		return m.sessionFormats.seshSession.UsesAny(definition.Fields...)
+		return m.sessionFormats.seshSession.UsesAny(fields...)
 	default:
-		return m.sessionFormats.seshSession.UsesAny(definition.Fields...)
+		return m.sessionFormats.seshSession.UsesAny(fields...)
 	}
 }
 
