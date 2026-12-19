@@ -159,7 +159,7 @@ func (r *attachReads) loadSnapshotSessions(ctx context.Context, repoPath string)
 	}
 	defer func() { _ = repo.Close() }()
 
-	manifest, err := repo.Current(ctx)
+	_, manifest, err := repo.ReadPracticalCurrent(ctx)
 	if err != nil {
 		r.observe(ctx, &r.snapshot, "snapshot", err)
 

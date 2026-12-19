@@ -3,15 +3,19 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
 	"testing"
 
+	"github.com/rs/zerolog"
 	gotmux "github.com/zigai/gotmux/tmux"
 
+	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/snapshot/model"
+	"github.com/zigai/sesh/internal/testsupport/snapfixture"
 )
 
 func TestPickAttachTargetPrecedence(t *testing.T) {
@@ -138,5 +142,28 @@ func TestListLiveAttachSessionsDistinguishesNoServerFromQueryError(t *testing.T)
 
 	if _, err := listLiveAttachSessions(canceled, server); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled query error = %v, want context.Canceled", err)
+	}
+}
+
+func TestLoadSnapshotSessionsReadsAnObservationOnlySaveWithoutWarning(t *testing.T) {
+	repoPath := filepath.Join(t.TempDir(), "snapshots")
+	snapfixture.CommitOneSession(t, repoPath)
+
+	var output bytes.Buffer
+
+	ctx := zerolog.New(&output).WithContext(t.Context())
+	reads := &attachReads{
+		snapshot: logging.Episode{},
+		history:  logging.Episode{},
+		restore:  logging.Episode{},
+	}
+
+	sessions := reads.loadSnapshotSessions(ctx, repoPath)
+	if len(sessions) != 1 || string(sessions[0].Name) != "work" {
+		t.Fatalf("snapshot sessions = %+v, want the saved session %q", sessions, "work")
+	}
+
+	if output.Len() != 0 {
+		t.Fatalf("reading the latest save logged: %s", output.String())
 	}
 }
