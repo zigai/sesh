@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -230,6 +231,18 @@ func observeCarryingResumeEvidence(
 
 		launch, ok := baseline[paneProcess{pane: pane.ID, birth: string(pane.Launch.Birth)}]
 		if ok && pane.Launch.Recovery != model.RecoveryResume {
+			zerolog.Ctx(ctx).Warn().
+				Str("component", "snapshot").
+				Str("operation", "carry_resume").
+				Str("status", "degraded").
+				Str("reason", string(pane.Launch.Recovery)).
+				Str("pane_id", pane.ID).
+				Str("executable", filepath.Base(string(launch.Executable))).
+				Str("observed_executable", filepath.Base(string(pane.Launch.Executable))).
+				Str("observed_reason", pane.Launch.Reason).
+				Str("directory", string(pane.Directory)).
+				Msg("carried prior agent resume launch after live observation lost it")
+
 			pane.Launch = launch
 			carried++
 		}

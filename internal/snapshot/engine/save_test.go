@@ -622,6 +622,24 @@ func TestSaveKeepsResumeLaunchOfARunningAgentTheRegistryLost(t *testing.T) {
 			string(fields["resume_panes"]) != "1" {
 			t.Fatalf("save record = %s, want one carried resume pane", records[len(records)-1])
 		}
+
+		if len(records) < 2 {
+			t.Fatalf(
+				"expected carry diagnostic record before save summary, got %d records",
+				len(records),
+			)
+		}
+
+		var carryFields map[string]jsontext.Value
+		if err := json.Unmarshal(records[len(records)-2], &carryFields); err != nil {
+			t.Fatal(err)
+		}
+
+		if string(carryFields["operation"]) != `"carry_resume"` ||
+			string(carryFields["pane_id"]) != `"p0"` ||
+			string(carryFields["executable"]) != `"agent"` {
+			t.Fatalf("carry diagnostic = %s, want p0/agent", records[len(records)-2])
+		}
 	}
 }
 
