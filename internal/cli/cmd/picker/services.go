@@ -771,6 +771,14 @@ func clonePickerTarget(target session.Session) session.Session {
 	return target
 }
 
+func (s *services) popupPane() string {
+	if !s.popupChild || s.tmuxVars.TMUXPane == "" || s.tmuxVars.TMUXPane == s.currentPane {
+		return ""
+	}
+
+	return s.tmuxVars.TMUXPane
+}
+
 func (s *services) startInitialReads(ctx context.Context) {
 	agentStore := s.agentStore
 	if s.daemonCache != nil {

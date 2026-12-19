@@ -451,6 +451,8 @@ func runPickerInteractive(
 		model.SetLaunchedAt(launchedAt)
 	}
 
+	model.SetPopupPane(services.popupPane())
+
 	finalModel, runErr := runPickerProgram(ctx, cmd, model, presentation)
 
 	stopWorkers()

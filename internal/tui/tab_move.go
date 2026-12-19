@@ -242,6 +242,10 @@ func (m *Model) finishTabMove(msg actionResultMsg) tea.Cmd {
 	m.cancelTabMove()
 	m.clearSessionFocus()
 
+	if moved.Moved && m.popupPane != "" && slices.Contains(moved.PaneIDs, m.popupPane) {
+		return tea.Quit
+	}
+
 	if msg.err == nil || moved.Moved {
 		selected := move.selection
 		selected.runtimeKey = move.destination.RuntimeKey()

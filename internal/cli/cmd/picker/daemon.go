@@ -61,6 +61,7 @@ var (
 		"picker daemon requires XDG_RUNTIME_DIR or --ipc-socket",
 	)
 	errPickerIPCSocketNotValid = errors.New("picker IPC path already exists and is not a socket")
+	errPopupSuperseded         = errors.New("picker popup superseded")
 
 	daemonBuildID string
 )
@@ -89,6 +90,10 @@ type daemonWorkspaceFlags struct {
 	agentState string
 }
 
+type activePopup struct {
+	cancel context.CancelCauseFunc
+}
+
 type pickerDaemon struct {
 	workspace     app.Workspace
 	repository    *app.Repository
@@ -114,7 +119,7 @@ type pickerDaemon struct {
 
 	//exhaustruct:optional
 	clientsMu sync.Mutex
-	active    map[string]struct{}
+	active    map[string]*activePopup
 
 	//exhaustruct:optional
 	pruneMu sync.Mutex
@@ -265,7 +270,7 @@ func newPickerDaemon(
 		remoteCfgGen:  cache.configGen(),
 		server:        server,
 		tmuxEnv:       "",
-		active:        make(map[string]struct{}),
+		active:        make(map[string]*activePopup),
 	}, nil
 }
 
@@ -487,22 +492,34 @@ func (d *pickerDaemon) handleConn(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 
+	popupCtx, cancelPopup := context.WithCancelCause(ctx)
+	defer cancelPopup(nil)
+
 	clientName := envLookup(hello.Env, clientEnvironment)
-	if clientName != "" && !d.acquireClient(clientName) {
-		writeDaemonFrame(ctx, conn, pickeripc.FrameExit, pickeripc.EncodeExit(0))
-
-		return
-	}
-
 	if clientName != "" {
-		defer d.releaseClient(clientName)
+		entry := &activePopup{cancel: cancelPopup}
+		if previous := d.replaceClient(clientName, entry); previous != nil {
+			previous.cancel(errPopupSuperseded)
+		}
+
+		defer d.releaseClient(clientName, entry)
 	}
 
 	if !writeDaemonFrame(ctx, conn, pickeripc.FrameReady, nil) {
 		return
 	}
 
-	exitCode, exitSent := d.runPopupSession(ctx, conn, hello, parsed, inFile, outFile, clientName)
+	exitCode, exitSent := d.runPopupSession(
+		ctx,
+		popupCtx,
+		cancelPopup,
+		conn,
+		hello,
+		parsed,
+		inFile,
+		outFile,
+		clientName,
+	)
 	if !exitSent {
 		writeDaemonFrame(ctx, conn, pickeripc.FrameExit, pickeripc.EncodeExit(exitCode))
 	}
@@ -726,6 +743,8 @@ func (d *pickerDaemon) matchesWorkspace(parsed daemonPopupArgs, env []string) bo
 
 func (d *pickerDaemon) runPopupSession(
 	ctx context.Context,
+	popupCtx context.Context,
+	cancelPopup context.CancelCauseFunc,
 	conn *net.UnixConn,
 	hello pickeripc.Hello,
 	parsed daemonPopupArgs,
@@ -733,9 +752,6 @@ func (d *pickerDaemon) runPopupSession(
 	outFile *os.File,
 	clientName string,
 ) (byte, bool) {
-	popupCtx, cancelPopup := context.WithCancel(ctx)
-	defer cancelPopup()
-
 	fields := popupFields(clientName, parsed.mode)
 	server := d.resolveServer(ctx, hello.Env)
 	reads := d.startInitialReads(popupCtx, server)
@@ -743,6 +759,11 @@ func (d *pickerDaemon) runPopupSession(
 	workspace, state, err := d.preparePopupState(ctx, parsed.mode)
 	if err != nil {
 		reads.finish()
+
+		if popupSuperseded(popupCtx) {
+			return 0, false
+		}
+
 		logPopupFailure(ctx, "daemon_popup_state", "state_load_failed",
 			"failed to prepare daemon popup state", fields, err)
 
@@ -752,6 +773,11 @@ func (d *pickerDaemon) runPopupSession(
 	remote, err := d.resolveRemote(ctx, workspace.Config)
 	if err != nil {
 		reads.finish()
+
+		if popupSuperseded(popupCtx) {
+			return 0, false
+		}
+
 		logPopupFailure(ctx, "configure_remote_picker", "remote_config_failed",
 			"failed to refresh daemon remote configuration", fields, err)
 
@@ -791,9 +817,14 @@ func (d *pickerDaemon) runPopupSession(
 		svc.TUIServices(),
 	)
 	if err != nil {
+		svc.initialReads.finish()
+
+		if popupSuperseded(popupCtx) {
+			return 0, false
+		}
+
 		logPopupFailure(ctx, "build_picker_model", "model_build_failed",
 			"failed to build daemon picker model", fields, err)
-		svc.initialReads.finish()
 
 		return 1, false
 	}
@@ -811,9 +842,16 @@ func (d *pickerDaemon) runPopupSession(
 	}
 
 	model.SetGitCache(d.cache.gitCache)
+	model.SetPopupPane(svc.popupPane())
+
+	if popupSuperseded(popupCtx) {
+		stopWorkers()
+
+		return d.finishSupersededPopup(ctx, conn, inFile, outFile, model, svc)
+	}
 
 	resizes := make(chan tea.WindowSizeMsg, daemonResizeQueueSize)
-	go readIPCControlFrames(ctx, conn, resizes, cancelPopup)
+	go readIPCControlFrames(ctx, conn, resizes, func() { cancelPopup(nil) })
 
 	profile, hasProfile := colorProfile(hello.Env)
 	if !hasProfile {
@@ -829,12 +867,18 @@ func (d *pickerDaemon) runPopupSession(
 		Profile: profile,
 		Resizes: resizes,
 	})
-	if runErr != nil {
+
+	superseded := popupSuperseded(popupCtx)
+	if runErr != nil && !superseded {
 		logPopupFailure(ctx, "run_picker_popup", "popup_failed",
 			"daemon picker popup failed", fields, runErr)
 	}
 
 	stopWorkers()
+
+	if superseded {
+		return d.finishSupersededPopup(ctx, conn, inFile, outFile, finalModel, svc)
+	}
 
 	return d.finishDaemonPopup(
 		ctx,
@@ -849,6 +893,34 @@ func (d *pickerDaemon) runPopupSession(
 		clientName,
 		runErr,
 	)
+}
+
+func (d *pickerDaemon) finishSupersededPopup(
+	ctx context.Context,
+	conn *net.UnixConn,
+	inFile *os.File,
+	outFile *os.File,
+	finalModel *tui.Model,
+	svc *services,
+) (byte, bool) {
+	_ = inFile.Close()
+	_ = outFile.Close()
+
+	writeDaemonFrame(ctx, conn, pickeripc.FrameExit, pickeripc.EncodeExit(0))
+
+	d.goRecovered(ctx, "finish_picker_popup", func() {
+		defer finalModel.Close(ctx)
+
+		if svc.initialReads != nil {
+			svc.initialReads.finish()
+		}
+	})
+
+	return 0, true
+}
+
+func popupSuperseded(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errPopupSuperseded)
 }
 
 func (d *pickerDaemon) finishDaemonPopup(
@@ -1338,22 +1410,21 @@ func (d *pickerDaemon) newPopupServices(
 	return svc
 }
 
-func (d *pickerDaemon) acquireClient(name string) bool {
+func (d *pickerDaemon) replaceClient(name string, current *activePopup) *activePopup {
 	d.clientsMu.Lock()
 	defer d.clientsMu.Unlock()
 
-	if _, busy := d.active[name]; busy {
-		return false
-	}
+	previous := d.active[name]
+	d.active[name] = current
 
-	d.active[name] = struct{}{}
-
-	return true
+	return previous
 }
 
-func (d *pickerDaemon) releaseClient(name string) {
+func (d *pickerDaemon) releaseClient(name string, current *activePopup) {
 	d.clientsMu.Lock()
-	delete(d.active, name)
+	if d.active[name] == current {
+		delete(d.active, name)
+	}
 	d.clientsMu.Unlock()
 }
 

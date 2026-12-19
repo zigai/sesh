@@ -277,3 +277,93 @@ func TestTabMoveConfigurableActionUsesSameViewDestinationSelection(t *testing.T)
 		t.Fatal("move action opened a text prompt or replaced the existing view")
 	}
 }
+
+func TestTabMoveClosesPopupOnlyWhenHostWindowMoves(t *testing.T) {
+	tests := []struct {
+		name      string
+		output    action.MovedWindow
+		err       error
+		wantQuit  bool
+		wantAlive bool
+	}{
+		{
+			name: "moved host window closes modal popup",
+			output: action.MovedWindow{
+				Moved:          true,
+				PaneIDs:        []string{"%1", "%228"},
+				HistoryUpdated: true,
+			},
+			err:       nil,
+			wantQuit:  true,
+			wantAlive: false,
+		},
+		{
+			name: "partial history error after moving host window still closes modal popup",
+			output: action.MovedWindow{
+				Moved:          true,
+				PaneIDs:        []string{"%1", "%228"},
+				HistoryUpdated: false,
+			},
+			err:       action.Wrap(action.CodePartial, errTmuxUnavailable),
+			wantQuit:  true,
+			wantAlive: false,
+		},
+		{
+			name: "moving a different window keeps popup open",
+			output: action.MovedWindow{
+				Moved:          true,
+				PaneIDs:        []string{"%1", "%99"},
+				HistoryUpdated: true,
+			},
+			err:       nil,
+			wantQuit:  false,
+			wantAlive: true,
+		},
+		{
+			name: "failed move of host window keeps popup open",
+			output: action.MovedWindow{
+				Moved:          false,
+				PaneIDs:        []string{"%1", "%228"},
+				HistoryUpdated: false,
+			},
+			err:       errTmuxUnavailable,
+			wantQuit:  false,
+			wantAlive: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			model := newTabMoveTestModel(t, displayModeAgents)
+			model.SetPopupPane("%228")
+			beginTestTabMove(t, model)
+
+			_, cmd := model.confirmTabMove()
+			if cmd == nil {
+				t.Fatal("move command missing")
+			}
+
+			_, next := model.handleActionResult(actionResultMsg{
+				request: pendingAction{entry: action.SessionMoveWindow},
+				output:  test.output,
+				err:     test.err,
+			})
+			if next == nil {
+				t.Fatal("expected quit or refresh command after move result")
+			}
+
+			_, quit := next().(tea.QuitMsg)
+			if quit != test.wantQuit {
+				t.Fatalf("quit = %t, want %t", quit, test.wantQuit)
+			}
+
+			if test.wantQuit && model.tabMove != nil {
+				t.Fatal("closing after host window move left tabMove active")
+			}
+
+			if test.wantAlive && quit {
+				t.Fatal("popup closed even though host window stayed put")
+			}
+		})
+	}
+}

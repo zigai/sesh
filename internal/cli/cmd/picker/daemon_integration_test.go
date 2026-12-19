@@ -1060,3 +1060,178 @@ func TestPickerDaemonDrainsActivePopupAcrossShutdown(t *testing.T) {
 		}
 	})
 }
+
+func TestPickerDaemonSupersedesStalePopupForSameClient(t *testing.T) {
+	server := tmuxtest.NewServer(t)
+	ctx := t.Context()
+
+	origin := originSession(t, server)
+	if _, err := server.NewSession(
+		ctx,
+		gotmux.NewSessionOptions{Name: "supersede-target", Program: gotmux.Exec("sleep", "300")},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	ipcSock := filepath.Join(root, "picker.sock")
+	workspace := resolvePickerTestWorkspace(t, config.DefaultConfig(), app.Locations{
+		Socket:          server.Endpoint().SocketPath,
+		Repository:      filepath.Join(root, "repository"),
+		LeaseRoot:       filepath.Join(root, "leases"),
+		History:         historyPath(t, root),
+		FinalSaveStatus: "",
+		AgentStore:      filepath.Join(root, "agents.json"),
+	})
+
+	daemonCtx, cancelDaemon := context.WithCancel(ctx)
+	defer cancelDaemon()
+
+	d, err := newPickerDaemon(
+		daemonCtx,
+		nil,
+		workspace,
+		ipcSock,
+		"",
+		true,
+		"v-supersede-test",
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- d.serve(daemonCtx)
+	}()
+
+	t.Cleanup(func() {
+		cancelDaemon()
+
+		if serveErr := <-serveDone; serveErr != nil {
+			t.Errorf("daemon serve: %v", serveErr)
+		}
+
+		_ = d.close()
+	})
+
+	waitForIPCSocket(t, ipcSock)
+
+	openClientPopup := func(t *testing.T, client string) (*os.File, *net.UnixConn) {
+		t.Helper()
+
+		master, slave := ptytest.Open(t)
+		conn := dialIPC(t, ipcSock)
+		t.Cleanup(func() { _ = conn.Close() })
+
+		hello := pickeripc.Hello{
+			BuildID: "v-supersede-test",
+			Width:   100,
+			Height:  30,
+			Args: []string{
+				"pick", "ui",
+				"--socket", workspace.Socket,
+				"--no-config",
+				"--popup-child",
+				"--mode", "sesh",
+				"--current-session-id", string(origin.ID),
+			},
+			Env: []string{
+				"TERM=xterm-256color",
+				"COLORTERM=truecolor",
+				clientEnvironment + "=" + client,
+			},
+		}
+		if err := pickeripc.WriteHello(conn, hello, int(slave.Fd()), int(slave.Fd())); err != nil {
+			t.Fatal(err)
+		}
+
+		kind, _, err := pickeripc.ReadFrame(conn)
+		if err != nil || kind != pickeripc.FrameReady {
+			t.Fatalf("handshake reply = %d, %v; want FrameReady", kind, err)
+		}
+
+		var out bytes.Buffer
+
+		buf := make([]byte, 4096)
+		deadline := time.Now().Add(3 * time.Second)
+		found := false
+
+		for time.Now().Before(deadline) {
+			_ = master.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+
+			n, _ := master.Read(buf)
+			if n > 0 {
+				out.Write(buf[:n])
+
+				if bytes.Contains(out.Bytes(), []byte("supersede-target")) {
+					found = true
+
+					break
+				}
+			}
+		}
+
+		if !found {
+			t.Fatalf("daemon popup did not render supersede-target; got %q", out.String())
+		}
+
+		return master, conn
+	}
+
+	const client = "/dev/pts/test-client"
+
+	_, firstConn := openClientPopup(t, client)
+
+	// Opening a second popup for the same client (for example after an earlier
+	// window-scoped popup was orphaned on another window) must close the first
+	// popup cleanly and serve the new one instead of locking the client out.
+	secondMaster, secondConn := openClientPopup(t, client)
+
+	_ = firstConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+
+	kind, payload, err := pickeripc.ReadFrame(firstConn)
+	if err != nil || kind != pickeripc.FrameExit {
+		t.Fatalf("superseded first popup reply = %d, %v; want FrameExit", kind, err)
+	}
+
+	code, err := pickeripc.DecodeExit(payload)
+	if err != nil || code != 0 {
+		t.Fatalf("superseded first popup exit code = %d, %v; want 0", code, err)
+	}
+
+	if _, err := secondMaster.Write([]byte{escByte}); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = secondConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+
+	kind, payload, err = pickeripc.ReadFrame(secondConn)
+	if err != nil || kind != pickeripc.FrameExit {
+		t.Fatalf("second popup exit reply = %d, %v; want FrameExit", kind, err)
+	}
+
+	code, err = pickeripc.DecodeExit(payload)
+	if err != nil || code != 0 {
+		t.Fatalf("second popup exit code = %d, %v; want 0", code, err)
+	}
+
+	// A third popup after the second closes must also open and close cleanly.
+	thirdMaster, thirdConn := openClientPopup(t, client)
+	if _, err := thirdMaster.Write([]byte{escByte}); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = thirdConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+
+	kind, payload, err = pickeripc.ReadFrame(thirdConn)
+	if err != nil || kind != pickeripc.FrameExit {
+		t.Fatalf("third popup exit reply = %d, %v; want FrameExit", kind, err)
+	}
+
+	code, err = pickeripc.DecodeExit(payload)
+	if err != nil || code != 0 {
+		t.Fatalf("third popup exit code = %d, %v; want 0", code, err)
+	}
+}

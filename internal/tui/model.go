@@ -189,6 +189,7 @@ type Model struct {
 	loadingSessions              bool
 	popupStartup                 popupStartupPresentation
 	deferFirstFrameLog           bool
+	popupPane                    string
 	pendingFirstFrame            *pendingFirstFrame
 	launchedAt                   time.Time
 	initializedAt                time.Time
@@ -412,6 +413,7 @@ func buildModel(
 		loadingSessions:              false,
 		popupStartup:                 popupStartupContent,
 		deferFirstFrameLog:           false,
+		popupPane:                    "",
 		pendingFirstFrame:            nil,
 		launchedAt:                   time.Time{},
 		initializedAt:                time.Time{},
@@ -595,6 +597,12 @@ func (m *Model) SetLaunchedAt(launchedAt time.Time) {
 func (m *Model) SetDeferFirstFrameLog(deferLog bool) {
 	if m != nil {
 		m.deferFirstFrameLog = deferLog
+	}
+}
+
+func (m *Model) SetPopupPane(paneID string) {
+	if m != nil {
+		m.popupPane = paneID
 	}
 }
 
