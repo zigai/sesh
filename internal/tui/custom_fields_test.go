@@ -266,6 +266,15 @@ func TestCustomFieldFailureKeepsPreviousValue(t *testing.T) {
 }
 
 func TestCustomFieldCacheShowsPreviousValueBeforeRunAndIsRewritten(t *testing.T) {
+	cachePath := fields.CachePath("note")
+	if err := os.RemoveAll(cachePath); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = os.RemoveAll(cachePath)
+	})
+
 	model := customFieldTestModel(t, "{session_name} {custom.note}", config.FieldCommands{
 		"note": shellFieldCommand(`printf fresh`),
 	})

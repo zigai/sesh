@@ -250,3 +250,34 @@ func TestRecorderWithHistorySkipsMissingTranscriptUntilItAppears(t *testing.T) {
 		)
 	}
 }
+
+func TestHistoryRetryAfterPermissionFix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+
+	body := `{"type":"session","id":"a","cwd":"/work"}` + "\n" +
+		`{"type":"session_info","name":"fixed"}` + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o000); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+
+	var output bytes.Buffer
+
+	ctx := zerolog.New(&output).WithContext(t.Context())
+	recorder := NewRecorder(Store{}, nil)
+	recorder.withHistory(ctx, []Sighting{
+		{Harness: "pi", Conversation: "a", SessionPath: path},
+	}, emptyState())
+
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := []Sighting{{Harness: "pi", Conversation: "a", SessionPath: path}}
+	recorder.withHistory(ctx, got, emptyState())
+
+	if got[0].Title != "fixed" {
+		t.Fatalf("title after permission fix = %q, want %q", got[0].Title, "fixed")
+	}
+}

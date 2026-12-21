@@ -53,12 +53,27 @@ func DetectExistingTmuxService(
 	dirs []string,
 	defaultSocket string,
 ) (ExistingTmuxService, bool, error) {
-	unitPath, found, err := findExistingTmuxUnit(dirs)
+	return detectTmuxUnitService(dirs, ExistingTmuxServiceName, defaultSocket)
+}
+
+func DetectManagedTmuxService(
+	dirs []string,
+	defaultSocket string,
+) (ExistingTmuxService, bool, error) {
+	return detectTmuxUnitService(dirs, TmuxServiceName, defaultSocket)
+}
+
+func detectTmuxUnitService(
+	dirs []string,
+	unitName string,
+	defaultSocket string,
+) (ExistingTmuxService, bool, error) {
+	unitPath, found, err := findExistingTmuxUnit(dirs, unitName)
 	if err != nil || !found {
 		return ExistingTmuxService{}, false, err
 	}
 
-	dropIns, err := findExistingTmuxDropIns(dirs)
+	dropIns, err := findExistingTmuxDropIns(dirs, unitName)
 	if err != nil {
 		return ExistingTmuxService{}, false, err
 	}
@@ -89,13 +104,13 @@ func DetectExistingTmuxService(
 	}, true, nil
 }
 
-func findExistingTmuxUnit(dirs []string) (string, bool, error) {
+func findExistingTmuxUnit(dirs []string, unitName string) (string, bool, error) {
 	for _, dir := range dirs {
 		if dir == "" {
 			continue
 		}
 
-		unitPath := filepath.Join(dir, ExistingTmuxServiceName)
+		unitPath := filepath.Join(dir, unitName)
 
 		masked, ok, err := inspectUnitCandidate(unitPath)
 		if err != nil {
@@ -170,7 +185,7 @@ func inspectUnitSymlink(unitPath string) (bool, bool, error) {
 	return false, true, nil
 }
 
-func findExistingTmuxDropIns(dirs []string) ([]string, error) {
+func findExistingTmuxDropIns(dirs []string, unitName string) ([]string, error) {
 	byName := make(map[string]string)
 
 	for _, dir := range dirs {
@@ -178,7 +193,7 @@ func findExistingTmuxDropIns(dirs []string) ([]string, error) {
 			continue
 		}
 
-		dropInDir := filepath.Join(dir, ExistingTmuxServiceName+".d")
+		dropInDir := filepath.Join(dir, unitName+".d")
 
 		entries, err := os.ReadDir(dropInDir)
 		if err != nil {

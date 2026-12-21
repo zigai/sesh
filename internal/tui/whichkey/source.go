@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"strings"
@@ -18,7 +19,8 @@ const (
 	tmuxFormatMajor    = 3
 	tmuxFormatMinor    = 7
 	listKeysFields     = 5
-	listKeysFormat     = "#{key_table}\t#{key_string}\t#{key_repeat}\t#{key_note}\t#{key_command}"
+	asciiControlLimit  = 0x20
+	asciiDEL           = 0x7f
 )
 
 type TmuxSource struct {
@@ -60,7 +62,16 @@ func (s *TmuxSource) ListKeyBindings(ctx context.Context, table string) ([]Bindi
 }
 
 func (s *TmuxSource) listFormatted(ctx context.Context, queryTable string) ([]Binding, error) {
-	args := []string{"-F", listKeysFormat}
+	token := rand.Text()
+	// Use printable ASCII sentinels because gotmux validates control characters on arguments.
+	fieldSep := "__sesh_f_" + token + "__"
+	recordSep := "__sesh_r_" + token + "__"
+	format := strings.Join(
+		[]string{"#{key_table}", "#{key_string}", "#{key_repeat}", "#{key_note}", "#{key_command}"},
+		fieldSep,
+	) + recordSep
+
+	args := []string{"-F", format}
 	if queryTable != "" {
 		args = append(args, "-T", queryTable)
 	}
@@ -83,7 +94,7 @@ func (s *TmuxSource) listFormatted(ctx context.Context, queryTable string) ([]Bi
 			Wrap(err)
 	}
 
-	return parseFormattedBindings(result.Stdout), nil
+	return parseFormattedBindingsWithDelimiters(result.Stdout, recordSep, fieldSep), nil
 }
 
 func (s *TmuxSource) listPlain(ctx context.Context, queryTable string) ([]Binding, error) {
@@ -204,8 +215,61 @@ func normalizedQueryTable(table string) string {
 }
 
 func parseFormattedBindings(stdout []byte) []Binding {
-	lines := bytes.Split(bytes.TrimSuffix(stdout, []byte{'\n'}), []byte{'\n'})
-	bindings := make([]Binding, 0, len(lines))
+	rawLines := bytes.Split(bytes.TrimSuffix(stdout, []byte{'\n'}), []byte{'\n'})
+	records := stitchTabFormattedRecords(rawLines)
+	bindings := make([]Binding, 0, len(records))
+
+	for _, record := range records {
+		parts := strings.Split(record, "\t")
+		if len(parts) < listKeysFields {
+			continue
+		}
+
+		if binding, ok := buildFormattedBinding(
+			parts[0],
+			parts[1],
+			parts[2],
+			strings.Join(parts[3:len(parts)-1], "\t"),
+			parts[len(parts)-1],
+		); ok {
+			bindings = append(bindings, binding)
+		}
+	}
+
+	return bindings
+}
+
+func parseFormattedBindingsWithDelimiters(
+	stdout []byte,
+	recordSep string,
+	fieldSep string,
+) []Binding {
+	records := strings.Split(string(stdout), recordSep)
+	bindings := make([]Binding, 0, len(records))
+
+	for _, record := range records {
+		trimmed := strings.TrimPrefix(strings.TrimPrefix(record, "\r\n"), "\n")
+		if trimmed == "" {
+			continue
+		}
+
+		parts := strings.SplitN(trimmed, fieldSep, listKeysFields)
+		if len(parts) < listKeysFields {
+			continue
+		}
+
+		if binding, ok := buildFormattedBinding(
+			parts[0], parts[1], parts[2], parts[3], parts[4],
+		); ok {
+			bindings = append(bindings, binding)
+		}
+	}
+
+	return bindings
+}
+
+func stitchTabFormattedRecords(lines [][]byte) []string {
+	var records []string
 
 	for _, rawLine := range lines {
 		line := strings.TrimRight(string(rawLine), "\r")
@@ -213,36 +277,64 @@ func parseFormattedBindings(stdout []byte) []Binding {
 			continue
 		}
 
-		parts := strings.SplitN(line, "\t", listKeysFields)
-		if len(parts) < listKeysFields {
-			continue
+		if len(records) == 0 || startsTabFormattedRecord(line) {
+			records = append(records, line)
+		} else {
+			records[len(records)-1] += "\n" + line
 		}
-
-		tableName := strings.TrimSpace(parts[0])
-		keyName := parts[1]
-		repeat := parts[2] == "1"
-		note := strings.TrimSpace(parts[3])
-		command := strings.TrimSpace(parts[4])
-
-		if keyName == "" || command == "" {
-			continue
-		}
-
-		description := note
-		if description == "" {
-			description = command
-		}
-
-		bindings = append(bindings, Binding{
-			Table:       tableName,
-			Key:         keyName,
-			Description: description,
-			Command:     command,
-			Repeat:      repeat,
-		})
 	}
 
-	return bindings
+	return records
+}
+
+func startsTabFormattedRecord(line string) bool {
+	parts := strings.SplitN(line, "\t", listKeysFields)
+	if len(parts) < listKeysFields {
+		return false
+	}
+
+	return parts[0] != "" && !strings.ContainsAny(parts[0], " \t") && parts[1] != "" &&
+		(parts[2] == "0" || parts[2] == "1")
+}
+
+func buildFormattedBinding(
+	rawTable string,
+	keyName string,
+	rawRepeat string,
+	rawNote string,
+	rawCommand string,
+) (Binding, bool) {
+	tableName := strings.TrimSpace(rawTable)
+	repeat := rawRepeat == "1"
+	note := strings.TrimSpace(sanitizeBindingNote(rawNote))
+	command := strings.TrimSpace(rawCommand)
+
+	if keyName == "" || command == "" {
+		return Binding{}, false
+	}
+
+	description := note
+	if description == "" {
+		description = strings.TrimSpace(sanitizeBindingNote(command))
+	}
+
+	return Binding{
+		Table:       tableName,
+		Key:         keyName,
+		Description: description,
+		Command:     command,
+		Repeat:      repeat,
+	}, true
+}
+
+func sanitizeBindingNote(value string) string {
+	return strings.Map(func(r rune) rune {
+		if r < asciiControlLimit || r == asciiDEL {
+			return ' '
+		}
+
+		return r
+	}, value)
 }
 
 func parsePlainBindings(stdout []byte, defaultTable string) []Binding {

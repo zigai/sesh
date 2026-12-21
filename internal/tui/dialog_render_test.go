@@ -341,3 +341,45 @@ func TestRenderCreateDirDialogMarksPathsThatAreNotDirectories(t *testing.T) {
 		})
 	}
 }
+
+func TestOverlayLineAtWideCharacterBoundariesMatchesWidth(t *testing.T) {
+	base := strings.Repeat("x", 52) + "漢字" + strings.Repeat("y", 4)
+	if w := lipgloss.Width(base); w != 60 {
+		t.Fatalf("base width = %d, want 60", w)
+	}
+
+	out := overlayLineAt(base, strings.Repeat("O", 46), 7, 60)
+	if got := lipgloss.Width(out); got != 60 {
+		t.Fatalf("spliced width = %d, want 60: %q", got, stripANSI(out))
+	}
+
+	leftBoundary := overlayLineAt("漢字"+strings.Repeat("x", 56), strings.Repeat("O", 20), 1, 60)
+	if got := lipgloss.Width(leftBoundary); got != 60 {
+		t.Fatalf("left-cut width = %d, want 60: %q", got, stripANSI(leftBoundary))
+	}
+}
+
+func TestNarrowHelpAndPathDialogsFitTerminalWidth(t *testing.T) {
+	help := newTestModel()
+	help.width = 30
+	help.height = 10
+	help.showHelp = true
+
+	for i, line := range strings.Split(viewString(help.View()), "\n") {
+		if w := lipgloss.Width(line); w > 30 {
+			t.Errorf("help line %d width = %d, want <= 30", i, w)
+		}
+	}
+
+	path := newTestModel()
+	path.width = 40
+	path.height = 15
+	path.filtered = []session.Session{{ID: "$1", Name: "dev", Kind: session.KindLive}}
+	openTestCreateDirectoryPrompt(path, testSupportNewSessionName)
+
+	for i, line := range strings.Split(viewString(path.View()), "\n") {
+		if w := lipgloss.Width(line); w > 40 {
+			t.Errorf("path line %d width = %d, want <= 40", i, w)
+		}
+	}
+}

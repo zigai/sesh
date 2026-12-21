@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"os/signal"
 	"strings"
@@ -263,6 +264,7 @@ func (local *Local) openTaskRunWindow(
 			record,
 			name,
 			argv,
+			taskRunWindowEnv(),
 			gotmux.Size{Width: defaultPopupWidth, Height: defaultPopupHeight},
 		); err != nil {
 			return oops.In("app").With("operation", "open_task_run").Wrap(err)
@@ -306,4 +308,28 @@ func (local *Local) seshCommand(args []string) ([]string, error) {
 	}
 
 	return argv, nil
+}
+
+func taskRunWindowEnv() map[string]string {
+	keys := []string{
+		"HOME",
+		"XDG_CONFIG_HOME",
+		"XDG_DATA_HOME",
+		"XDG_STATE_HOME",
+		"XDG_CACHE_HOME",
+		"TMPDIR",
+	}
+	env := make(map[string]string, len(keys))
+
+	for _, key := range keys {
+		if value, ok := os.LookupEnv(key); ok {
+			env[key] = value
+		}
+	}
+
+	if len(env) == 0 {
+		return nil
+	}
+
+	return env
 }

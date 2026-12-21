@@ -840,3 +840,73 @@ func TestSystemdLongRunningServicesTreatAStopAsSuccess(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentedServicesMatchRenderedDefinitions(t *testing.T) {
+	t.Parallel()
+
+	content, err := os.ReadFile(filepath.Join("..", "..", "docs", "configuration.md"))
+	if err != nil {
+		t.Fatalf("read configuration.md: %v", err)
+	}
+
+	documented := make(map[string]string)
+
+	for line := range strings.SplitSeq(string(content), "\n") {
+		if !strings.HasPrefix(line, "| `sesh-") {
+			continue
+		}
+
+		parts := strings.Split(line, "|")
+		if len(parts) < 4 {
+			continue
+		}
+
+		name := strings.Trim(strings.TrimSpace(parts[1]), "`")
+		purpose := strings.ToLower(strings.TrimSpace(parts[2]))
+		documented[name] = purpose
+	}
+
+	inputs := linuxInputs(t)
+	inputs.WithCoordinator = true
+
+	defs, err := setup.Definitions(inputs)
+	if err != nil {
+		t.Fatalf("Definitions failed: %v", err)
+	}
+
+	remoteDef, err := setup.RemoteMonitorDefinition(inputs, true)
+	if err != nil {
+		t.Fatalf("RemoteMonitorDefinition failed: %v", err)
+	}
+
+	agentDef, err := setup.AgentStatusDefinition(inputs)
+	if err != nil {
+		t.Fatalf("AgentStatusDefinition failed: %v", err)
+	}
+
+	pickerDef, err := setup.PickerDefinition(inputs)
+	if err != nil {
+		t.Fatalf("PickerDefinition failed: %v", err)
+	}
+
+	defs = append(defs, remoteDef, agentDef, pickerDef)
+	if len(documented) != len(defs) {
+		t.Fatalf("documented %d services %v, want %d", len(documented), documented, len(defs))
+	}
+
+	for _, def := range defs {
+		purpose, ok := documented[def.Name]
+		if !ok {
+			t.Fatalf("docs/configuration.md omits %s", def.Name)
+		}
+
+		if !strings.Contains(purpose, strings.ToLower(def.Purpose)) {
+			t.Fatalf(
+				"docs/configuration.md purpose for %s = %q, want %q",
+				def.Name,
+				purpose,
+				def.Purpose,
+			)
+		}
+	}
+}

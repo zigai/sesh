@@ -5,6 +5,7 @@ package actioncli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -297,6 +298,20 @@ func dispatch[In, Out any](
 	subjectArgs []string,
 	values action.Values,
 ) (Out, bool, error) {
+	if caller := CallerOf(cmd); caller.Session != "" && caller.Client == "" {
+		var zero Out
+
+		return zero, false, action.Wrap(
+			action.CodeInvalidArgument,
+			fmt.Errorf(
+				"%w: --%s requires --%s",
+				action.ErrInvalidParam,
+				ClientSessionFlag,
+				ClientFlag,
+			),
+		)
+	}
+
 	if at := commandLocation(cmd); at.Kind == action.LocationPeer {
 		return executeRemote(ctx, cfg, definition, at.Connection, subjectArgs, values)
 	}

@@ -3,9 +3,12 @@
 package autosave_test
 
 import (
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/zigai/gotmux/tmuxtest"
 
 	"github.com/zigai/sesh/internal/automation"
 	"github.com/zigai/sesh/internal/testsupport/clitest"
@@ -14,16 +17,16 @@ import (
 func TestAutosaveSaveIfDueSkipsWhenDefaultTmuxServerIsNotRunning(t *testing.T) {
 	isolatedAutosaveHome(t)
 
-	exec := executeJSON(t, "autosave", "save-if-due", testNoConfigFlag, testJSONFlag)
-	if exec.Err != nil || !exec.Envelope.OK {
+	execution := executeJSON(t, "autosave", "save-if-due", testNoConfigFlag, testJSONFlag)
+	if execution.Err != nil || !execution.Envelope.OK {
 		t.Fatalf(
 			"save-if-due without a running tmux server failed: %v\nstderr: %s",
-			exec.Err,
-			exec.Stderr,
+			execution.Err,
+			execution.Stderr,
 		)
 	}
 
-	result := clitest.DecodePayload[resultJSON](t, exec.Envelope.Result)
+	result := clitest.DecodePayload[resultJSON](t, execution.Envelope.Result)
 	if result.Status != "skipped" || result.Reason != "tmux_not_running" || result.Recorded {
 		t.Fatalf("result = %#v, want an unrecorded skip because tmux is not running", result)
 	}
@@ -87,5 +90,34 @@ func TestAutosaveFinalSaveWaitsForASaveInProgress(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestAutosaveFinalSaveSkipsWhenOnlyUnsupportedSessionsExist(t *testing.T) {
+	home := isolatedAutosaveHome(t)
+	server := tmuxtest.NewServer(t)
+	socket := server.Endpoint().SocketPath
+
+	if out, err := exec.CommandContext(
+		t.Context(),
+		"tmux", "-S", socket, "new-session", "-d", "-s", "a.b", "sleep", "300",
+	).CombinedOutput(); err != nil {
+		t.Fatalf("create dotted tmux session: %v (%s)", err, out)
+	}
+
+	statusPath := filepath.Join(home, "final-save-status.json")
+
+	execResult := executeJSON(
+		t, "autosave", "final-save",
+		testNoConfigFlag, testJSONFlag,
+		testSocketFlag, socket,
+		"--status-file", statusPath,
+	)
+	if execResult.Err != nil || !execResult.Envelope.OK {
+		t.Fatalf(
+			"final-save with only unsupported session name failed: %v\nstderr: %s",
+			execResult.Err,
+			execResult.Stderr,
+		)
 	}
 }

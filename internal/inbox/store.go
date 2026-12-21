@@ -206,7 +206,7 @@ func read(dir *privatefs.Dir, name string) (State, error) {
 		return emptyState(), nil
 	}
 
-	if errors.Is(err, privatefs.ErrUnsafe) {
+	if errors.Is(err, privatefs.ErrLimit) {
 		return State{}, errors.Join(ErrTooBig, err)
 	}
 

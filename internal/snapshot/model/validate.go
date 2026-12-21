@@ -164,13 +164,12 @@ func validEvidence(e Evidence) bool {
 func (m Manifest) validateSessions() error {
 	ids, names := make(map[string]bool), make(map[string]bool)
 	for _, session := range m.Sessions {
-		if !ValidID(session.ID) || ids[session.ID] || len(session.Name) == 0 ||
+		if !ValidID(session.ID) || ids[session.ID] || !ValidSessionName(session.Name) ||
 			names[string(session.Name)] {
 			return ErrInvalid
 		}
 
-		if !ValidSessionName(session.Name) || !validDirectory(session.Directory) ||
-			session.LastAttachedUnix < 0 {
+		if !validDirectory(session.Directory) || session.LastAttachedUnix < 0 {
 			return ErrInvalid
 		}
 

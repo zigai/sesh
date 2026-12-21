@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -140,9 +141,25 @@ func ValidateProjectsConfig(projects ProjectsConfig) error {
 		}
 	}
 
-	for key := range projects.Overrides {
+	seenPaths := make(map[string]string, len(projects.Overrides))
+
+	for _, key := range slices.Sorted(maps.Keys(projects.Overrides)) {
 		if strings.Contains(key, "/") && !projectPathKey(key) || containsControlCharacter(key) {
 			return fmt.Errorf("invalid projects.overrides key %q: %w", key, errOverrideKey)
+		}
+
+		if projectPathKey(key) {
+			resolved := resolvedProjectKeyPath(key)
+			if previous, exists := seenPaths[resolved]; exists {
+				return fmt.Errorf(
+					"ambiguous projects.overrides keys %q and %q: %w",
+					previous,
+					key,
+					errOverrideKey,
+				)
+			}
+
+			seenPaths[resolved] = key
 		}
 	}
 

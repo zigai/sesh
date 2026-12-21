@@ -176,6 +176,14 @@ func TestCustomFieldCacheFailureIsRetainedAndCloseFlushesAcceptedValue(t *testin
 	model.logger = *zerolog.Ctx(loggingTestContext(&logs))
 
 	path := fields.CachePath("blocked")
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_ = os.RemoveAll(path)
+	})
+
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		t.Fatal(err)
 	}

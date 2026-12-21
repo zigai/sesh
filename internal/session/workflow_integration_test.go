@@ -1941,3 +1941,42 @@ func TestWorkflow_DeleteCancellationBeforeLeasePreservesLiveAndSavedState(t *tes
 		t.Fatalf("live session was killed despite protected source: %v", findErr)
 	}
 }
+
+func TestWorkflow_SwitchForClientWithoutOriginSession(t *testing.T) {
+	fixture := newWorkflowFixture(t)
+
+	marker := filepath.Join(t.TempDir(), "hook-origin")
+	t.Setenv("SESH_TEST_HOOK_MARKER", marker)
+
+	origin := fixture.fixtureSession(t)
+	fixture.newLiveSession(t, "switch-target")
+	client := fixture.attachClient(t, origin.ID)
+
+	hooks := config.HookConfig{SessionSwitchPre: []config.HookCommand{
+		{
+			ShellCommand: `printf '%s:%s' "$SESH_PREV_SESSION" "$SESH_PREV_SESSION_ID" > "$SESH_TEST_HOOK_MARKER"`,
+		},
+	}}
+	wf := fixture.workflow(nil, hooks)
+
+	outcome, err := wf.Switch(t.Context(), session.SwitchRequest{
+		Name:   "switch-target",
+		Client: &session.InvokingClient{Name: client},
+	})
+	if err != nil {
+		t.Fatalf("Switch without OriginSessionID failed: %v", err)
+	}
+
+	if outcome.Client != client {
+		t.Fatalf("switched client = %q, want %q", outcome.Client, client)
+	}
+
+	recorded, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := string(recorded), origin.Name+":"+string(origin.ID); got != want {
+		t.Fatalf("previous session hook fields = %q, want %q", got, want)
+	}
+}

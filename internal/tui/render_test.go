@@ -976,3 +976,31 @@ func BenchmarkPopupViewWithRowsWhileRefreshing(b *testing.B) {
 		}
 	}
 }
+
+func TestLightPresetSelectedRowAndButtonContrast(t *testing.T) {
+	cfg := config.DefaultConfig()
+
+	preset, ok := config.LookupPreset("catppuccin-latte")
+	if !ok {
+		t.Fatal("missing catppuccin-latte preset")
+	}
+
+	cfg.Theme.Secondary = preset.Secondary
+	cfg.Theme.Foreground = preset.Foreground
+	cfg.Theme.Selected = preset.Selected
+	cfg.Theme.Muted = preset.Muted
+	cfg.Theme.Primary = preset.Primary
+
+	styles := rowStyles(cfg, 2, 80)
+	if !strings.Contains(styles.selectedNameSeq, "38;2;30;30;46") {
+		t.Fatalf(
+			"selectedNameSeq = %q, want dark foreground for light theme",
+			styles.selectedNameSeq,
+		)
+	}
+
+	buttons := renderConfirmButtons(false, cfg)
+	if !strings.Contains(buttons, "38;2;30;30;46") {
+		t.Fatalf("confirm buttons = %q, want dark foreground on unselected button", buttons)
+	}
+}

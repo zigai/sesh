@@ -338,3 +338,37 @@ help = "f1"
 		}
 	}
 }
+
+func TestKeysCommandListsMenuAndInboxGroupBindings(t *testing.T) {
+	isolatedToolsHome(t)
+
+	cfgPath := writeToolsConfig(t, `[keys]
+menu = "f2"
+inbox_group = "f3"
+agent_sort = "f4"
+`)
+
+	exec := executeJSON(t, "keys", testConfigFlag, cfgPath, testJSONFlag)
+	if !exec.envelope.OK {
+		t.Fatalf("keys failed: %+v\nstderr: %s", exec.err, exec.stderr)
+	}
+
+	payload := decodeJSONPayload[struct {
+		Bindings []keyBindingJSON `json:"bindings"`
+	}](t, exec.envelope.Result)
+
+	byName := make(map[string]string, len(payload.Bindings))
+	for _, binding := range payload.Bindings {
+		byName[binding.Name] = binding.Bind
+	}
+
+	for name, want := range map[string]string{
+		"menu":        "f2",
+		"inbox_group": "f3",
+		"agent_sort":  "f4",
+	} {
+		if byName[name] != want {
+			t.Fatalf("%s binding = %q, want %q", name, byName[name], want)
+		}
+	}
+}

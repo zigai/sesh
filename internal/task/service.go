@@ -161,6 +161,21 @@ func (s *Service) Start(ctx context.Context, place Place, request Request) (Reco
 	return s.startProject(ctx, place, root, request, offered)
 }
 
+func (s *Service) ValidateStart(root string, request Request) error {
+	if _, err := s.harness(request.Harness); err != nil {
+		return taskError("start_task", err)
+	}
+
+	if request.Layout != "" && !layoutNamed(s.windows(root), request.Layout) {
+		return taskError(
+			"start_task",
+			fmt.Errorf("%w: %s", ErrUnknownLayout, request.Layout),
+		)
+	}
+
+	return nil
+}
+
 func (s *Service) OpenTab(ctx context.Context, place Place) error {
 	session, err := s.server.Session(ctx, place.Session)
 	if err != nil {

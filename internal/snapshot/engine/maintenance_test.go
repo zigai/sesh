@@ -340,3 +340,22 @@ func commandOutcomeWasLogged(err error) bool {
 	owner, ok := err.(interface{ OutcomeLogged() bool })
 	return ok && owner.OutcomeLogged()
 }
+
+func TestPrunePopulatesByteCountsWithoutMaxBytesPolicy(t *testing.T) {
+	repository := testRepository(t)
+	commitMaintenanceFixtures(t, repository, 7)
+
+	result, err := Prune(
+		t.Context(),
+		repository,
+		time.Now().UTC(),
+		store.RetentionPolicy{MaxCount: 5},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(result.Retained) != 5 || result.RetainedBytes <= 0 || result.ProtectedBytes <= 0 {
+		t.Fatalf("prune without MaxBytes omitted retained/protected byte counts: %+v", result)
+	}
+}

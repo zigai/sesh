@@ -568,7 +568,7 @@ func publishCommandOutput(
 		return errors.Join(resultErr, writeFinalizationErrors(ctx, cmd, runErr, closeErr))
 	}
 
-	if output.streaming {
+	if output.streaming && !clibase.JSONOutputEnabled(ctx, cmd) {
 		if runErr != nil && !clibase.CommandErrorWasRendered(runErr) {
 			return errors.Join(resultErr, writeStreamDiagnosticError(cmd, runErr))
 		}

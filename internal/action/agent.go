@@ -2,6 +2,7 @@ package action
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -324,7 +325,8 @@ func defineWorkAction(
 		if text := values.String("pr"); text != "" {
 			number, err := strconv.Atoi(strings.TrimPrefix(text, "#"))
 			if err != nil || number <= 0 {
-				return ChangeWork{Item: "", PR: 0}, ErrPRNumber
+				return ChangeWork{Item: values.String("item"), PR: 0},
+					Wrap(CodeInvalidArgument, fmt.Errorf("%w: %q", ErrPRNumber, text))
 			}
 
 			pr = number

@@ -199,10 +199,14 @@ func (r *Recorder) enrichSightingHistory(
 	}
 
 	conversation, ok, err := r.lookupTranscriptConversation(ctx, seen.Harness, seen.SessionPath)
-	if err != nil && !ok {
-		if _, statErr := statTranscript(seen.SessionPath); errors.Is(statErr, fs.ErrNotExist) {
-			return false, nil
+	if err != nil {
+		if !ok {
+			if _, statErr := statTranscript(seen.SessionPath); errors.Is(statErr, fs.ErrNotExist) {
+				return false, nil
+			}
 		}
+
+		return true, err
 	}
 
 	if !ok {
@@ -210,7 +214,7 @@ func (r *Recorder) enrichSightingHistory(
 			r.historyTried[key] = stamp
 		}
 
-		return true, err
+		return true, nil
 	}
 
 	seen.Title = conversationTitle(conversation)
@@ -329,6 +333,8 @@ func statTranscript(path string) (transcriptStamp, error) {
 }
 
 func conversationTitle(conversation history.Conversation) string {
+	const maxConversationTitleRunes = 200
+
 	for _, title := range []string{
 		conversation.CustomTitle,
 		conversation.AITitle,
@@ -336,6 +342,11 @@ func conversationTitle(conversation history.Conversation) string {
 		conversation.Prompt,
 	} {
 		if line, _, _ := strings.Cut(strings.TrimSpace(title), "\n"); line != "" {
+			runes := []rune(line)
+			if len(runes) > maxConversationTitleRunes {
+				return string(runes[:maxConversationTitleRunes])
+			}
+
 			return line
 		}
 	}

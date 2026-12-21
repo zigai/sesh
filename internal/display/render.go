@@ -69,11 +69,23 @@ func TruncateLeft(s string, width int) string {
 		return s
 	}
 
-	if width <= ellipsisWidth {
-		return ansi.TruncateLeft(s, currentWidth-width, "")
+	prefix := ""
+	target := width
+
+	if width > ellipsisWidth {
+		prefix = ellipsis
+		target = width - ellipsisWidth
 	}
 
-	return ansi.TruncateLeft(s, currentWidth-width+ellipsisWidth, ellipsis)
+	cut := currentWidth - target
+	out := ansi.TruncateLeft(s, cut, prefix)
+
+	for cut < currentWidth && ansi.StringWidth(out) > width {
+		cut++
+		out = ansi.TruncateLeft(s, cut, prefix)
+	}
+
+	return out
 }
 
 func StringWidth(s string) int {

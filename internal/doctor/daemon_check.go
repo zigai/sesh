@@ -52,16 +52,33 @@ func (s *Service) checkDaemon(ctx context.Context) []Result {
 	case DaemonAbsent:
 		return s.absentDaemon(ctx, unit)
 	default:
-		return []Result{
-			newResult(
-				CheckAutosaveDaemon,
-				StatusWarn,
-				"Coordinator state at "+DisplayPath(daemon.RuntimePath)+" could not be verified",
-			).
-				withReason(ReasonUnverifiable).
-				withCommand(status),
-		}
+		return []Result{unverifiableDaemon(daemon, status)}
 	}
+}
+
+func unverifiableDaemon(daemon Daemon, status string) Result {
+	msg := "Coordinator state could not be verified"
+
+	switch {
+	case daemon.RuntimePath != "":
+		msg = "Coordinator state at " + DisplayPath(daemon.RuntimePath) +
+			" could not be verified"
+	case daemon.RuntimeError != "":
+		msg = "Coordinator state could not be verified: " + daemon.RuntimeError
+	}
+
+	res := newResult(CheckAutosaveDaemon, StatusWarn, msg).
+		withReason(ReasonUnverifiable)
+
+	if daemon.RuntimePath != "" && daemon.RuntimeError != "" {
+		res = res.withDetails(daemon.RuntimeError)
+	}
+
+	if daemon.RuntimePath != "" && !daemon.NoUserManager {
+		res = res.withCommand(status)
+	}
+
+	return res
 }
 
 func (s *Service) busyDaemon(status string) Result {

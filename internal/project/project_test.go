@@ -125,11 +125,23 @@ func TestListFindsRepositoriesUnderRootsAndRegisteredFolders(t *testing.T) {
 	}
 }
 
-func TestListFailsOnAMissingRoot(t *testing.T) {
-	missing := filepath.Join(realTempDir(t), "missing")
+func TestListSkipsMissingRootsAndKeepsOthers(t *testing.T) {
+	base := realTempDir(t)
+	missing := filepath.Join(base, "missing")
+	existingRoot := mkdir(t, filepath.Join(base, "code"))
+	repo := initRepository(t, filepath.Join(existingRoot, "shop"))
 
-	if _, err := newCatalog(t, []string{missing}, nil).List(); err == nil {
-		t.Fatal("List() error = nil, want missing root failure")
+	got, err := newCatalog(t, []string{missing, existingRoot}, nil).List()
+	if err != nil {
+		t.Fatalf("List() error = %v, want missing roots skipped", err)
+	}
+
+	if _, statErr := os.Stat(missing); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("List() created missing root %s: %v", missing, statErr)
+	}
+
+	if len(got) != 1 || got[0].Root != repo {
+		t.Fatalf("List() = %+v, want single project %s", got, repo)
 	}
 }
 
@@ -208,5 +220,37 @@ func runGit(t *testing.T, dir string, args ...string) {
 
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+}
+
+func TestListSkipsMissingRootsAndExtraFolders(t *testing.T) {
+	base := realTempDir(t)
+	present := mkdir(t, filepath.Join(base, "code"))
+	shop := initRepository(t, filepath.Join(present, "shop"))
+	missingRoot := filepath.Join(base, "missing-root")
+	missingExtra := filepath.Join(base, "missing-extra")
+
+	got, err := newCatalog(t, []string{missingRoot, present}, []string{missingExtra}).List()
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+
+	if len(got) != 1 || got[0].Root != shop {
+		t.Fatalf("List() = %+v, want only %s", got, shop)
+	}
+}
+
+func TestResolveMatchesRegisteredRootFolder(t *testing.T) {
+	base := realTempDir(t)
+	outside := mkdir(t, filepath.Join(base, "downloads"))
+	catalog := newCatalog(t, nil, []string{"/"})
+
+	got, err := catalog.Resolve(t.Context(), outside)
+	if err != nil {
+		t.Fatalf("Resolve(%q) with / registered error = %v", outside, err)
+	}
+
+	if got.Root != "/" || got.Kind != project.KindFolder {
+		t.Fatalf("Resolve(%q) = %+v, want folder /", outside, got)
 	}
 }

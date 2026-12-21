@@ -310,7 +310,7 @@ func (local *Local) liveSessions(ctx context.Context) ([]session.Session, error)
 }
 
 func invokingClient(caller action.Caller) (session.InvokingClient, bool) {
-	if caller.Client == "" || caller.Session == "" {
+	if caller.Client == "" {
 		return session.InvokingClient{Name: "", OriginSessionID: ""}, false
 	}
 

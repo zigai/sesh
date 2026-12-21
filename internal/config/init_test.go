@@ -5,8 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"github.com/zigai/sesh/internal/config"
 )
@@ -231,4 +236,108 @@ func TestConcurrentInitWinnerIsFullValidConfig(t *testing.T) {
 	if cfg.Theme.Primary != "#24c8ff" {
 		t.Errorf("Theme.Primary = %q, want #24c8ff", cfg.Theme.Primary)
 	}
+}
+
+func TestDefaultTemplateMatchesConfigSchema(t *testing.T) {
+	raw, err := os.ReadFile("default.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	settingPattern := regexp.MustCompile(`^# ([a-z0-9_]+ = .*)`)
+
+	var uncommented strings.Builder
+
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if match := settingPattern.FindStringSubmatch(line); match != nil {
+			uncommented.WriteString(match[1])
+		} else {
+			uncommented.WriteString(line)
+		}
+
+		uncommented.WriteByte('\n')
+	}
+
+	tomlText := uncommented.String()
+	if _, err := config.Load(
+		config.WithExplicitPath("-"),
+		config.WithInput(strings.NewReader(tomlText)),
+	); err != nil {
+		t.Fatalf("uncommented default.toml failed strict config.Load: %v", err)
+	}
+
+	var decoded map[string]any
+	if err := toml.Unmarshal([]byte(tomlText), &decoded); err != nil {
+		t.Fatalf("toml.Unmarshal uncommented default.toml: %v", err)
+	}
+
+	optionalExamples := map[string]bool{
+		"actions":                      true,
+		"agent_sessions.session_order": true,
+		"display.fields":               true,
+		"inbox.labels":                 true,
+		"keys.bind":                    true,
+		"keys.sessions":                true,
+		"menu.items":                   true,
+		"projects.overrides":           true,
+		"remote.connections":           true,
+		"tasks.harness":                true,
+		"tasks.layouts":                true,
+		"theme.agent_status":           true,
+	}
+
+	if !strings.Contains(string(raw), "[theme.agent_status]") {
+		t.Fatal("default.toml does not document [theme.agent_status]")
+	}
+
+	var checkType func(typ reflect.Type, table map[string]any, prefix string)
+
+	checkType = func(typ reflect.Type, table map[string]any, prefix string) {
+		if typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
+
+		for field := range typ.Fields() {
+			if !field.IsExported() {
+				continue
+			}
+
+			tag, _, _ := strings.Cut(field.Tag.Get("toml"), ",")
+			if tag == "" || tag == "-" {
+				continue
+			}
+
+			fullKey := tag
+			if prefix != "" {
+				fullKey = prefix + "." + tag
+			}
+
+			if optionalExamples[fullKey] {
+				continue
+			}
+
+			value, present := table[tag]
+			if !present {
+				t.Errorf("schema setting %q missing from default.toml", fullKey)
+				continue
+			}
+
+			ft := field.Type
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+
+			if ft.Kind() == reflect.Struct {
+				nested, ok := value.(map[string]any)
+				if !ok {
+					t.Errorf("schema section %q decoded to %T, want table", fullKey, value)
+					continue
+				}
+
+				checkType(ft, nested, fullKey)
+			}
+		}
+	}
+
+	checkType(reflect.TypeFor[config.Config](), decoded, "")
 }

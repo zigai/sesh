@@ -78,3 +78,26 @@ func TestEachLineRefusesASingleLineLongerThanTheOutputLimit(t *testing.T) {
 		t.Fatalf("EachLine() delivered %d lines, want none", lines)
 	}
 }
+
+func TestHasRemoteReadsAllGitSectionHeaderForms(t *testing.T) {
+	t.Parallel()
+
+	for _, header := range []string{
+		`[remote "origin"]`,
+		`[remote  "origin"]`,
+		"[remote\t\"origin\"]",
+		`[remote.origin]`,
+	} {
+		dir := t.TempDir()
+
+		content := header + "\n\turl = https://example.com/repo.git\n"
+		if err := os.WriteFile(filepath.Join(dir, "config"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		present, ok := git.HasRemote(dir)
+		if !present || !ok {
+			t.Errorf("HasRemote(%q) = (%t, %t), want (true, true)", header, present, ok)
+		}
+	}
+}

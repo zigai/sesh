@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os/exec"
 	"slices"
 	"testing"
 	"time"
@@ -479,5 +480,57 @@ func requireFloatingPanes(t *testing.T, server *gotmux.Server) {
 
 	if !info.Version.AtLeast(3, 7) {
 		t.Skipf("floating panes need tmux 3.7 or newer, test server runs %s", info.Version)
+	}
+}
+
+func TestObserveAllSessionsSkipsUnsupportedNamesAndLinkedUnsupportedSessions(t *testing.T) {
+	server := tmuxtest.NewServer(t)
+	plain, _ := captureSessionFixture(t, server, "plain")
+
+	socket := server.Endpoint().SocketPath
+	if out, err := exec.CommandContext(
+		t.Context(),
+		"tmux", "-S", socket, "new-session", "-d", "-s", "a.b", "sleep", "300",
+	).CombinedOutput(); err != nil {
+		t.Fatalf("create dotted tmux session: %v (%s)", err, out)
+	}
+
+	if out, err := exec.CommandContext(
+		t.Context(),
+		"tmux", "-S", socket, "link-window", "-s", "a.b:0", "-t", "plain:1",
+	).CombinedOutput(); err != nil {
+		t.Fatalf("link window across dotted and plain sessions: %v (%s)", err, out)
+	}
+
+	obs, err := Observe(t.Context(), server, []gotmux.SessionID{AllSessions})
+	if err != nil {
+		t.Fatalf("Observe(AllSessions) failed: %v", err)
+	}
+
+	var hasPlain, hasFixture, hasUnsupported bool
+
+	for _, sess := range obs.Manifest.Sessions {
+		switch string(sess.Name) {
+		case "plain":
+			if sess.ID != ref("s", string(plain.ID())) {
+				t.Fatalf("plain session ID = %q, want %q", sess.ID, ref("s", string(plain.ID())))
+			}
+
+			hasPlain = true
+		case "fixture":
+			hasFixture = true
+		case "a.b":
+			hasUnsupported = true
+		default:
+			t.Fatalf("unexpected captured session %+v", sess)
+		}
+	}
+
+	if !hasPlain || hasUnsupported || len(obs.Manifest.Sessions) == 0 ||
+		(len(obs.Manifest.Sessions) == 2 && !hasFixture) || len(obs.Manifest.Sessions) > 2 {
+		t.Fatalf(
+			"captured sessions = %+v, want plain (and optional fixture) without a.b",
+			obs.Manifest.Sessions,
+		)
 	}
 }

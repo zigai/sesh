@@ -97,6 +97,7 @@ func EnsureParkedPopupPane(
 			target.SessionName,
 			target.Directory,
 			gotmux.Program{},
+			nil,
 			tmuxEnv,
 			size,
 		)
@@ -114,6 +115,7 @@ func EnsureParkedPopupPane(
 		target.SessionName,
 		target.Directory,
 		gotmux.Program{},
+		nil,
 		tmuxEnv,
 		size,
 	)
@@ -130,6 +132,7 @@ func OpenParkedRunWindow(
 	record Record,
 	name string,
 	argv []string,
+	env map[string]string,
 	size gotmux.Size,
 ) (gotmux.PaneID, error) {
 	shell, err := defaultShell(ctx, server)
@@ -199,6 +202,7 @@ func OpenParkedRunWindow(
 			windowName,
 			record.Directory,
 			program,
+			env,
 			tmuxEnv,
 			size,
 		)
@@ -216,6 +220,7 @@ func OpenParkedRunWindow(
 		windowName,
 		record.Directory,
 		program,
+		env,
 		tmuxEnv,
 		size,
 	)
@@ -510,6 +515,7 @@ func createParkingSessionWindow(
 	windowName string,
 	dir string,
 	program gotmux.Program,
+	env map[string]string,
 	tmuxEnv map[string]string,
 	size gotmux.Size,
 ) (gotmux.PaneID, error) {
@@ -518,7 +524,7 @@ func createParkingSessionWindow(
 		Dir:     dir,
 		Window:  windowName,
 		Program: program,
-		Env:     nil,
+		Env:     env,
 		TmuxEnv: tmuxEnv,
 		Size:    size,
 		Start:   gotmux.StartPolicyExistingOnly,
@@ -553,6 +559,7 @@ func createParkingWindow(
 	windowName string,
 	dir string,
 	program gotmux.Program,
+	env map[string]string,
 	tmuxEnv map[string]string,
 	size gotmux.Size,
 ) (gotmux.PaneID, error) {
@@ -560,7 +567,7 @@ func createParkingWindow(
 		Name:    windowName,
 		Dir:     dir,
 		Program: program,
-		Env:     nil,
+		Env:     env,
 		TmuxEnv: tmuxEnv,
 		Index:   nil,
 		Before:  false,

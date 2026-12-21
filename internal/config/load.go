@@ -14,7 +14,12 @@ import (
 	"github.com/zigai/strata"
 )
 
-var errSourceFilePathRequired = errors.New("configuration source requires a file path")
+const envVarFormsPerField = 2
+
+var (
+	errSourceFilePathRequired = errors.New("configuration source requires a file path")
+	errUnknownConfigEnvVar    = errors.New("unknown SESH_ environment variable")
+)
 
 type LoadOption func(*loadOptions)
 
@@ -419,11 +424,7 @@ func applyThemeProbe(theme *ThemeConfig, probe *rawThemePresetProbe) error {
 
 	preset, ok := LookupPreset(*probe.Theme.Preset)
 	if !ok {
-		return fmt.Errorf(
-			"%w %q: expected dracula, catppuccin, catppuccin-latte, tokyo-night, gruvbox, nord, or terminal",
-			errThemePresetInvalid,
-			*probe.Theme.Preset,
-		)
+		return invalidThemePresetError(*probe.Theme.Preset)
 	}
 
 	theme.applyPreset(preset)
@@ -511,7 +512,12 @@ func overlayAgentStatusTheme(theme *ThemeConfig, status *AgentStatusThemeConfig)
 }
 
 func loadConfigEnvironment(target *Config, baseCfg *Config) error {
-	if !hasConfigEnvVar(os.Environ()) {
+	environ := os.Environ()
+	if err := validateConfigEnvironment(environ); err != nil {
+		return err
+	}
+
+	if !hasConfigEnvVar(environ) {
 		*target = *baseCfg.Clone()
 
 		return nil
@@ -531,14 +537,106 @@ func loadConfigEnvironment(target *Config, baseCfg *Config) error {
 	return nil
 }
 
-func hasConfigEnvVar(environ []string) bool {
+func validateConfigEnvironment(environ []string) error {
+	known := allowedConfigEnvVars()
+
 	for _, entry := range environ {
-		if !strings.HasPrefix(entry, "SESH_") {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(name, "SESH_") || isNonConfigSeshEnvVar(name) {
 			continue
 		}
 
-		if strings.HasPrefix(entry, "SESH_CONFIG=") ||
-			strings.HasPrefix(entry, "SESH_TMUX_CLIENT=") {
+		if !known[name] {
+			return enrichLoadError(fmt.Errorf("%w: %s", errUnknownConfigEnvVar, name))
+		}
+	}
+
+	return nil
+}
+
+func allowedConfigEnvVars() map[string]bool {
+	vars := strata.EnvVars[Config]("SESH_")
+	known := make(map[string]bool, len(vars)*envVarFormsPerField)
+
+	for _, envVar := range vars {
+		for _, name := range envVar.Names {
+			known[name] = true
+		}
+	}
+
+	return known
+}
+
+func isNonConfigSeshEnvVar(name string) bool {
+	switch name {
+	case "SESH_CONFIG",
+		"SESH_TMUX_CLIENT",
+		"SESH_TESTENV_ISOLATED",
+		"SESH_SESSION",
+		"SESH_SESSION_ID",
+		"SESH_SESSION_KIND",
+		"SESH_SESSION_PATH",
+		"SESH_PREV_SESSION",
+		"SESH_PREV_SESSION_ID",
+		"SESH_FIELD",
+		"SESH_ROW",
+		"SESH_ORIGIN",
+		"SESH_CONNECTION_ID",
+		"SESH_PANE_ID",
+		"SESH_SELECTED",
+		"SESH_TASK",
+		"SESH_PROJECT",
+		"SESH_WORKTREE",
+		"SESH_BASE",
+		"SESH_STATE_PATH",
+		"SESH_BUILD_ID",
+		"SESH_WORKER_ID",
+		"SESH_REPO_ROOT",
+		"SESH_GEN_ID",
+		"SESH_TARGET_SOCKET",
+		"SESH_INSTALL_PREFIX",
+		"SESH_LINUX_GUEST",
+		"SESH_STRUCTURAL_ROUNDTRIP_WORKER",
+		"SESH_POPUP_CWD",
+		"SESH_POPUP_TTY",
+		"SESH_AGENT_HARNESS",
+		"SESH_AGENT_STATUS",
+		"SESH_AGENT_CWD",
+		"SESH_AGENT_PROJECT_ROOT",
+		"SESH_AGENT_GIT_BRANCH",
+		"SESH_AGENT_PID",
+		"SESH_AGENT_EXIT_REMOVE":
+		return true
+	}
+
+	if strings.HasSuffix(name, "_INTEGRATION_REQUIRED") {
+		return true
+	}
+
+	for _, prefix := range []string{
+		"SESH_TEST_",
+		"SESH_UPDATE_",
+		"SESH_HOOK_",
+		"SESH_OUTER_",
+		"SESH_HELPER_",
+		"SESH_RESTORE_",
+		"SESH_OUTPUT_",
+		"SESH_LOGGING_",
+		"SESH_GUEST_",
+		"SESH_RETURN_",
+	} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+
+	return strings.HasSuffix(name, "_HELPER")
+}
+
+func hasConfigEnvVar(environ []string) bool {
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(name, "SESH_") || isNonConfigSeshEnvVar(name) {
 			continue
 		}
 

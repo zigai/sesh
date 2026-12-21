@@ -7,7 +7,13 @@ import (
 	"unicode/utf8"
 )
 
-const sessionPrefixAlt = "alt"
+const (
+	sessionPrefixAlt     = "alt"
+	functionKeyRadix     = 10
+	minFunctionKeyLen    = 2
+	maxFunctionKeyLen    = 3
+	maxFunctionKeyNumber = 63
+)
 
 var (
 	PickerSelectKeys    = []string{"enter"}
@@ -19,7 +25,69 @@ var (
 	PickerGroupDownKeys = []string{"ctrl+down"}
 
 	pickerModifiers = []string{"ctrl", "alt", "shift", "meta", "hyper", "super"}
+	namedPickerKeys = map[string]bool{
+		"enter":          true,
+		"tab":            true,
+		"backspace":      true,
+		"esc":            true,
+		"space":          true,
+		"up":             true,
+		"down":           true,
+		"left":           true,
+		"right":          true,
+		"begin":          true,
+		"find":           true,
+		"insert":         true,
+		"delete":         true,
+		"select":         true,
+		"pgup":           true,
+		"pgdown":         true,
+		"home":           true,
+		"end":            true,
+		"equal":          true,
+		"mul":            true,
+		"plus":           true,
+		"comma":          true,
+		"minus":          true,
+		"period":         true,
+		"div":            true,
+		"sep":            true,
+		"capslock":       true,
+		"scrolllock":     true,
+		"numlock":        true,
+		"printscreen":    true,
+		"pause":          true,
+		"menu":           true,
+		"mediaplay":      true,
+		"mediapause":     true,
+		"mediaplaypause": true,
+		"mediareverse":   true,
+	}
 )
+
+func ValidPickerKey(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || containsControlCharacter(trimmed) {
+		return false
+	}
+
+	_, base := splitPickerModifiers(trimmed)
+	if base == "" {
+		return false
+	}
+
+	if utf8.RuneCountInString(base) == 1 {
+		r, _ := utf8.DecodeRuneInString(base)
+		return unicode.IsPrint(r) && !unicode.IsSpace(r)
+	}
+
+	lower := strings.ToLower(base)
+	if namedPickerKeys[lower] {
+		return true
+	}
+
+	return validFunctionKey(lower)
+}
 
 // PickerKeyName normalizes to the form the terminal reports: modifiers in the terminal's order
 // and lower case, named keys lower case, and alt with a shifted letter as the upper case letter.
@@ -112,6 +180,25 @@ func PickerKeyTypes(key string) bool {
 	character, size := utf8.DecodeRuneInString(key)
 
 	return size == len(key) && size > 0 && unicode.IsPrint(character)
+}
+
+func validFunctionKey(lower string) bool {
+	if !strings.HasPrefix(lower, "f") || len(lower) < minFunctionKeyLen ||
+		len(lower) > maxFunctionKeyLen {
+		return false
+	}
+
+	num := 0
+
+	for _, r := range lower[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+
+		num = num*functionKeyRadix + int(r-'0')
+	}
+
+	return num >= 1 && num <= maxFunctionKeyNumber
 }
 
 func splitPickerModifiers(value string) (map[string]bool, string) {

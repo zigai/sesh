@@ -8,13 +8,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"os"
 	"slices"
 
 	"github.com/samber/oops"
+	"golang.org/x/sys/unix"
 
 	"github.com/zigai/sesh/internal/privatefs"
 	"github.com/zigai/sesh/internal/snapshot/model"
 )
+
+const maxStagingRemovalDepth = 4
 
 func (r *Repository) Commit(
 	ctx context.Context,
@@ -145,6 +149,10 @@ func (r *Repository) stageInto(
 	data []byte,
 	artifacts map[string]io.Reader,
 ) error {
+	if err := removeStagedDir(staging, id); err != nil {
+		return err
+	}
+
 	dir, err := staging.CreateDir(id)
 	if err != nil {
 		return oops.In("snapshot.store").
@@ -154,18 +162,20 @@ func (r *Repository) stageInto(
 
 	stageErr := r.writeGeneration(ctx, dir, manifest, data, artifacts)
 	if err := errors.Join(stageErr, dir.Close()); err != nil {
-		return err
+		return errors.Join(err, removeStagedDir(staging, id))
 	}
 
 	if err := r.boundary("stage_synced"); err != nil {
-		return err
+		return errors.Join(err, removeStagedDir(staging, id))
 	}
 
 	generations, err := r.root.Child("generations", false)
 	if err != nil {
-		return oops.In("snapshot.store").
+		openErr := oops.In("snapshot.store").
 			With("operation", "open_generations").
 			Wrapf(err, "open generations")
+
+		return errors.Join(openErr, removeStagedDir(staging, id))
 	}
 
 	renameErr := staging.Rename(id, generations, id)
@@ -175,6 +185,10 @@ func (r *Repository) stageInto(
 		staging.Sync(),
 		generations.Close(),
 	); err != nil {
+		if renameErr != nil {
+			return errors.Join(err, removeStagedDir(staging, id))
+		}
+
 		return err
 	}
 
@@ -242,4 +256,163 @@ func (c Catalog) latestPublishedSaveSequence() uint64 {
 	}
 
 	return 0
+}
+
+func (r *Repository) removeStagedAttempt(id string) error {
+	if !model.ValidID(id) {
+		return ErrCorrupt
+	}
+
+	staging, err := r.root.Child("staging", false)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		return oops.In("snapshot.store").
+			With("operation", "open_staging_directory").
+			Wrapf(err, "open staging directory")
+	}
+
+	return errors.Join(removeStagedDir(staging, id), staging.Close())
+}
+
+func (r *Repository) sweepStaleStaging(catalog Catalog) error {
+	pendingRewrites := make(map[string]bool)
+
+	for _, rewrite := range catalog.Rewrites {
+		if rewrite.State == rewriteStatePending {
+			pendingRewrites[rewrite.Replacement] = true
+		}
+	}
+
+	staging, err := r.root.Child("staging", false)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		return oops.In("snapshot.store").
+			With("operation", "open_staging_directory").
+			Wrapf(err, "open staging directory")
+	}
+
+	var sweepErr error
+
+	for _, attempt := range catalog.Attempts {
+		if attempt.State == attemptStatePending || pendingRewrites[attempt.ID] {
+			continue
+		}
+
+		if err := removeStagedDir(staging, attempt.ID); err != nil {
+			sweepErr = err
+			break
+		}
+	}
+
+	return errors.Join(sweepErr, staging.Close())
+}
+
+func removeStagedDir(staging *privatefs.Dir, id string) error {
+	dir, err := staging.Child(id, false)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		return oops.In("snapshot.store").
+			With("operation", "open_staged_directory").
+			Wrapf(err, "open staged directory")
+	}
+
+	clearErr := removePrivateDirContents(dir, 0)
+	if closeErr := dir.Close(); closeErr != nil {
+		return errors.Join(clearErr, closeErr)
+	}
+
+	if clearErr != nil {
+		return clearErr
+	}
+
+	if err := staging.RemoveDir(id); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return oops.In("snapshot.store").
+			With("operation", "remove_staged_directory").
+			Wrapf(err, "remove staged directory")
+	}
+
+	if err := staging.Sync(); err != nil {
+		return oops.In("snapshot.store").
+			With("operation", "sync_staging_directory").
+			Wrapf(err, "sync staging directory")
+	}
+
+	return nil
+}
+
+func removePrivateDirContents(dir *privatefs.Dir, depth int) error {
+	if depth >= maxStagingRemovalDepth {
+		return ErrCorrupt
+	}
+
+	names, err := dir.NamesLimit(maxCollectionEntries)
+	if err != nil {
+		return oops.In("snapshot.store").
+			With("operation", "list_staged_directory").
+			Wrapf(err, "list staged directory")
+	}
+
+	for _, name := range names {
+		if err := removePrivateEntry(dir, name, depth); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func removePrivateEntry(dir *privatefs.Dir, name string, depth int) error {
+	info, err := dir.Inspect(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		return oops.In("snapshot.store").
+			With("operation", "inspect_staged_entry").
+			Wrapf(err, "inspect staged entry")
+	}
+
+	if info.Mode&unix.S_IFMT != unix.S_IFDIR {
+		if err := dir.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return oops.In("snapshot.store").
+				With("operation", "remove_staged_file").
+				Wrapf(err, "remove staged file")
+		}
+
+		return nil
+	}
+
+	sub, err := dir.Child(name, false)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		return oops.In("snapshot.store").
+			With("operation", "open_staged_subdirectory").
+			Wrapf(err, "open staged subdirectory")
+	}
+
+	clearErr := removePrivateDirContents(sub, depth+1)
+	if err := errors.Join(clearErr, sub.Close()); err != nil {
+		return err
+	}
+
+	if err := dir.RemoveDir(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return oops.In("snapshot.store").
+			With("operation", "remove_staged_subdirectory").
+			Wrapf(err, "remove staged subdirectory")
+	}
+
+	return nil
 }

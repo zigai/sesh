@@ -1082,3 +1082,70 @@ func TestValidateRejectsInvalidSessionKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestRenameSessionMergesStaleTargetHistoryKeepingNewest(t *testing.T) {
+	oldIdent := HistoryIdentity{Origin: string(OriginLocal), Socket: "/tmp/s", Name: "blog"}
+	targetIdent := HistoryIdentity{Origin: string(OriginLocal), Socket: "/tmp/s", Name: "api"}
+
+	st := State{
+		Version: CurrentHistoryVersion,
+		SwitchHistory: []SwitchHistoryEntry{
+			{Session: oldIdent, LastSwitchUnix: 100},
+			{Session: targetIdent, LastSwitchUnix: 50},
+		},
+		RemoteSwitchHistory: []RemoteSwitchHistoryEntry{
+			{Session: targetIdent, LastSwitchUnix: 80},
+			{Session: oldIdent, LastSwitchUnix: 40},
+		},
+		AgentViewHistory: []AgentViewHistoryEntry{
+			{Session: oldIdent, PaneID: "%1", ViewedAtUnixNano: 200},
+			{Session: targetIdent, PaneID: "%1", ViewedAtUnixNano: 300},
+		},
+	}
+
+	st.RenameSession(oldIdent, targetIdent)
+
+	if err := st.Validate(); err != nil {
+		t.Fatalf("Validate() after RenameSession error = %v", err)
+	}
+
+	if len(st.SwitchHistory) != 1 || st.SwitchHistory[0].LastSwitchUnix != 100 {
+		t.Fatalf("SwitchHistory = %+v, want 1 entry with timestamp 100", st.SwitchHistory)
+	}
+
+	if len(st.RemoteSwitchHistory) != 1 || st.RemoteSwitchHistory[0].LastSwitchUnix != 80 {
+		t.Fatalf(
+			"RemoteSwitchHistory = %+v, want 1 entry with timestamp 80",
+			st.RemoteSwitchHistory,
+		)
+	}
+
+	if len(st.AgentViewHistory) != 1 || st.AgentViewHistory[0].ViewedAtUnixNano != 300 {
+		t.Fatalf("AgentViewHistory = %+v, want 1 entry with timestamp 300", st.AgentViewHistory)
+	}
+}
+
+func TestLoadStateWrongModeReportsUnsafeNotOversized(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(dir, "history.json")
+
+	data := []byte(`{"version":3,"switchHistory":[],"remoteSwitchHistory":[],` +
+		`"agentViewHistory":[],"lastAutosaveTimestamp":0,"popupDisplayMode":"",` +
+		`"sessionKeys":[],"popupHeights":[]}`)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := NewHistoryStore(path).Load()
+	if errors.Is(err, ErrHistoryOversized) {
+		t.Fatalf("wrong file mode misclassified as ErrHistoryOversized: %v", err)
+	}
+
+	if !errors.Is(err, privatefs.ErrUnsafe) {
+		t.Fatalf("HistoryStore.Load wrong file mode error = %v, want privatefs.ErrUnsafe", err)
+	}
+}

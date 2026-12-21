@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -280,4 +282,50 @@ func TestCompletionOffersFlagChoices(t *testing.T) {
 			t.Fatalf("%v completions = %q, want %q", test.args, got, test.want)
 		}
 	}
+}
+
+func TestREADMECommandsMatchRootHelp(t *testing.T) {
+	readmeBytes, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+
+	stdout, stderr, err := executeCommand(t, "--help")
+	if err != nil || stderr != "" {
+		t.Fatalf("root --help failed: %v, stderr=%q", err, stderr)
+	}
+
+	want := extractAvailableCommandsBlock(t, stdout)
+	got := extractAvailableCommandsBlock(t, string(readmeBytes))
+
+	if !slices.Equal(got, want) {
+		t.Fatalf("README commands block drifted from `sesh --help`:\ngot:  %v\nwant: %v", got, want)
+	}
+}
+
+func extractAvailableCommandsBlock(t *testing.T, text string) []string {
+	t.Helper()
+
+	_, after, ok := strings.Cut(text, "Available Commands:\n")
+	if !ok {
+		t.Fatalf("missing Available Commands section in:\n%s", text)
+	}
+
+	block, _, ok := strings.Cut(after, "\nFlags:")
+	if !ok {
+		t.Fatalf("missing Flags section after Available Commands in:\n%s", text)
+	}
+
+	var lines []string
+
+	for line := range strings.SplitSeq(block, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+
+		lines = append(lines, strings.Join(fields, " "))
+	}
+
+	return lines
 }

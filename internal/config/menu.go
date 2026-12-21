@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -81,6 +80,7 @@ var (
 	)
 	errMenuItemVariable     = errors.New("unknown template variable")
 	errMenuItemKey          = errors.New("menu item key is not a picker key")
+	errMenuItemKeyDuplicate = errors.New("menu item key is bound twice")
 	errMenuItemLabel        = errors.New("menu item label must be text")
 	errMenuEntry            = errors.New("unknown menu entry")
 	errMenuEntryTwice       = errors.New("menu entry is listed twice")
@@ -171,6 +171,10 @@ func (c *Config) MenuItemsFor(root string) map[string]MenuItemConfig {
 	return c.menuItems(c.ProjectOverride(root))
 }
 
+func (c *Config) MenuItemsForOverride(override ProjectConfig) map[string]MenuItemConfig {
+	return c.menuItems(override)
+}
+
 func (c *Config) MergeCheckFor(root string) []string {
 	if override := c.ProjectOverride(root).Merge; override != nil {
 		return slices.Clone(override.Check)
@@ -198,9 +202,9 @@ func (c *Config) ProjectOverride(root string) ProjectConfig {
 		}
 	}
 
-	for key, override := range c.Projects.Overrides {
+	for _, key := range slices.Sorted(maps.Keys(c.Projects.Overrides)) {
 		if projectPathKey(key) && sameProjectPath(key, root) {
-			return override
+			return c.Projects.Overrides[key]
 		}
 	}
 
@@ -425,17 +429,16 @@ func projectPathKey(key string) bool {
 }
 
 func sameProjectPath(key string, root string) bool {
+	return resolvedProjectKeyPath(key) == resolvedPath(root)
+}
+
+func resolvedProjectKeyPath(key string) string {
 	path := key
 	if rest, home := strings.CutPrefix(key, "~"); home {
-		dir, err := os.UserHomeDir()
-		if err != nil {
-			return false
-		}
-
-		path = dir + rest
+		path = homeDir() + rest
 	}
 
-	return resolvedPath(path) == resolvedPath(root)
+	return resolvedPath(path)
 }
 
 func resolvedPath(path string) string {
@@ -468,10 +471,30 @@ func cloneProjects(projects map[string]ProjectConfig) map[string]ProjectConfig {
 }
 
 func validateMenuItemSet(prefix string, actions map[string]MenuItemConfig, complete bool) error {
+	keys := make(map[string]string, len(actions))
+
 	for _, name := range slices.Sorted(maps.Keys(actions)) {
 		if err := validateMenuItem(name, actions[name], complete); err != nil {
 			return fmt.Errorf("invalid %s.%s: %w", prefix, name, err)
 		}
+
+		if actions[name].Key == "" {
+			continue
+		}
+
+		key := PickerKeyName(actions[name].Key)
+		if first, exists := keys[key]; exists {
+			return fmt.Errorf(
+				"%w: %s uses %q for both %s and %s",
+				errMenuItemKeyDuplicate,
+				prefix,
+				key,
+				first,
+				name,
+			)
+		}
+
+		keys[key] = name
 	}
 
 	return nil
@@ -506,7 +529,5 @@ func validateMenuItem(name string, action MenuItemConfig, complete bool) error {
 }
 
 func validPickerActionKey(key string) bool {
-	name := PickerKeyName(key)
-
-	return name != "" && !containsControlCharacter(name)
+	return ValidPickerKey(key)
 }

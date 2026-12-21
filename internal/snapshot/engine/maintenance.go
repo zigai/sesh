@@ -53,6 +53,21 @@ func Prune(
 		return result, maintenanceFailure(ctx, "prune", "retention", started, err)
 	}
 
+	if policy.MaxBytes <= 0 && len(result.Retained) > 0 {
+		usage, usageErr := repository.Usage(ctx)
+		if usageErr != nil {
+			zerolog.Ctx(ctx).Warn().
+				Str("component", "snapshot").
+				Str("operation", "prune").
+				Str("status", "degraded").
+				Func(logging.Cause(usageErr)).
+				Msg("snapshot prune usage inspection failed")
+		} else {
+			result.RetainedBytes = usage.TotalBytes
+			result.ProtectedBytes = usage.ProtectedBytes
+		}
+	}
+
 	if result.BudgetUnmet {
 		zerolog.Ctx(ctx).Warn().
 			Str("component", "snapshot").

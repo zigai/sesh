@@ -12,6 +12,8 @@ import (
 
 	gotmux "github.com/zigai/gotmux/tmux"
 
+	"github.com/zigai/sesh/internal/action"
+	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/task"
 )
 
@@ -129,5 +131,49 @@ func TestAMissingGHStopsTaskPullRequestRefreshes(t *testing.T) {
 
 	if refreshes != 1 {
 		t.Errorf("pull request refreshes = %d, want 1 when gh is not installed", refreshes)
+	}
+}
+
+func TestStartTaskRejectsUnknownHarnessOrLayoutBeforeOpeningProject(t *testing.T) {
+	roots := t.TempDir()
+	shop := projectDir(t, "shop")
+	repoPath := filepath.Join(roots, "shop")
+
+	if err := os.Rename(shop, repoPath); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Projects.Roots = []string{roots}
+	cfg.Projects.Extra = []string{repoPath}
+
+	server, err := gotmux.New(gotmux.Config{SocketPath: filepath.Join(t.TempDir(), "absent.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	local := NewLocal(LocalOptions{
+		Config:     cfg,
+		Server:     server,
+		TaskLedger: filepath.Join(t.TempDir(), "state", "tasks.json"),
+	})
+
+	_, err = local.startTask(t.Context(), action.Caller{}, action.NewTask{
+		Harness: "no-such-harness",
+		Where:   "new",
+		Project: repoPath,
+	})
+	if !errors.Is(err, task.ErrUnknownHarness) {
+		t.Fatalf("unknown harness err = %v, want ErrUnknownHarness before opening project", err)
+	}
+
+	_, err = local.startTask(t.Context(), action.Caller{}, action.NewTask{
+		Harness: "claude",
+		Where:   "new",
+		Project: repoPath,
+		Layout:  "no-such-layout",
+	})
+	if !errors.Is(err, task.ErrUnknownLayout) {
+		t.Fatalf("unknown layout err = %v, want ErrUnknownLayout before opening project", err)
 	}
 }

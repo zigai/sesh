@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,4 +109,84 @@ func TestHistoryShowsOnlyTheNewestAttemptsUnlessAskedForAll(t *testing.T) {
 	) {
 		t.Fatalf("--all must show every attempt:\n%s", all)
 	}
+}
+
+func TestHistoryJSONHonorsLimitAllAndFinishedAt(t *testing.T) {
+	t.Parallel()
+
+	repoPath := filepath.Join(t.TempDir(), "repository")
+	for range 3 {
+		snapfixture.CommitOneSession(t, repoPath)
+	}
+
+	limited := renderHistoryJSONForTest(t, repoPath, "--limit", "2")
+	if len(limited.Result.Attempts) != 2 || len(limited.Result.Generations) != 2 {
+		t.Fatalf("limited JSON returned %d attempts / %d generations, want 2/2",
+			len(limited.Result.Attempts), len(limited.Result.Generations))
+	}
+
+	for _, attempt := range limited.Result.Attempts {
+		if attempt.FinishedAt == "" {
+			t.Fatalf("limited attempt %s omitted finishedAt", attempt.ID)
+		}
+	}
+
+	for _, gen := range limited.Result.Generations {
+		if gen.FinishedAt == "" {
+			t.Fatalf("limited generation %s omitted finishedAt", gen.ID)
+		}
+	}
+
+	all := renderHistoryJSONForTest(t, repoPath, "--all")
+	if len(all.Result.Attempts) != 3 || len(all.Result.Generations) != 3 {
+		t.Fatalf("--all JSON returned %d attempts / %d generations, want 3/3",
+			len(all.Result.Attempts), len(all.Result.Generations))
+	}
+}
+
+func renderHistoryJSONForTest(
+	t *testing.T,
+	repoPath string,
+	args ...string,
+) struct {
+	OK     bool              `json:"ok"`
+	Result HistoryResultJSON `json:"result"`
+} {
+	t.Helper()
+
+	repo, err := store.Open(t.Context(), repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = repo.Close() }()
+
+	catalog, err := repo.Inspect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := newSnapshotHistoryCommand()
+	if err := cmd.ParseFlags(append(args, "--json")); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetContext(t.Context())
+
+	entries := loadHistoryEntries(t.Context(), repo, catalog, historyLimit(cmd))
+	if err := renderHistoryJSON(cmd, catalog, entries); err != nil {
+		t.Fatal(err)
+	}
+
+	var out struct {
+		OK     bool              `json:"ok"`
+		Result HistoryResultJSON `json:"result"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+
+	return out
 }

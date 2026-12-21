@@ -173,6 +173,29 @@ func RetireDefinitions(
 	return removed, nil
 }
 
+// RetireDirectoryDefinitions deletes retired sesh-owned units from disk when refreshing a custom
+// directory outside systemd's loaded unit path.
+func RetireDirectoryDefinitions(retired []ArtifactPlan) ([]string, error) {
+	if len(retired) == 0 {
+		return nil, nil
+	}
+
+	var removed []string
+
+	for _, plan := range retired {
+		if err := removeOwnedDefinition(plan.Path); err != nil {
+			return removed, oops.In("setup").
+				Code("setup_definition_failed").
+				With("operation", "retire_directory_definitions", "service", plan.Name).
+				Wrap(err)
+		}
+
+		removed = append(removed, plan.Name)
+	}
+
+	return removed, nil
+}
+
 func UnitStates(ctx context.Context, manager ServiceManager, names []string) ([]UnitState, error) {
 	ctx, cancel := context.WithTimeout(ctx, serviceRefreshTimeout)
 	defer cancel()
@@ -223,14 +246,27 @@ func retireDefinition(
 		}
 	}
 
-	if err := os.Remove(plan.Path); err != nil {
+	return removeOwnedDefinition(plan.Path)
+}
+
+func removeOwnedDefinition(path string) error {
+	existing, err := readDefinition(path)
+	if err != nil {
+		return err
+	}
+
+	if !existing.Exists || !existing.Owned {
+		return ErrPlanMismatch
+	}
+
+	if err := os.Remove(path); err != nil {
 		return oops.In("setup").
 			Code("setup_definition_failed").
 			With("operation", "remove_retired_definition").
 			Wrap(err)
 	}
 
-	return syncDirectory(filepath.Dir(plan.Path))
+	return syncDirectory(filepath.Dir(path))
 }
 
 func restartFailedUnits(

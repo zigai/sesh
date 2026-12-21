@@ -385,3 +385,96 @@ func TestMetadataAndLaunchBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestDeepCombLayoutRoundTrips(t *testing.T) {
+	m := deepCombFixture(40)
+
+	data, err := Encode(m)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+
+	got, err := Decode(data)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+
+	again, err := Encode(got)
+	if err != nil {
+		t.Fatalf("re-Encode: %v", err)
+	}
+
+	if !bytes.Equal(data, again) {
+		t.Fatalf("deep comb layout round-trip drifted:\ngot:  %s\nwant: %s", again, data)
+	}
+}
+
+func deepCombFixture(depth int) Manifest {
+	m := fixture()
+	m.Windows[0].Width = 200
+	m.Windows[0].Height = 100
+	m.Panes = nil
+
+	panes := make([]Pane, 0, depth+1)
+	root := Layout{}
+
+	current := &root
+
+	for level := range depth {
+		leafID := "p" + string(rune('a'+level/26)) + string(rune('a'+level%26))
+		if level == 0 {
+			leafID = "p0"
+		}
+
+		panes = append(panes, Pane{
+			ID:        leafID,
+			Window:    m.Windows[0].ID,
+			Index:     level,
+			Left:      level * 2,
+			Width:     1,
+			Height:    100,
+			Active:    level == 0,
+			Directory: Bytes("/work"),
+			Launch:    Launch{Recovery: "unverified"},
+		})
+
+		leaf := Layout{
+			Width:  1,
+			Height: 100,
+			Left:   level * 2,
+			Top:    0,
+			Pane:   leafID,
+		}
+		right := Layout{
+			Width:  200 - (level+1)*2,
+			Height: 100,
+			Left:   (level + 1) * 2,
+			Top:    0,
+		}
+		current.Width = 200 - level*2
+		current.Height = 100
+		current.Left = level * 2
+		current.Top = 0
+		current.Axis = "x"
+		current.Children = []Layout{leaf, right}
+		current = &current.Children[1]
+	}
+
+	lastID := "plast"
+	panes = append(panes, Pane{
+		ID:        lastID,
+		Window:    m.Windows[0].ID,
+		Index:     depth,
+		Left:      depth * 2,
+		Width:     current.Width,
+		Height:    100,
+		Directory: Bytes("/work"),
+		Launch:    Launch{Recovery: "unverified"},
+	})
+	current.Pane = lastID
+
+	m.Panes = panes
+	m.Windows[0].Layout = root
+
+	return m
+}

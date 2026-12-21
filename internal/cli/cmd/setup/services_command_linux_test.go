@@ -697,3 +697,87 @@ func TestSetupServicesWithTmuxServiceMaskedExistingFallsBackToManagedUnits(t *te
 		t.Fatalf("services = %v, want managed tmux and restore units", names)
 	}
 }
+
+func TestSetupServicesDirRerunSingleSocketAndRetirement(t *testing.T) {
+	isolatedSetupHome(t)
+
+	directory := filepath.Join(t.TempDir(), "units")
+	tmuxPath := createFakeTmuxExecutable(t)
+
+	first := executeJSON(
+		t, "setup", "services",
+		"--with-tmux-service", "--apply",
+		"--dir", directory,
+		"--tmux", tmuxPath,
+		testNoConfigFlag, testJSONFlag,
+	)
+	if !first.Envelope.OK {
+		t.Fatalf("initial managed apply failed: %+v\nstderr: %s", first.Err, first.Stderr)
+	}
+
+	firstResult := clitest.DecodePayload[servicesResultJSON](t, first.Envelope.Result)
+	if !firstResult.Applied || firstResult.Written != 7 {
+		t.Fatalf("first result = %+v, want 7 written definitions", firstResult)
+	}
+
+	wantSocket := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "sesh", "tmux.sock")
+
+	keep := executeJSON(
+		t, "setup", "services",
+		"--with-tmux-service", "--apply",
+		"--dir", directory,
+		"--tmux", tmuxPath,
+		testNoConfigFlag, testJSONFlag,
+	)
+	if !keep.Envelope.OK {
+		t.Fatalf("second managed apply failed: %+v\nstderr: %s", keep.Err, keep.Stderr)
+	}
+
+	autosaveKeep, err := os.ReadFile(filepath.Join(directory, setup.AutosaveServiceName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !targetsSocket(string(autosaveKeep), wantSocket) ||
+		!strings.Contains(string(autosaveKeep), "After="+setup.TmuxServiceName+"\n") ||
+		!strings.Contains(string(autosaveKeep), "PartOf="+setup.TmuxServiceName+"\n") {
+		t.Fatalf(
+			"autosave did not keep single socket and ordering while managed tmux exists:\n%s",
+			autosaveKeep,
+		)
+	}
+
+	second := executeJSON(
+		t, "setup", "services",
+		"--apply",
+		"--dir", directory,
+		"--tmux", tmuxPath,
+		testNoConfigFlag, testJSONFlag,
+	)
+	if !second.Envelope.OK {
+		t.Fatalf(
+			"rerun without --with-tmux-service failed: %+v\nstderr: %s",
+			second.Err,
+			second.Stderr,
+		)
+	}
+
+	for _, retiredName := range []string{setup.TmuxServiceName, setup.RestoreServiceName} {
+		if _, err := os.Stat(filepath.Join(directory, retiredName)); !os.IsNotExist(err) {
+			t.Fatalf("%s stayed in custom directory after retirement: %v", retiredName, err)
+		}
+	}
+
+	autosaveRetired, err := os.ReadFile(filepath.Join(directory, setup.AutosaveServiceName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !targetsSocket(string(autosaveRetired), wantSocket) {
+		t.Fatalf(
+			"autosave drifted away from %q after retiring managed tmux:\n%s",
+			wantSocket,
+			autosaveRetired,
+		)
+	}
+}

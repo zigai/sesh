@@ -342,7 +342,7 @@ func (m *Model) menuEntryLine(entry menuEntry, inner int, labelWidth int, select
 
 	if selected {
 		return lipgloss.NewStyle().
-			Foreground(lipgloss.Color("255")).
+			Foreground(lipgloss.Color(selectedForegroundColor(m.config.Theme.Selected, "255"))).
 			Background(lipgloss.Color(m.config.Theme.Selected)).
 			Bold(true).
 			Render(labelPart + keyPart + padding)

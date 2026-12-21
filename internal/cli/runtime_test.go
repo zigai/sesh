@@ -1344,3 +1344,61 @@ func TestCommandHandlerUsesContextEnrichedAfterConstruction(t *testing.T) {
 		t.Fatalf("unexpected JSON output: %s", stdout.Bytes())
 	}
 }
+
+func TestPickPopupStreamingErrorHonorsOutputMode(t *testing.T) {
+	t.Run("json envelope on failure", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+
+		err := ExecuteApplication(
+			t.Context(),
+			[]string{"--no-config", "pick", "popup", testJSONFlag, "--mode", "bogus"},
+			strings.NewReader(""),
+			&stdout,
+			&stderr,
+		)
+		if err == nil {
+			t.Fatal("expected bogus popup mode to fail")
+		}
+
+		if ExitCode(err) != exitCodeUsage {
+			t.Fatalf("ExitCode = %d, want %d (err=%v)", ExitCode(err), exitCodeUsage, err)
+		}
+
+		if stdout.Len() != 0 {
+			t.Fatalf("stdout = %q, want empty", stdout.String())
+		}
+
+		envelope := singleRuntimeEnvelope(t, stderr.Bytes())
+		if envelope.OK || envelope.Error == nil || envelope.Error.Code != "invalidArgument" {
+			t.Fatalf("unexpected envelope: %+v (%s)", envelope, stderr.String())
+		}
+	})
+
+	t.Run("prose diagnostic without json", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+
+		err := ExecuteApplication(
+			t.Context(),
+			[]string{"--no-config", "pick", "popup", "--mode", "bogus"},
+			strings.NewReader(""),
+			&stdout,
+			&stderr,
+		)
+		if err == nil {
+			t.Fatal("expected bogus popup mode to fail")
+		}
+
+		if ExitCode(err) != exitCodeUsage {
+			t.Fatalf("ExitCode = %d, want %d (err=%v)", ExitCode(err), exitCodeUsage, err)
+		}
+
+		if stdout.Len() != 0 {
+			t.Fatalf("stdout = %q, want empty", stdout.String())
+		}
+
+		if !strings.Contains(stderr.String(), "invalid action parameter value") ||
+			strings.HasPrefix(strings.TrimSpace(stderr.String()), "{") {
+			t.Fatalf("expected prose diagnostic on stderr, got %q", stderr.String())
+		}
+	})
+}

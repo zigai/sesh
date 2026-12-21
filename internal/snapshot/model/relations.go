@@ -60,6 +60,7 @@ func validateLinkCoverage(
 
 func (m Manifest) validateGroups() error {
 	groups, members := make(map[string]bool), make(map[string]string)
+
 	for _, group := range m.Groups {
 		if !validGroup(group) || groups[group.ID] {
 			return ErrInvalid

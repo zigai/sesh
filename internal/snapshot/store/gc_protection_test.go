@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/sys/unix"
+
+	"github.com/zigai/sesh/internal/snapshot/model"
 )
 
 func interruptedSaveFixture(t *testing.T, r *Repository) string {
@@ -55,28 +57,29 @@ func stagedSaveFixture(t *testing.T, r *Repository) string {
 		t.Fatal(err)
 	}
 
-	r.fault = func(phase string) error {
-		if phase == faultStageSynced {
-			return errInjected
-		}
-
-		return nil
-	}
-
 	manifest, artifacts := snapshotFixture()
-	if _, err := r.Commit(
-		t.Context(),
-		attempt.ID,
-		manifest,
-		artifacts,
-	); !errors.Is(
-		err,
-		errInjected,
-	) {
-		t.Fatalf("staged save = %v", err)
+
+	data, err := model.Encode(manifest)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	r.fault = nil
+	staging, err := r.root.Child("staging", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir, err := staging.CreateDir(attempt.ID)
+	if err != nil {
+		_ = staging.Close()
+
+		t.Fatal(err)
+	}
+
+	stageErr := r.writeGeneration(t.Context(), dir, manifest, data, artifacts)
+	if closeErr := errors.Join(stageErr, dir.Close(), staging.Close()); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 
 	return attempt.ID
 }

@@ -445,8 +445,13 @@ func (m *Model) writeSnapshotHistoryRows(
 
 		line := renderSnapshotColumns(columns, m.entries[index], m.now, selected, false)
 		if selected {
+			fg := "255"
+			if config.ContrastForeground(m.config.Theme.Selected) == "#1e1e2e" {
+				fg = "#1e1e2e"
+			}
+
 			line = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("255")).
+				Foreground(lipgloss.Color(fg)).
 				Background(lipgloss.Color(m.config.Theme.Selected)).
 				Bold(true).
 				Render(line)

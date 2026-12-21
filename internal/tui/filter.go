@@ -101,7 +101,7 @@ func (m *Model) filterSessionWithQuery(query string, row session.Session) (sessi
 	}
 
 	row.Agents = matchingAgents
-	row.AgentTotal = len(matchingAgents)
+	recountSessionAgents(&row)
 
 	return row, true
 }

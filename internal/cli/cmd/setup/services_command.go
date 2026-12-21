@@ -388,9 +388,9 @@ func resolveServiceTmuxTarget(
 
 	managedTmux := withTmux && !existingFound
 
-	socketForExisting := ""
-	if withTmux && existingFound {
-		socketForExisting = existingSocket
+	socketForExisting, err := inheritedTmuxSocket(cmd, withTmux, existingFound, existingSocket)
+	if err != nil {
+		return "", false, "", err
 	}
 
 	socketPath, err := resolveSetupServiceSocket(cmd, managedTmux, socketForExisting)
@@ -404,6 +404,53 @@ func resolveServiceTmuxTarget(
 	}
 
 	return socketPath, managedTmux, tmuxServiceUnit, nil
+}
+
+func inheritedTmuxSocket(
+	cmd *cobra.Command,
+	withTmux bool,
+	existingFound bool,
+	existingSocket string,
+) (string, error) {
+	if withTmux && existingFound {
+		return existingSocket, nil
+	}
+
+	if existingFound {
+		return "", nil
+	}
+
+	managedSocket, managedFound, err := detectManagedTmuxService(cmd)
+	if err != nil {
+		return "", err
+	}
+
+	if managedFound {
+		return managedSocket, nil
+	}
+
+	return "", nil
+}
+
+func detectManagedTmuxService(cmd *cobra.Command) (string, bool, error) {
+	if runtime.GOOS != setup.PlatformLinux {
+		return "", false, nil
+	}
+
+	directory, err := resolveSetupServiceDirectory(cmd)
+	if err != nil {
+		return "", false, err
+	}
+
+	existing, found, err := setup.DetectManagedTmuxService([]string{directory}, "")
+	if err != nil {
+		return "", false, clibase.NewExitError(
+			clibase.ExitCodeGeneral,
+			oops.In("cli").With("operation", "detect_managed_tmux_service").Wrap(err),
+		)
+	}
+
+	return existing.SocketPath, found, nil
 }
 
 func detectExistingTmuxService(cmd *cobra.Command) (string, bool, error) {
@@ -652,6 +699,13 @@ func applyServiceChanges(
 		return result, &refreshed, nil
 	}
 
+	if len(retired) > 0 {
+		if _, err := setup.RetireDirectoryDefinitions(retired); err != nil {
+			return setup.ApplyResult{Written: 0, SkippedNames: nil, BlockedNames: nil}, nil,
+				oops.In("cli").With("operation", "retire_directory_services").Wrap(err)
+		}
+	}
+
 	result, err := setup.ApplyDefinitions(definitions, plans, force)
 	if err != nil {
 		return result, nil, oops.In("cli").With("operation", "apply_service_definitions").Wrap(err)
@@ -661,7 +715,7 @@ func applyServiceChanges(
 }
 
 func planServices(
-	cmd *cobra.Command,
+	_ *cobra.Command,
 	definitions []setup.ServiceDefinition,
 	operation string,
 ) ([]setup.ArtifactPlan, []setup.ArtifactPlan, error) {
@@ -670,7 +724,7 @@ func planServices(
 		return nil, nil, oops.In("cli").With("operation", "plan_service_definitions").Wrap(err)
 	}
 
-	if !refreshesServiceManager(cmd, definitions, operation) {
+	if !plansRetiredDefinitions(definitions, operation) {
 		return plans, nil, nil
 	}
 
@@ -682,6 +736,10 @@ func planServices(
 	}
 
 	return plans, retired, nil
+}
+
+func plansRetiredDefinitions(definitions []setup.ServiceDefinition, operation string) bool {
+	return operation == "refresh" && inputsPlatform(definitions) == setup.PlatformLinux
 }
 
 func retiredServiceEntries(retired []setup.ArtifactPlan) []serviceJSON {
@@ -809,7 +867,15 @@ func renderedServiceOutcome(service serviceJSON, payload servicesResultJSON) str
 }
 
 func retiredServiceOutcome(service serviceJSON, payload servicesResultJSON) string {
-	if payload.Manager != nil && slices.Contains(payload.Manager.Removed, service.Name) {
+	if payload.Manager != nil {
+		if slices.Contains(payload.Manager.Removed, service.Name) {
+			return "removed: --with-tmux-service was not given"
+		}
+
+		return "will be removed: --with-tmux-service was not given"
+	}
+
+	if payload.Applied && !payload.applyFailed {
 		return "removed: --with-tmux-service was not given"
 	}
 

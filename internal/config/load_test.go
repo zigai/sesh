@@ -747,3 +747,28 @@ func TestLoadWithInputCustomReader(t *testing.T) {
 		t.Errorf("Theme.Primary = %q, want #abcdef", cfg.Theme.Primary)
 	}
 }
+
+func TestLoadRejectsUnknownSeshEnvironmentOverride(t *testing.T) {
+	t.Setenv("SESH_SETTING_LOG_LEVEL", "warn")
+
+	_, err := config.Load(config.WithoutConfig())
+	if err == nil || !strings.Contains(err.Error(), "SESH_SETTING_LOG_LEVEL") {
+		t.Fatalf("Load() error = %v, want rejection naming SESH_SETTING_LOG_LEVEL", err)
+	}
+}
+
+func TestLoadRejectsAmbiguousProjectOverrideKeys(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	project := filepath.Join(home, "proj")
+	input := "[projects.overrides.\"" + project + "\".merge]\ncheck = [\"a\"]\n" +
+		"[projects.overrides.\"~/proj\".merge]\ncheck = [\"b\"]\n"
+
+	if _, err := config.Load(
+		config.WithExplicitPath("-"),
+		config.WithInput(strings.NewReader(input)),
+	); err == nil {
+		t.Fatal("Load() accepted ambiguous project override keys for the same directory")
+	}
+}

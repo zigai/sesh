@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	prettytable "github.com/jedib0t/go-pretty/v6/table"
 	"github.com/samber/oops"
@@ -47,6 +48,7 @@ type attemptJSON struct {
 	State          string `json:"state"`
 	Reason         string `json:"reason"`
 	ManifestSHA256 string `json:"manifestSha256"`
+	FinishedAt     string `json:"finishedAt"`
 }
 
 type generationJSON struct {
@@ -55,6 +57,7 @@ type generationJSON struct {
 	Complete       bool   `json:"complete"`
 	ManifestSHA256 string `json:"manifestSha256"`
 	Current        bool   `json:"current"`
+	FinishedAt     string `json:"finishedAt"`
 }
 
 type VerifyResultJSON struct {
@@ -294,27 +297,41 @@ func newSnapshotHistoryCommand() *cobra.Command {
 	return cmd
 }
 
-func renderHistoryJSON(cmd *cobra.Command, catalog store.Catalog) error {
-	attempts := make([]attemptJSON, 0, len(catalog.Attempts))
-	for _, a := range catalog.Attempts {
+func renderHistoryJSON(cmd *cobra.Command, catalog store.Catalog, entries []historyEntry) error {
+	genByID := make(map[string]store.Generation, len(catalog.Generations))
+	for _, g := range catalog.Generations {
+		genByID[g.ID] = g
+	}
+
+	attempts := make([]attemptJSON, 0, len(entries))
+	generations := make([]generationJSON, 0, len(entries))
+
+	for _, entry := range entries {
+		finishedAt := ""
+		if !entry.savedAt.IsZero() {
+			finishedAt = entry.savedAt.UTC().Format(time.RFC3339Nano)
+		}
+
+		a := entry.attempt
 		attempts = append(attempts, attemptJSON{
 			ID:             a.ID,
 			Sequence:       a.Sequence,
 			State:          a.State,
 			Reason:         a.Reason,
 			ManifestSHA256: a.ManifestSHA256,
+			FinishedAt:     finishedAt,
 		})
-	}
 
-	generations := make([]generationJSON, 0, len(catalog.Generations))
-	for _, g := range catalog.Generations {
-		generations = append(generations, generationJSON{
-			ID:             g.ID,
-			Sequence:       g.Sequence,
-			Complete:       g.Complete,
-			ManifestSHA256: g.ManifestSHA256,
-			Current:        g.ID == catalog.Current,
-		})
+		if g, ok := genByID[a.ID]; ok {
+			generations = append(generations, generationJSON{
+				ID:             g.ID,
+				Sequence:       g.Sequence,
+				Complete:       g.Complete,
+				ManifestSHA256: g.ManifestSHA256,
+				Current:        g.ID == catalog.Current,
+				FinishedAt:     finishedAt,
+			})
+		}
 	}
 
 	return clibase.WriteJSONResult(cmd, HistoryResultJSON{
@@ -346,7 +363,7 @@ func runSnapshotHistory(cmd *cobra.Command, _ []string) error {
 	}
 
 	var entries []historyEntry
-	if inspectErr == nil && !clibase.JSONOutputEnabled(ctx, cmd) {
+	if inspectErr == nil {
 		entries = loadHistoryEntries(ctx, repo, catalog, historyLimit(cmd))
 	}
 
@@ -360,7 +377,7 @@ func runSnapshotHistory(cmd *cobra.Command, _ []string) error {
 	}
 
 	if clibase.JSONOutputEnabled(ctx, cmd) {
-		return renderHistoryJSON(cmd, catalog)
+		return renderHistoryJSON(cmd, catalog, entries)
 	}
 
 	full, _ := cmd.Flags().GetBool("full")

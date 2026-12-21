@@ -243,6 +243,10 @@ func (r *Repository) collectLocked(
 			Wrap(err)
 	}
 
+	if err := r.sweepStaleStaging(catalog); err != nil {
+		return CollectionResult{}, err
+	}
+
 	names, err := r.generationNames()
 	if err != nil {
 		return CollectionResult{}, err

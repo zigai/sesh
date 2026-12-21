@@ -4,6 +4,7 @@ package store
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -144,5 +145,46 @@ func TestOutOfOrderSaveCompletion(t *testing.T) {
 
 	if _, err := r.Current(t.Context()); err != nil {
 		t.Fatal("late older save poisoned newer complete head", err)
+	}
+}
+
+func TestFailedCommitLeavesNoStagingBehind(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "repository")
+	r := openRepository(t, path)
+
+	attempt, err := r.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.fault = func(phase string) error {
+		if phase == faultStageSynced {
+			return errInjected
+		}
+
+		return nil
+	}
+
+	m, artifacts := snapshotFixture()
+	if _, err := r.Commit(t.Context(), attempt.ID, m, artifacts); !errors.Is(err, errInjected) {
+		t.Fatalf("Commit err = %v, want injected fault", err)
+	}
+
+	r.fault = nil
+
+	entries, err := os.ReadDir(filepath.Join(path, "staging"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(entries) != 0 {
+		t.Fatalf("staging entries after failed Commit = %d, want 0", len(entries))
+	}
+
+	m2, artifacts2 := snapshotFixture()
+	if _, err := r.Commit(t.Context(), attempt.ID, m2, artifacts2); err != nil {
+		t.Fatalf("retry Commit same attempt: %v", err)
 	}
 }

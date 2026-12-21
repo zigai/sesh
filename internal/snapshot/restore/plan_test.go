@@ -1743,3 +1743,21 @@ func TestBuildPlanLeavesInheritedSessionOptionsInherited(t *testing.T) {
 		t.Fatalf("session step options = %+v, want empty", createSession.Options)
 	}
 }
+
+func TestSavableSessionNameIsRestorable(t *testing.T) {
+	m := baseFixture()
+	m.Sessions[0].Name = model.Bytes(`a\b`)
+
+	if _, err := model.Encode(m); err == nil {
+		t.Fatal("expected model.Encode to reject backslash session name")
+	}
+
+	m.Sessions[0].Name = model.Bytes("proj-valid_1")
+	if _, err := model.Encode(m); err != nil {
+		t.Fatalf("Encode valid session name: %v", err)
+	}
+
+	if _, err := BuildPlan(m, []string{"s0"}); err != nil {
+		t.Fatalf("BuildPlan for a savable manifest: %v", err)
+	}
+}

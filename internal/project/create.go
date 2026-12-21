@@ -13,10 +13,14 @@ import (
 	"github.com/zigai/sesh/internal/git"
 )
 
-const projectDirMode = 0o755
+const (
+	projectDirMode      = 0o755
+	maxProjectNameBytes = 255
+)
 
 var (
 	ErrNoRoot      = errors.New("no project root is configured")
+	ErrRootMissing = errors.New("project root directory does not exist")
 	ErrNameInvalid = errors.New("project name must be a plain directory name")
 	ErrExists      = errors.New("project directory already exists")
 )
@@ -81,22 +85,36 @@ func (c Catalog) newDirectory(name string) (string, error) {
 		return "", ErrNoRoot
 	}
 
-	if name == "" || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/\x00") ||
-		containsControl(name) {
+	if name == "" || len(name) > maxProjectNameBytes || strings.HasPrefix(name, ".") ||
+		strings.ContainsAny(name, "/\x00") || containsControl(name) {
 		return "", fmt.Errorf("%w: %q", ErrNameInvalid, name)
+	}
+
+	if _, err := os.Stat(c.roots[0]); errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(c.roots[0], projectDirMode); mkErr != nil {
+			return "", oops.In("project").
+				Code("project_create_failed").
+				With("operation", "create_root", "root", c.roots[0]).
+				Wrap(fmt.Errorf("%w: %s (%s)", ErrRootMissing, c.roots[0], mkErr.Error()))
+		}
 	}
 
 	root, err := filepath.EvalSymlinks(c.roots[0])
 	if err != nil {
 		return "", oops.In("project").
 			Code("project_create_failed").
-			With("operation", "resolve_root").
-			Wrap(err)
+			With("operation", "resolve_root", "root", c.roots[0]).
+			Wrap(fmt.Errorf("%w: %s (%s)", ErrRootMissing, c.roots[0], err.Error()))
 	}
 
 	dir := filepath.Join(root, name)
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(dir); err == nil {
 		return "", fmt.Errorf("%w: %s", ErrExists, name)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", oops.In("project").
+			Code("project_create_failed").
+			With("operation", "inspect_project_directory").
+			Wrap(err)
 	}
 
 	return dir, nil

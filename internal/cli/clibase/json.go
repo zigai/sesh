@@ -33,6 +33,7 @@ import (
 	"github.com/zigai/sesh/internal/snapshot/model"
 	"github.com/zigai/sesh/internal/snapshot/restore"
 	"github.com/zigai/sesh/internal/snapshot/store"
+	"github.com/zigai/sesh/internal/work"
 )
 
 const (
@@ -48,6 +49,11 @@ var (
 			restore.ErrPriorUncertainty,
 			"priorEffectUncertain",
 			"previous attempt left an uncertain effect; explicit reconciliation required",
+		},
+		{
+			work.ErrUncertain,
+			"workStatePublicationUncertain",
+			"work state may have been updated on disk; inspect before retrying",
 		},
 	}
 

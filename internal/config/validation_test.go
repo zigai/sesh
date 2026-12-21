@@ -1750,3 +1750,101 @@ task_layouts = []
 		t.Fatalf("shop layouts = %+v, want the default layouts", got)
 	}
 }
+
+func TestValidateKeyConfigRejectsFixedNavigationAndUnknownKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, mutate := range []func(*config.KeyConfig){
+		func(k *config.KeyConfig) { k.Menu = "ctrl+p" },
+		func(k *config.KeyConfig) { k.Top = "up" },
+		func(k *config.KeyConfig) { k.Help = "enter" },
+		func(k *config.KeyConfig) { k.Help = "banana" },
+		func(k *config.KeyConfig) { k.SessionPrefix = "ctrl+" },
+	} {
+		keys := config.DefaultConfig().Keys
+		mutate(&keys)
+
+		if err := config.ValidateKeyConfig(keys); err == nil {
+			t.Errorf("ValidateKeyConfig accepted invalid key config: %+v", keys)
+		}
+	}
+}
+
+func TestValidateMenuRejectsCollidingMenuItemKeys(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	cfg.Menu.Items = map[string]config.MenuItemConfig{
+		"alpha": {Key: "alt+p", Run: []string{"true"}},
+		"bravo": {Key: "alt+p", Run: []string{"true"}},
+	}
+
+	if err := config.ValidateMenu(cfg); err == nil {
+		t.Fatal("ValidateMenu accepted duplicate global menu item keys")
+	}
+
+	cfg = config.DefaultConfig()
+	cfg.Menu.Items = map[string]config.MenuItemConfig{
+		"alpha": {Key: "alt+p", Run: []string{"true"}},
+	}
+	cfg.Projects.Overrides = map[string]config.ProjectConfig{
+		"shop": {MenuItems: map[string]config.MenuItemConfig{
+			"bravo": {Key: "alt+p", Run: []string{"true"}},
+		}},
+	}
+
+	if err := config.ValidateMenu(cfg); err == nil {
+		t.Fatal("ValidateMenu accepted project override colliding with global menu item key")
+	}
+}
+
+func TestDocumentedSnapshotAndLayoutSettingsMatchSchema(t *testing.T) {
+	t.Parallel()
+
+	content, err := os.ReadFile(filepath.Join("..", "..", "docs", "configuration.md"))
+	if err != nil {
+		t.Fatalf("read configuration.md: %v", err)
+	}
+
+	var (
+		maxCountLine string
+		whenLine     string
+	)
+
+	for line := range strings.SplitSeq(string(content), "\n") {
+		if strings.HasPrefix(line, "- `max_count` ") {
+			maxCountLine = line
+		}
+
+		if strings.HasPrefix(line, "- `when` ") {
+			whenLine = line
+		}
+	}
+
+	if !strings.Contains(maxCountLine, "`0`") || !strings.Contains(maxCountLine, "`5`") {
+		t.Fatalf("max_count doc does not state 0 or at least 5: %q", maxCountLine)
+	}
+
+	for count := 1; count <= 4; count++ {
+		if err := config.ValidateSnapshotConfig(
+			config.SnapshotConfig{MaxCount: count},
+		); err == nil {
+			t.Fatalf("ValidateSnapshotConfig accepted MaxCount=%d", count)
+		}
+	}
+
+	for _, count := range []int{0, 5} {
+		if err := config.ValidateSnapshotConfig(
+			config.SnapshotConfig{MaxCount: count},
+		); err != nil {
+			t.Fatalf("ValidateSnapshotConfig rejected MaxCount=%d: %v", count, err)
+		}
+	}
+
+	harnessList := config.TaskLayoutWhen{}.Harness
+	func([]string) {}(harnessList)
+
+	if !strings.Contains(whenLine, `harness = ["`) {
+		t.Fatalf("tasks.layouts when doc must show harness as a list: %q", whenLine)
+	}
+}

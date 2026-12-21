@@ -2,7 +2,9 @@ package task
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -209,4 +211,58 @@ func repositoryWithManyRemoteBranches(t *testing.T) string {
 
 func refCollides(a string, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func TestListWorktreesHandlesNewlineInPath(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	wt := base + string(filepath.Separator) + "wt\nnewline"
+
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) {
+		t.Helper()
+
+		if _, err := git.Output(t.Context(), root, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+
+	run("init", "-q", "-b", "main", ".")
+	run("config", "user.email", "a@b.c")
+	run("config", "user.name", "t")
+
+	if err := os.WriteFile(filepath.Join(root, "f"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	run("add", "f")
+	run("commit", "-qm", "init")
+	run("worktree", "add", "-q", wt, "-b", "feat")
+
+	trees, err := listWorktrees(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	found := false
+
+	for _, tree := range trees {
+		if tree.branch == "feat" {
+			found = true
+
+			if tree.directory != wt || tree.prunable {
+				t.Fatalf("feat worktree = %q prunable=%v, want %q prunable=false",
+					tree.directory, tree.prunable, wt)
+			}
+		}
+	}
+
+	if !found {
+		t.Fatalf("missing feat worktree in %+v", trees)
+	}
 }

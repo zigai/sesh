@@ -2,6 +2,7 @@ package clibase_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -72,15 +73,17 @@ func TestDefaultTmuxSocketIgnoresRelativeTmuxTmpdir(t *testing.T) {
 }
 
 func TestWorkspaceAgentStoreRouting(t *testing.T) {
+	configuredPath := filepath.Join(t.TempDir(), "base.json")
+
 	cfg := config.DefaultConfig()
-	cfg.AgentStatus.StorePath = "base.json"
+	cfg.AgentStatus.StorePath = configuredPath
 
 	for _, test := range []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"config", nil, "base.json"},
+		{"config", nil, configuredPath},
 		{"explicit flag", []string{"--agent-state", "explicit.json"}, "explicit.json"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -101,6 +104,16 @@ func TestWorkspaceAgentStoreRouting(t *testing.T) {
 				t.Fatalf("agent store = %q, want %q", workspace.AgentStore, want)
 			}
 		})
+	}
+
+	invalidCfg := config.DefaultConfig()
+	invalidCfg.AgentStatus.StorePath = "base.json"
+
+	if _, err := app.Resolve(
+		invalidCfg,
+		clibase.CommandLocations(endpointCommand(t)),
+	); !errors.Is(err, config.ErrPathInvalid) {
+		t.Fatalf("relative configured agent store error = %v, want ErrPathInvalid", err)
 	}
 
 	workspace, err := app.Resolve(

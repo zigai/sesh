@@ -27,6 +27,7 @@ const (
 var (
 	ErrSaveLockBusy      = errors.New("autosave lock is held by another process")
 	ErrSaveLockPathEmpty = errors.New("autosave lock path is empty")
+	ErrRuntimeDirInvalid = errors.New("runtime directory must be clean and absolute")
 )
 
 type SaveLockMode int
@@ -45,12 +46,28 @@ func (l *SaveLock) Release() error {
 }
 
 func SaveLockPath() string {
-	runtimeDir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR"))
-	if runtimeDir == "" {
-		runtimeDir = filepath.Join(os.TempDir(), "sesh-"+currentUserIDForPath())
+	dir, err := ResolveRuntimeDir(os.Getenv("XDG_RUNTIME_DIR"))
+	if err != nil {
+		return ""
 	}
 
-	return filepath.Join(runtimeDir, "sesh", SaveLockName)
+	return filepath.Join(dir, SaveLockName)
+}
+
+func ResolveRuntimeDir(runtimeDir string) (string, error) {
+	runtimeDir = strings.TrimSpace(runtimeDir)
+	if runtimeDir == "" {
+		runtimeDir = filepath.Clean(filepath.Join(os.TempDir(), "sesh-"+currentUserIDForPath()))
+	}
+
+	if !filepath.IsAbs(runtimeDir) || filepath.Clean(runtimeDir) != runtimeDir {
+		return "", oops.In("automation").
+			Code("runtime_dir_invalid").
+			With("operation", "resolve_runtime_dir", "dir", runtimeDir).
+			Wrapf(ErrRuntimeDirInvalid, "runtime directory %q must be clean and absolute", runtimeDir)
+	}
+
+	return filepath.Join(runtimeDir, "sesh"), nil
 }
 
 func AcquireSaveLock(ctx context.Context, path string, mode SaveLockMode) (*SaveLock, bool, error) {

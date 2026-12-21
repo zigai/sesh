@@ -166,17 +166,28 @@ func TestGetLogFileUsesStateHomeByDefault(t *testing.T) {
 }
 
 func TestGetLogFilePreservesExplicitPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
 	tests := []struct {
-		name string
-		path string
+		name    string
+		path    string
+		want    string
+		wantErr bool
 	}{
 		{
 			name: "absolute",
 			path: filepath.Join(t.TempDir(), "logs", "custom.jsonl"),
 		},
 		{
-			name: "relative",
-			path: "var/../logs/custom.jsonl",
+			name: "tilde",
+			path: "~/logs/custom.jsonl",
+			want: filepath.Join(home, "logs", "custom.jsonl"),
+		},
+		{
+			name:    "relative",
+			path:    "var/../logs/custom.jsonl",
+			wantErr: true,
 		},
 	}
 
@@ -186,12 +197,25 @@ func TestGetLogFilePreservesExplicitPath(t *testing.T) {
 			cfg.Paths.LogFile = tt.path
 
 			got, err := config.GetLogFile(cfg)
+			if tt.wantErr {
+				if !errors.Is(err, config.ErrPathInvalid) {
+					t.Fatalf("GetLogFile(%q) error = %v, want ErrPathInvalid", tt.path, err)
+				}
+
+				return
+			}
+
 			if err != nil {
 				t.Fatalf("GetLogFile() error = %v", err)
 			}
 
-			if got != tt.path {
-				t.Fatalf("GetLogFile() = %q, want exact configured path %q", got, tt.path)
+			want := tt.want
+			if want == "" {
+				want = tt.path
+			}
+
+			if got != want {
+				t.Fatalf("GetLogFile() = %q, want %q", got, want)
 			}
 		})
 	}

@@ -29,6 +29,8 @@ const (
 
 	popupOptionPrefix = "@sesh_popup_"
 	popupDefaultMode  = "default"
+	asciiControlLimit = 0x20
+	asciiDEL          = 0x7f
 )
 
 var (
@@ -296,17 +298,27 @@ func paramWords(params []action.Param, values action.Values) []string {
 
 func purpose(descriptor action.Descriptor, values action.Values) string {
 	if len(values) == 0 {
-		return descriptor.Summary
+		return sanitizePurposeText(descriptor.Summary)
 	}
 
 	names := slices.Sorted(maps.Keys(values))
 	settings := make([]string, 0, len(names))
 
 	for _, name := range names {
-		settings = append(settings, name+"="+strings.Join(values[name], ","))
+		settings = append(settings, name+"="+sanitizePurposeText(strings.Join(values[name], ",")))
 	}
 
-	return descriptor.Summary + " (" + strings.Join(settings, ", ") + ")"
+	return sanitizePurposeText(descriptor.Summary) + " (" + strings.Join(settings, ", ") + ")"
+}
+
+func sanitizePurposeText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < asciiControlLimit || r == asciiDEL {
+			return ' '
+		}
+
+		return r
+	}, s)
 }
 
 func quote(argument string) string {

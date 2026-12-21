@@ -122,12 +122,22 @@ func TestJSONSnapshotWorkflowSuccessContracts(t *testing.T) {
 		t,
 		pruned,
 		map[string]any{
-			"budgetUnmet":    false,
-			"protectedBytes": float64(0),
-			"retained":       []any{generation},
+			"budgetUnmet": false,
+			"retained":    []any{generation},
 		},
 	)
 	assertJSONContractFields(t, pruned, map[string]any{"removed": nil})
+
+	protectedBytes := contractJSONValue[float64](t, pruned, "protectedBytes")
+	if protectedBytes <= 0 {
+		t.Fatalf("prune retained generation protectedBytes = %v, want > 0", protectedBytes)
+	}
+
+	retainedBytes := contractJSONValue[float64](t, pruned, "retainedBytes")
+	if retainedBytes <= 0 {
+		t.Fatalf("prune retained generation retainedBytes = %v, want > 0", retainedBytes)
+	}
+
 	collected := runJSONContract(
 		t,
 		"snapshot.gc",

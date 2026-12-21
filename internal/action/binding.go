@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/samber/oops"
 
@@ -74,9 +75,18 @@ func Bindings(cfg *config.Config) ([]Binding, error) {
 		}
 	}
 
-	bindings = append(bindings, taskActionBindings(cfg, bindings)...)
+	taskBindings, err := taskActionBindings(cfg, bindings)
+	if err != nil {
+		return nil, err
+	}
+
+	bindings = append(bindings, taskBindings...)
 
 	if err := checkPickerKeys(cfg.Keys, bindings); err != nil {
+		return nil, err
+	}
+
+	if err := checkProjectMenuKeys(cfg, bindings); err != nil {
 		return nil, err
 	}
 
@@ -135,21 +145,40 @@ func defaultBindings() []Binding {
 	}
 }
 
-func taskActionBindings(cfg *config.Config, existing []Binding) []Binding {
-	keys := make(map[string]string)
+func taskActionBindings(cfg *config.Config, existing []Binding) ([]Binding, error) {
+	keys := make(map[string]string, len(cfg.Menu.Items))
 
-	for name, configured := range cfg.Menu.Items {
-		if configured.Key != "" {
-			keys[config.PickerKeyName(configured.Key)] = name
+	for _, name := range slices.Sorted(maps.Keys(cfg.Menu.Items)) {
+		configured := cfg.Menu.Items[name]
+		if configured.Key == "" {
+			continue
 		}
-	}
 
-	for _, project := range cfg.Projects.Overrides {
-		for name, configured := range project.MenuItems {
-			if configured.Key != "" {
-				keys[config.PickerKeyName(configured.Key)] = name
-			}
+		if !config.ValidPickerKey(configured.Key) {
+			return nil, bindingInvalidError(
+				fmt.Errorf(
+					"%w: menu item %s has unknown picker key %q",
+					ErrInvalidBinding,
+					name,
+					configured.Key,
+				),
+			)
 		}
+
+		key := config.PickerKeyName(configured.Key)
+		if first, exists := keys[key]; exists {
+			return nil, bindingInvalidError(
+				fmt.Errorf(
+					"%w: %s is bound to both %s and %s",
+					ErrDuplicateBinding,
+					key,
+					first,
+					name,
+				),
+			)
+		}
+
+		keys[key] = name
 	}
 
 	bindings := make([]Binding, 0, len(keys))
@@ -162,12 +191,107 @@ func taskActionBindings(cfg *config.Config, existing []Binding) []Binding {
 			Table:  "",
 			Values: Values{"action": {keys[key]}},
 		}
-		if !slices.ContainsFunc(existing, binding.sameKey) {
-			bindings = append(bindings, binding)
+		if slices.ContainsFunc(existing, binding.sameKey) {
+			return nil, bindingInvalidError(
+				fmt.Errorf("%w: menu item %s reuses %s", ErrDuplicateBinding, keys[key], key),
+			)
+		}
+
+		bindings = append(bindings, binding)
+	}
+
+	return bindings, nil
+}
+
+func checkProjectMenuKeys(cfg *config.Config, globalBindings []Binding) error {
+	nonMenuBindings := make([]Binding, 0, len(globalBindings))
+	for _, b := range globalBindings {
+		if b.In == SurfacePicker && b.Action != TaskRun.ID {
+			nonMenuBindings = append(nonMenuBindings, b)
 		}
 	}
 
-	return bindings
+	for _, project := range slices.Sorted(maps.Keys(cfg.Projects.Overrides)) {
+		if err := checkOneProjectMenuKeys(
+			cfg.Keys,
+			nonMenuBindings,
+			project,
+			cfg.MenuItemsForOverride(cfg.Projects.Overrides[project]),
+		); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkOneProjectMenuKeys(
+	keys config.KeyConfig,
+	nonMenuBindings []Binding,
+	project string,
+	items map[string]config.MenuItemConfig,
+) error {
+	seen := make(map[string]string, len(items))
+	projectBindings := make([]Binding, 0, len(items))
+
+	for _, name := range slices.Sorted(maps.Keys(items)) {
+		configured := items[name]
+		if configured.Key == "" {
+			continue
+		}
+
+		if !config.ValidPickerKey(configured.Key) {
+			return bindingInvalidError(
+				fmt.Errorf(
+					"%w: menu item %s in %s has unknown picker key %q",
+					ErrInvalidBinding,
+					name,
+					project,
+					configured.Key,
+				),
+			)
+		}
+
+		key := config.PickerKeyName(configured.Key)
+		if first, exists := seen[key]; exists {
+			return bindingInvalidError(
+				fmt.Errorf(
+					"%w: %s is bound to both %s and %s in %s",
+					ErrDuplicateBinding,
+					key,
+					first,
+					name,
+					project,
+				),
+			)
+		}
+
+		seen[key] = name
+		candidate := Binding{
+			Key:    key,
+			Action: TaskRun.ID,
+			In:     SurfacePicker,
+			Table:  "",
+			Values: Values{"action": {name}},
+		}
+
+		if slices.ContainsFunc(nonMenuBindings, candidate.sameKey) {
+			return bindingInvalidError(
+				fmt.Errorf("%w: menu item %s reuses %s", ErrDuplicateBinding, name, key),
+			)
+		}
+
+		projectBindings = append(projectBindings, candidate)
+	}
+
+	return checkPickerKeys(keys, projectBindings)
+}
+
+func bindingInvalidError(err error) error {
+	return oops.In("action").
+		Code("config_invalid").
+		With("operation", "resolve_bindings").
+		Wrap(err)
 }
 
 func (binding Binding) sameKey(other Binding) bool {
@@ -183,25 +307,8 @@ func configuredBinding(bind config.KeyBindConfig) (Binding, error) {
 		Values: Values{},
 	}
 
-	switch binding.In {
-	case SurfacePicker:
-		binding.Key = config.PickerKeyName(bind.Key)
-
-		if binding.Table != "" {
-			return binding, fmt.Errorf("%w: picker bindings have no key table", ErrInvalidBinding)
-		}
-	case SurfaceTmux:
-		binding.Key = config.TmuxKeyName(bind.Key)
-
-		if binding.Table == "" {
-			binding.Table = DefaultTmuxTable
-		}
-	default:
-		return binding, fmt.Errorf("%w: in must be picker or tmux", ErrInvalidBinding)
-	}
-
-	if binding.Key == "" {
-		return binding, fmt.Errorf("%w: key is required", ErrInvalidBinding)
+	if err := resolveConfiguredKey(&binding, bind.Key); err != nil {
+		return binding, err
 	}
 
 	if binding.Action == "" {
@@ -225,6 +332,35 @@ func configuredBinding(bind config.KeyBindConfig) (Binding, error) {
 	binding.Values = values
 
 	return binding, checkBindable(entry.Describe(), binding)
+}
+
+func resolveConfiguredKey(binding *Binding, rawKey string) error {
+	switch binding.In {
+	case SurfacePicker:
+		if strings.TrimSpace(rawKey) != "" && !config.ValidPickerKey(rawKey) {
+			return fmt.Errorf("%w: unknown picker key %q", ErrInvalidBinding, rawKey)
+		}
+
+		binding.Key = config.PickerKeyName(rawKey)
+
+		if binding.Table != "" {
+			return fmt.Errorf("%w: picker bindings have no key table", ErrInvalidBinding)
+		}
+	case SurfaceTmux:
+		binding.Key = config.TmuxKeyName(rawKey)
+
+		if binding.Table == "" {
+			binding.Table = DefaultTmuxTable
+		}
+	default:
+		return fmt.Errorf("%w: in must be picker or tmux", ErrInvalidBinding)
+	}
+
+	if binding.Key == "" {
+		return fmt.Errorf("%w: key is required", ErrInvalidBinding)
+	}
+
+	return nil
 }
 
 func checkBindable(descriptor Descriptor, binding Binding) error {

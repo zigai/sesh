@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zigai/sesh/internal/automation"
 	"github.com/zigai/sesh/internal/privatefs"
 	"github.com/zigai/sesh/internal/testsupport/testenv"
 )
@@ -469,5 +470,32 @@ func TestValidateRuntimeStatusRejectsNonUnknownServerManagement(t *testing.T) {
 				err,
 			)
 		}
+	}
+}
+
+func TestRuntimeStatusPathSharesFallbackDirWithSaveLock(t *testing.T) {
+	tmpDir := testenv.ShortTempDir(t)
+	t.Setenv("TMPDIR", tmpDir)
+	t.Setenv("XDG_RUNTIME_DIR", "")
+
+	path, err := RuntimeStatusPath("", "/tmp/tmux.sock")
+	if err != nil {
+		t.Fatalf("RuntimeStatusPath fallback failed: %v", err)
+	}
+
+	lockPath := automation.SaveLockPath()
+	if filepath.Dir(path) != filepath.Dir(lockPath) {
+		t.Fatalf(
+			"RuntimeStatusPath dir %q != SaveLockPath dir %q",
+			filepath.Dir(path),
+			filepath.Dir(lockPath),
+		)
+	}
+
+	longTmp := filepath.Join(tmpDir, strings.Repeat("a", linuxUnixPathMaximum))
+	t.Setenv("TMPDIR", longTmp)
+
+	if _, err := RuntimeStatusPath("", "/tmp/tmux.sock"); !errors.Is(err, ErrRuntimeStatusPath) {
+		t.Fatalf("expected ErrRuntimeStatusPath on overlong TMPDIR fallback, got %v", err)
 	}
 }

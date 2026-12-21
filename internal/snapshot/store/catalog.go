@@ -385,11 +385,6 @@ func newID() string {
 	return hex.EncodeToString(value)
 }
 
-func validID(id string) bool { return len(id) == idBytes*2 && model.ValidID(id) && validHex(id) }
-
-func validHex(value string) bool {
-	decoded, err := hex.DecodeString(value)
-	return err == nil && hex.EncodeToString(decoded) == value
-}
+func validID(id string) bool { return ValidOperationID(id) }
 
 func validDigest(value string) bool { return len(value) == 64 && validHex(value) }

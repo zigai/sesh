@@ -423,12 +423,22 @@ func (c *daemonCache) subscribeAgents() (<-chan agentWatchEvent, func()) {
 	c.agentSubMu.Unlock()
 
 	c.agentsMu.RLock()
+	loaded := c.agentsLoaded
+	rev := c.liveRev
 
-	if c.agentsLoaded {
-		ch <- agentWatchEvent{revision: c.liveRev, observed: slices.Clone(c.liveAgents)}
+	var observed []agents.AgentSession
+	if loaded {
+		observed = slices.Clone(c.liveAgents)
 	}
 
 	c.agentsMu.RUnlock()
+
+	if loaded {
+		select {
+		case ch <- agentWatchEvent{revision: rev, observed: observed}:
+		default:
+		}
+	}
 
 	unsubscribe := func() {
 		c.agentSubMu.Lock()

@@ -415,7 +415,7 @@ func (s HistoryStore) loadStateFromDir(dir *privatefs.Dir, fileName string) (*St
 			return defaultState(), nil
 		}
 
-		if errors.Is(err, privatefs.ErrUnsafe) {
+		if errors.Is(err, privatefs.ErrLimit) {
 			return nil, errors.Join(ErrHistoryOversized, err)
 		}
 
@@ -912,26 +912,9 @@ func (s *State) RenameSession(oldIdent HistoryIdentity, newIdent HistoryIdentity
 		return
 	}
 
-	for index := range s.SwitchHistory {
-		entry := &s.SwitchHistory[index]
-		if entry.Session == oldIdent {
-			entry.Session = newIdent
-		}
-	}
-
-	for index := range s.RemoteSwitchHistory {
-		entry := &s.RemoteSwitchHistory[index]
-		if entry.Session == oldIdent {
-			entry.Session = newIdent
-		}
-	}
-
-	for index := range s.AgentViewHistory {
-		entry := &s.AgentViewHistory[index]
-		if entry.Session == oldIdent {
-			entry.Session = newIdent
-		}
-	}
+	s.renameSwitchHistory(oldIdent, newIdent)
+	s.renameRemoteSwitchHistory(oldIdent, newIdent)
+	s.renameAgentViewHistory(oldIdent, newIdent)
 
 	oldShortcut, newShortcut := oldIdent.ShortcutIdentity(), newIdent.ShortcutIdentity()
 	s.SessionKeys = slices.DeleteFunc(s.SessionKeys, func(entry KeyAssignment) bool {
@@ -1120,6 +1103,84 @@ func (s *State) PopupHeight(mode string) int {
 	}
 
 	return 0
+}
+
+func (s *State) renameSwitchHistory(oldIdent HistoryIdentity, newIdent HistoryIdentity) {
+	kept := make([]SwitchHistoryEntry, 0, len(s.SwitchHistory))
+	positions := make(map[HistoryIdentity]int, len(s.SwitchHistory))
+
+	for _, entry := range s.SwitchHistory {
+		if entry.Session == oldIdent {
+			entry.Session = newIdent
+		}
+
+		if idx, exists := positions[entry.Session]; exists {
+			if entry.LastSwitchUnix > kept[idx].LastSwitchUnix {
+				kept[idx].LastSwitchUnix = entry.LastSwitchUnix
+			}
+
+			continue
+		}
+
+		positions[entry.Session] = len(kept)
+		kept = append(kept, entry)
+	}
+
+	s.SwitchHistory = kept
+}
+
+func (s *State) renameRemoteSwitchHistory(oldIdent HistoryIdentity, newIdent HistoryIdentity) {
+	kept := make([]RemoteSwitchHistoryEntry, 0, len(s.RemoteSwitchHistory))
+	positions := make(map[HistoryIdentity]int, len(s.RemoteSwitchHistory))
+
+	for _, entry := range s.RemoteSwitchHistory {
+		if entry.Session == oldIdent {
+			entry.Session = newIdent
+		}
+
+		if idx, exists := positions[entry.Session]; exists {
+			if entry.LastSwitchUnix > kept[idx].LastSwitchUnix {
+				kept[idx].LastSwitchUnix = entry.LastSwitchUnix
+			}
+
+			continue
+		}
+
+		positions[entry.Session] = len(kept)
+		kept = append(kept, entry)
+	}
+
+	s.RemoteSwitchHistory = kept
+}
+
+func (s *State) renameAgentViewHistory(oldIdent HistoryIdentity, newIdent HistoryIdentity) {
+	type agentKey struct {
+		session HistoryIdentity
+		paneID  string
+	}
+
+	kept := make([]AgentViewHistoryEntry, 0, len(s.AgentViewHistory))
+	positions := make(map[agentKey]int, len(s.AgentViewHistory))
+
+	for _, entry := range s.AgentViewHistory {
+		if entry.Session == oldIdent {
+			entry.Session = newIdent
+		}
+
+		key := agentKey{session: entry.Session, paneID: entry.PaneID}
+		if idx, exists := positions[key]; exists {
+			if entry.ViewedAtUnixNano > kept[idx].ViewedAtUnixNano {
+				kept[idx].ViewedAtUnixNano = entry.ViewedAtUnixNano
+			}
+
+			continue
+		}
+
+		positions[key] = len(kept)
+		kept = append(kept, entry)
+	}
+
+	s.AgentViewHistory = kept
 }
 
 func validateSessionKeys(entries []KeyAssignment) error {

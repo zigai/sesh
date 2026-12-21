@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/zigai/sesh/internal/action"
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/session"
+	"github.com/zigai/sesh/internal/task"
 )
 
 func TestMenuKeyOpensBesideTheSelectedRow(t *testing.T) {
@@ -215,5 +217,85 @@ func TestTypingNumberInPopupSearches(t *testing.T) {
 	m, ok := updated.(*Model)
 	if !ok || m.textInput.Value() != "2" {
 		t.Fatalf("search input = %q after pressing '2', want '2'", m.textInput.Value())
+	}
+}
+
+func TestProjectMenuKeysDispatchAndViewForSelectedProjectOnly(t *testing.T) {
+	apiRec := inboxTestRecord("task-api", task.StateActive)
+	apiRec.Project = "/work/api"
+
+	otherRec := inboxTestRecord("task-other", task.StateActive)
+	otherRec.Project = "/work/other"
+
+	model := newInboxTestModel(t, []task.Live{
+		inboxTestLive(apiRec, "%1"),
+		inboxTestLive(otherRec, "%2"),
+	}, nil)
+	model.config.Projects.Overrides = map[string]config.ProjectConfig{
+		"api": {
+			MenuItems: map[string]config.MenuItemConfig{
+				"deploy": {Key: "alt+d", Run: []string{"true"}},
+			},
+		},
+	}
+
+	var invoked []action.Invocation
+
+	dependenciesForTest(model).RunAction = func(
+		_ context.Context,
+		inv action.Invocation,
+	) (any, error) {
+		invoked = append(invoked, inv)
+
+		return action.StartedTaskAction{ID: "task-api", Action: "deploy"}, nil
+	}
+
+	selectInboxRow(t, model, "task-api")
+
+	actions := model.viewActions(model.actionKeys())
+	hasDeploy := false
+
+	for _, bound := range actions {
+		if bound.binding.Action == action.TaskRun.ID &&
+			bound.binding.Values.String("action") == "deploy" {
+			hasDeploy = true
+		}
+	}
+
+	if !hasDeploy {
+		t.Fatal("viewActions missing project override menu item for matching project")
+	}
+
+	handler := model.handleActionKeys(keyAlt("d"))
+	if handler == nil {
+		t.Fatal("handleActionKeys(alt+d) returned nil for matching project")
+	}
+
+	_, cmd := handler()
+	if cmd == nil {
+		t.Fatal("project menu action handler returned nil command")
+	}
+
+	cmd()
+
+	if len(invoked) != 1 || invoked[0].Action != action.TaskRun.ID {
+		t.Fatalf("dispatched actions = %+v, want single task.run", invoked)
+	}
+
+	if runInput, ok := invoked[0].Input.(action.RunTaskAction); !ok || runInput.Action != "deploy" {
+		t.Fatalf("dispatched input = %#v, want RunTaskAction{Action: deploy}", invoked[0].Input)
+	}
+
+	selectInboxRow(t, model, "task-other")
+
+	for _, bound := range model.viewActions(model.actionKeys()) {
+		if bound.binding.Action == action.TaskRun.ID &&
+			bound.binding.Values.String("action") == "deploy" {
+			t.Fatal("project override menu item leaked to non-matching project viewActions")
+		}
+	}
+
+	if handler := model.handleProjectMenuKey("alt+d", model.selectedMenuItems()); handler != nil {
+		t.Fatal("project override menu key matched on non-matching project")
 	}
 }

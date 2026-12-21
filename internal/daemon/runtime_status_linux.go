@@ -20,6 +20,7 @@ import (
 	"github.com/samber/oops"
 	"golang.org/x/sys/unix"
 
+	"github.com/zigai/sesh/internal/automation"
 	processintegration "github.com/zigai/sesh/internal/integration/process"
 	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/privatefs"
@@ -103,22 +104,35 @@ type runtimeIdentity struct {
 }
 
 func RuntimeStatusPath(runtimeDir string, endpoint string) (string, error) {
-	if !filepath.IsAbs(runtimeDir) || filepath.Clean(runtimeDir) != runtimeDir ||
-		!filepath.IsAbs(endpoint) || filepath.Clean(endpoint) != endpoint {
+	if !filepath.IsAbs(endpoint) || filepath.Clean(endpoint) != endpoint {
 		return "", oops.In("daemon").
 			Code("runtime_status_failed").
 			With("operation", "runtime_status_path").
-			Wrap(ErrRuntimeStatusPath)
+			Wrapf(ErrRuntimeStatusPath, "tmux socket path %q must be clean and absolute", endpoint)
+	}
+
+	dir, err := automation.ResolveRuntimeDir(runtimeDir)
+	if err != nil {
+		return "", oops.In("daemon").
+			Code("runtime_status_failed").
+			With("operation", "runtime_status_path").
+			Wrapf(ErrRuntimeStatusPath, "%s", err.Error())
 	}
 
 	name := "daemon-" + runtimeEndpointID(endpoint) + ".sock"
+	path := filepath.Join(dir, name)
 
-	path := filepath.Join(runtimeDir, "sesh", name)
 	if len(path) > linuxUnixPathMaximum {
 		return "", oops.In("daemon").
 			Code("runtime_status_failed").
 			With("operation", "runtime_status_path").
-			Wrap(ErrRuntimeStatusPath)
+			Wrapf(
+				ErrRuntimeStatusPath,
+				"runtime socket path %q (%d bytes) exceeds %d-byte limit",
+				path,
+				len(path),
+				linuxUnixPathMaximum,
+			)
 	}
 
 	return path, nil

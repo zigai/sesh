@@ -736,3 +736,61 @@ func FuzzCompile(f *testing.F) {
 		}
 	})
 }
+
+func TestRightMarkerOnlyFormatIsRejected(t *testing.T) {
+	t.Parallel()
+
+	if _, err := Compile(FormatKindSession, "{right}"); !errors.Is(err, ErrEmptyFormat) {
+		t.Fatalf("Compile({right}) error = %v, want ErrEmptyFormat", err)
+	}
+}
+
+func TestGroupKeepsLiteralTextAroundFields(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		source string
+		values testResolver
+		want   string
+	}{
+		{
+			source: "{session_name}[ {agent_count} agents]",
+			values: testResolver{"session_name": "work", "agent_count": "3"},
+			want:   "work[ 3 agents]",
+		},
+		{
+			source: "{session_name}[{agent_count} active]",
+			values: testResolver{"session_name": "work", "agent_count": "3"},
+			want:   "work[3 active]",
+		},
+		{
+			source: "{session_name}[({agent_count})]",
+			values: testResolver{"session_name": "work", "agent_count": "3"},
+			want:   "work[(3)]",
+		},
+		{
+			source: "{session_name}[ {agent_count} agents]",
+			values: testResolver{"session_name": "work"},
+			want:   "work",
+		},
+		{
+			source: "{session_name}[{source}/{connection}]",
+			values: testResolver{"session_name": "work", "connection": "ssh"},
+			want:   "work[ssh]",
+		},
+	} {
+		tmpl, err := Compile(FormatKindSession, tc.source)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", tc.source, err)
+		}
+
+		var out strings.Builder
+		for _, part := range tmpl.Render(tc.values).Left {
+			out.WriteString(part.Render())
+		}
+
+		if got := out.String(); got != tc.want {
+			t.Errorf("%q -> %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}

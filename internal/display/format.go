@@ -409,19 +409,8 @@ func parse(source string, allowed map[string]struct{}) (Template, error) {
 		}
 
 		if item.field == rightField {
-			if item.fallback != "" || len(item.pipes) != 0 || item.role != "" || (fieldSpec{
-				alignment: item.alignment, width: item.width, maxWidth: item.maxWidth, hasMaxWidth: item.hasMaxWidth,
-			}) != (fieldSpec{
-				alignment:   AlignmentNone,
-				width:       0,
-				maxWidth:    0,
-				hasMaxWidth: false,
-			}) {
-				return Template{left: nil, right: nil}, ErrRightFieldSpec
-			}
-
-			if rightSeen {
-				return Template{left: nil, right: nil}, ErrMultipleRight
+			if err := validateRightFieldToken(item, rightSeen); err != nil {
+				return Template{left: nil, right: nil}, err
 			}
 
 			rightSeen = true
@@ -436,7 +425,36 @@ func parse(source string, allowed map[string]struct{}) (Template, error) {
 	template.left = assignGroups(template.left, "left")
 	template.right = assignGroups(template.right, "right")
 
+	if template.Empty() {
+		return Template{left: nil, right: nil}, ErrEmptyFormat
+	}
+
 	return template, nil
+}
+
+func validateRightFieldToken(item token, rightSeen bool) error {
+	spec := fieldSpec{
+		alignment:   item.alignment,
+		width:       item.width,
+		maxWidth:    item.maxWidth,
+		hasMaxWidth: item.hasMaxWidth,
+	}
+	emptySpec := fieldSpec{
+		alignment:   AlignmentNone,
+		width:       0,
+		maxWidth:    0,
+		hasMaxWidth: false,
+	}
+
+	if item.fallback != "" || len(item.pipes) != 0 || item.role != "" || spec != emptySpec {
+		return ErrRightFieldSpec
+	}
+
+	if rightSeen {
+		return ErrMultipleRight
+	}
+
+	return nil
 }
 
 func parseExtendedExpression(expression string, allowed map[string]struct{}) (token, error) {
@@ -907,19 +925,28 @@ func splitGroupLiterals(tokens []token) []token {
 }
 
 func markGroupRange(tokens []token, open int, closeIndex int, side string) {
-	hasField := false
+	firstField, lastField := -1, -1
+
 	for i := open + 1; i < closeIndex; i++ {
-		hasField = hasField || tokens[i].field != ""
+		if tokens[i].field != "" && tokens[i].group == "" {
+			if firstField < 0 {
+				firstField = i
+			}
+
+			lastField = i
+		}
 	}
 
-	if !hasField {
+	if firstField < 0 {
 		return
 	}
 
 	group := side + strconv.Itoa(open)
 	for i := open; i <= closeIndex; i++ {
-		tokens[i].group = group
-		tokens[i].separator = i > open && i < closeIndex && tokens[i].field == ""
+		if tokens[i].group == "" {
+			tokens[i].group = group
+			tokens[i].separator = tokens[i].field == "" && i > firstField && i < lastField
+		}
 	}
 }
 

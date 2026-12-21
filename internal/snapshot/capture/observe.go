@@ -152,9 +152,9 @@ func observeOnce(
 		return Observation{}, err
 	}
 
-	selected = resolveSelection(before, selected)
+	selected, skipUnsupported := resolveSelection(ctx, before, selected)
 
-	m, floating, err := tiledGraph(before, selected)
+	m, floating, err := tiledGraphSelected(before, selected, skipUnsupported)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -166,7 +166,14 @@ func observeOnce(
 		skippedEnvironment:   nil,
 	}
 	if err := result.collect(ctx, server, before); err != nil {
-		return Observation{}, changedDuringCollect(ctx, server, before, selected, err)
+		return Observation{}, changedDuringCollectSelected(
+			ctx,
+			server,
+			before,
+			selected,
+			skipUnsupported,
+			err,
+		)
 	}
 
 	var paneProcesses map[string]paneProcessRecord
@@ -190,11 +197,12 @@ func observeOnce(
 		beforeCompareGraphHook()
 	}
 
-	if err := compareGraph(
+	if err := compareGraphSelected(
 		ctx,
 		server,
 		before,
 		selected,
+		skipUnsupported,
 		&result.Manifest,
 		paneProcesses,
 	); err != nil {
@@ -715,12 +723,24 @@ func compareGraph(
 	captured *model.Manifest,
 	paneProcesses map[string]paneProcessRecord,
 ) error {
+	return compareGraphSelected(ctx, server, before, selected, false, captured, paneProcesses)
+}
+
+func compareGraphSelected(
+	ctx context.Context,
+	server *gotmux.Server,
+	before gotmux.Snapshot,
+	selected []gotmux.SessionID,
+	skipUnsupported bool,
+	captured *model.Manifest,
+	paneProcesses map[string]paneProcessRecord,
+) error {
 	after, err := reobserveGraph(ctx, server, before)
 	if err != nil {
 		return err
 	}
 
-	initial, _, err := tiledGraph(before, selected)
+	initial, _, err := tiledGraphSelected(before, selected, skipUnsupported)
 	if err != nil {
 		return err
 	}
@@ -730,7 +750,7 @@ func compareGraph(
 		return err
 	}
 
-	projected, _, err := tiledGraph(after, selected)
+	projected, _, err := tiledGraphSelected(after, selected, skipUnsupported)
 	if err != nil {
 		return err
 	}
@@ -766,6 +786,17 @@ func changedDuringCollect(
 	selected []gotmux.SessionID,
 	err error,
 ) error {
+	return changedDuringCollectSelected(ctx, server, before, selected, false, err)
+}
+
+func changedDuringCollectSelected(
+	ctx context.Context,
+	server *gotmux.Server,
+	before gotmux.Snapshot,
+	selected []gotmux.SessionID,
+	skipUnsupported bool,
+	err error,
+) error {
 	if errors.Is(err, ErrChanged) || ctx.Err() != nil {
 		return err
 	}
@@ -781,12 +812,12 @@ func changedDuringCollect(
 		return errors.Join(err, reobserveErr)
 	}
 
-	initial, _, initialErr := tiledGraph(before, selected)
+	initial, _, initialErr := tiledGraphSelected(before, selected, skipUnsupported)
 	if initialErr != nil {
 		return errors.Join(err, initialErr)
 	}
 
-	projected, _, projectedErr := tiledGraph(after, selected)
+	projected, _, projectedErr := tiledGraphSelected(after, selected, skipUnsupported)
 	if projectedErr != nil {
 		return errors.Join(ErrChanged, err)
 	}

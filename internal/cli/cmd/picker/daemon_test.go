@@ -7,8 +7,13 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/zigai/sesh/internal/agents"
+	"github.com/zigai/sesh/internal/app"
+	"github.com/zigai/sesh/internal/config"
 )
 
 func TestPickerDaemonSurvivesPanickingHandler(t *testing.T) {
@@ -66,5 +71,41 @@ func TestPickerDaemonSurvivesPanickingHandler(t *testing.T) {
 
 	if records[1]["panic"] != "runtime error: integer divide by zero" {
 		t.Errorf("runtime panic record = %v, want the runtime error message", records[1])
+	}
+}
+
+func TestSubscribeAgentsNoDeadlockOnConcurrentBroadcast(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cache := newDaemonCache(app.Workspace{Config: cfg}, "", true, nil)
+	cache.setAgentsWithRev(1, []agents.AgentSession{{SessionID: "s1"}})
+
+	cache.agentsMu.Lock()
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		_, unsubscribe := cache.subscribeAgents()
+		defer unsubscribe()
+	}()
+
+	for {
+		cache.agentSubMu.Lock()
+		n := len(cache.agentSubs)
+		cache.agentSubMu.Unlock()
+
+		if n == 1 {
+			break
+		}
+	}
+
+	cache.broadcastAgents(agentWatchEvent{revision: 2})
+	cache.agentsMu.Unlock()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("subscribeAgents blocked with a full channel")
 	}
 }

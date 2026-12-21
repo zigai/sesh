@@ -24,12 +24,14 @@ sesh runs its background work as systemd user services. To write them, run:
 sesh setup services --apply
 ```
 
-| Service                       | Purpose                                                                       |
-| ----------------------------- | ----------------------------------------------------------------------------- |
-| `sesh-autosave.timer`         | Saves a snapshot every `autosave.interval`.                                   |
-| `sesh-coordinator.service`    | Saves before sleep and shutdown. Written only with `--with-coordinator`.      |
-| `sesh-agent-status.service`   | Tracks agents, colors windows that need attention, and finishes merged tasks. |
-| `sesh-remote-monitor.service` | Keeps the list of remote sessions current.                                    |
+| Service                       | Purpose                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------- |
+| `sesh-autosave.service`       | Periodic tmux snapshot autosave.                                                 |
+| `sesh-autosave.timer`         | Run the autosave service at the configured interval.                             |
+| `sesh-coordinator.service`    | Sleep and shutdown save coordinator (written only with `--with-coordinator`).    |
+| `sesh-remote-monitor.service` | Remote session monitor and inventory stream.                                     |
+| `sesh-agent-status.service`   | Agent window status tracker.                                                     |
+| `sesh-picker.service`         | Warm picker popup server.                                                        |
 
 Enable the services you want:
 
@@ -246,7 +248,7 @@ After a crash, start tmux on the same socket and run `sesh snapshot restore`.
 The newest five snapshots are always kept. Snapshots older than 24 hours are thinned to one per hour.
 
 - `retention_days` `(int: 14)` - Delete snapshots older than this. `0` disables the limit.
-- `max_count` `(int: 0)` - Keep at most this many snapshots. `0` disables the limit.
+- `max_count` `(int: 0)` - Keep at most this many snapshots. Must be `0` (disables the limit) or at least `5`.
 - `max_bytes` `(int: 0)` - Keep at most this many bytes of snapshots. `0` disables the limit.
 - `process_environment` `(list: ["PATH", "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV", "PYTHONPATH", "NODE_PATH"])` - Environment variables saved for running programs. An empty list saves none.
 
@@ -363,7 +365,7 @@ Panes opened beside the agent. Default: one `editor` pane running `nvim`.
 How a task window is arranged. The first layout whose `when` matches the window is used. Without layouts, the agent sits beside the panes in a landscape window and above them otherwise.
 
 - `name` `(string: "")` - Layout name, for `sesh task new --layout <name>`.
-- `when` `(table: {})` - Conditions: `orientation` (`landscape` or `portrait`), `min_width`, `max_width`, `min_height`, `max_height`, and `harness`. A landscape window has at least twice as many columns as rows.
+- `when` `(table: {})` - Conditions: `orientation` (`landscape` or `portrait`), `min_width`, `max_width`, `min_height`, `max_height`, and `harness` (list of harness names, for example `harness = ["codex"]`). A landscape window has at least twice as many columns as rows.
 - `arrange` `(string: "")` - tmux layout with the agent as the main pane: `main-vertical`, `main-horizontal`, `main-vertical-mirrored`, `main-horizontal-mirrored`, `even-horizontal`, `even-vertical`, or `tiled`.
 - `main_size` `(string: "50%")` - Size of the agent pane with `arrange`.
 - `panes` `(list: [])` - Panes `arrange` includes.
@@ -502,7 +504,7 @@ Policy for one action.
 - `confirm` `(bool)` - Ask before the popup runs the action.
 - `allow_remote` `(bool)` - Let remote machines run the action here.
 
-By default, `session.delete` and `task.finish` ask first and refuse remote use; `session.kill`, `agent.stop`, and `agent.close` ask first and allow remote use. `session.rename-window`, `task.new`, `task.offer`, `task.sleep`, `task.wake`, and `task.run` allow remote use. `session.switch` never runs remotely.
+By default, confirmation (`confirm = true`) applies to `agent.close`, `agent.merge`, `agent.stop`, `session.delete`, `session.kill`, `task.finish`, and `task.merge`. Remote peers (`allow_remote = true`) are allowed by default for `agent.close`, `agent.finish`, `agent.link`, `agent.pin`, `agent.resume`, `agent.seen`, `agent.stop`, `agent.unlink`, `agent.unpin`, `agent.unseen`, `session.create`, `session.kill`, `session.rename`, `session.rename-window`, `snapshot.restore`, `snapshot.save`, `task.new`, `task.offer`, `task.run`, `task.sleep`, and `task.wake`. Local UI, project, and switch actions such as `session.switch` and `agent.merge` reject remote use even if configured.
 
 ```toml
 [actions.session.kill]

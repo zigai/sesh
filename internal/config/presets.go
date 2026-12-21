@@ -2,8 +2,12 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
+
+const validThemePresetNames = "dracula, catppuccin, catppuccin-mocha, catppuccin-latte, " +
+	"tokyo-night, gruvbox, nord, or terminal"
 
 var errThemePresetInvalid = errors.New("invalid theme.preset")
 
@@ -157,6 +161,10 @@ func DefaultThemeConfig() ThemeConfig {
 	theme.applyPreset(themePresets["dracula"])
 
 	return theme
+}
+
+func invalidThemePresetError(preset string) error {
+	return fmt.Errorf("%w %q: expected %s", errThemePresetInvalid, preset, validThemePresetNames)
 }
 
 func (t *ThemeConfig) applyPreset(p ThemePreset) {

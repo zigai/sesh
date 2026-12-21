@@ -12,7 +12,10 @@ import (
 	"github.com/zigai/sesh/internal/snapshot/capture"
 	"github.com/zigai/sesh/internal/snapshot/store"
 	"github.com/zigai/sesh/internal/task"
+	"github.com/zigai/sesh/internal/work"
 )
+
+var errWorkClose = errors.New("close")
 
 func TestCaptureSessionNotFoundClassification(t *testing.T) {
 	t.Parallel()
@@ -53,6 +56,7 @@ func TestTaskFailuresKeepLedgerUncertainty(t *testing.T) {
 			action.CodeUncertain,
 		},
 		{"name held by another session", fmt.Errorf("open: %w", project.ErrNameTaken), action.CodeAlreadyExists},
+		{"uncertain work update", errors.Join(work.ErrUncertain, errWorkClose), action.CodeUncertain},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

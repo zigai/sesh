@@ -229,17 +229,16 @@ func runMergeCheck(ctx context.Context, dir string, check []string, out io.Write
 }
 
 func fastForwardMainCheckout(ctx context.Context, dir string, base string, out io.Writer) error {
-	worktrees, err := git.Output(ctx, dir, "worktree", "list", "--porcelain")
+	worktrees, err := listWorktrees(ctx, dir)
 	if err != nil {
-		return fmt.Errorf("list worktrees: %w", err)
+		return err
 	}
 
-	main, _, _ := strings.Cut(worktrees, "\n")
-
-	main, found := strings.CutPrefix(main, "worktree ")
-	if !found {
+	if len(worktrees) == 0 {
 		return nil
 	}
+
+	main := worktrees[0].directory
 
 	if !cleanOnBranch(ctx, main, base) {
 		return nil

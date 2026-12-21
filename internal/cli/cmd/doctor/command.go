@@ -18,7 +18,6 @@ import (
 	"github.com/zigai/sesh/internal/cli/clibase"
 	cmdautosave "github.com/zigai/sesh/internal/cli/cmd/autosave"
 	"github.com/zigai/sesh/internal/config"
-	"github.com/zigai/sesh/internal/daemon"
 	"github.com/zigai/sesh/internal/doctor"
 	"github.com/zigai/sesh/internal/setup"
 )
@@ -298,14 +297,20 @@ func commandFlags(cmd *cobra.Command) map[string]string {
 }
 
 func daemonState(ctx context.Context, socket string) doctor.Daemon {
-	state, status := cmdautosave.DaemonRuntimeState(ctx, socket)
-	path, _ := daemon.RuntimeStatusPath(os.Getenv("XDG_RUNTIME_DIR"), socket)
+	state, status, path, err := cmdautosave.InspectDaemonRuntimeState(ctx, socket)
+
+	runtimeErr := ""
+	if err != nil {
+		runtimeErr = err.Error()
+	}
 
 	return doctor.Daemon{
 		State:          state,
 		Phase:          string(status.Phase),
 		InhibitorsHeld: status.InhibitorsHeld,
 		RuntimePath:    path,
+		RuntimeError:   runtimeErr,
+		NoUserManager:  strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")) == "",
 	}
 }
 

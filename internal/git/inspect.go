@@ -10,13 +10,14 @@ import (
 )
 
 const (
-	maxGitMetaBytes    = 4096
-	maxGitConfigBytes  = 1 << 20
-	maxGitPackedBytes  = 8 << 20
-	maxSymrefDepth     = 4
-	sha1HexLength      = 40
-	sha256HexLength    = 64
-	reftableInvalidRef = ".invalid"
+	maxGitMetaBytes       = 4096
+	maxGitConfigBytes     = 1 << 20
+	maxGitPackedBytes     = 8 << 20
+	maxSymrefDepth        = 4
+	sha1HexLength         = 40
+	sha256HexLength       = 64
+	reftableInvalidRef    = ".invalid"
+	minSectionHeaderBytes = 3
 )
 
 type Location struct {
@@ -122,18 +123,16 @@ func HasRemote(commonDir string) (bool, bool) {
 	hasInclude := false
 
 	for rawLine := range bytes.SplitSeq(data, []byte{'\n'}) {
-		line := strings.TrimSpace(string(rawLine))
-		if len(line) < 2 || line[0] != '[' {
+		section, ok := configSectionName(string(rawLine))
+		if !ok {
 			continue
 		}
 
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "[remote \"") {
+		if strings.EqualFold(section, "remote") {
 			return true, true
 		}
 
-		if strings.HasPrefix(lower, "[include]") || strings.HasPrefix(lower, "[include ") ||
-			strings.HasPrefix(lower, "[includeif ") || strings.HasPrefix(lower, "[includeif\"") {
+		if strings.EqualFold(section, "include") || strings.EqualFold(section, "includeif") {
 			hasInclude = true
 		}
 	}
@@ -213,6 +212,21 @@ func ResolveRefOID(gitDir string, commonDir string, ref string) (string, bool) {
 	}
 
 	return "", false
+}
+
+func configSectionName(rawLine string) (string, bool) {
+	line := strings.TrimSpace(rawLine)
+	if len(line) < minSectionHeaderBytes || line[0] != '[' ||
+		!strings.ContainsRune(line[1:], ']') {
+		return "", false
+	}
+
+	end := strings.IndexAny(line[1:], " \t.\"]")
+	if end <= 0 {
+		return "", false
+	}
+
+	return line[1 : 1+end], true
 }
 
 func resolveDotGit(worktree string, dotGit string, fi os.FileInfo) (Location, bool) {

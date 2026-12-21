@@ -109,6 +109,15 @@ func (r *Repository) resolveAbandoned(catalog *Catalog) ([]string, error) {
 		resolveErr = r.sweepAttemptOwners(dir, *catalog)
 	}
 
+	if resolveErr == nil {
+		for _, id := range abandoned {
+			if err := r.removeStagedAttempt(id); err != nil {
+				resolveErr = err
+				break
+			}
+		}
+	}
+
 	return abandoned, errors.Join(resolveErr, dir.Close())
 }
 

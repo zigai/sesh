@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	bubbleskey "charm.land/bubbles/v2/key"
@@ -180,8 +182,13 @@ func actionKeyStringsFor(cfg *config.Config) actionKeyStrings {
 
 func (m *Model) viewActions(keys actionKeyMap) []boundAction {
 	actions := make([]boundAction, 0, len(keys.actions))
+	items := m.selectedMenuItems()
 
 	for _, bound := range keys.actions {
+		if bound.binding.Action == action.TaskRun.ID {
+			continue
+		}
+
 		entry, ok := action.Lookup(bound.binding.Action)
 		if !ok {
 			continue
@@ -203,6 +210,35 @@ func (m *Model) viewActions(keys actionKeyMap) []boundAction {
 				actions = append(actions, bound)
 			}
 		}
+	}
+
+	if m.displayMode == displayModeInbox && items != nil {
+		actions = append(actions, projectMenuBoundActions(items)...)
+	}
+
+	return actions
+}
+
+func projectMenuBoundActions(items map[string]config.MenuItemConfig) []boundAction {
+	actions := make([]boundAction, 0, len(items))
+
+	for _, name := range slices.Sorted(maps.Keys(items)) {
+		item := items[name]
+		if item.Key == "" {
+			continue
+		}
+
+		keyName := config.PickerKeyName(item.Key)
+		actions = append(actions, boundAction{
+			key: newActionBinding(item.Key, name),
+			binding: action.Binding{
+				Key:    keyName,
+				Action: action.TaskRun.ID,
+				In:     action.SurfacePicker,
+				Table:  "",
+				Values: action.Values{"action": {name}},
+			},
+		})
 	}
 
 	return actions

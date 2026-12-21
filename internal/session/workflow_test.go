@@ -191,13 +191,6 @@ func TestWorkflow_SwitchRefusesIncompleteRequestsBeforeTmuxWork(t *testing.T) {
 		req  session.SwitchRequest
 		want error
 	}{
-		"client without origin": {
-			req: session.SwitchRequest{
-				Name:   "dev",
-				Client: &session.InvokingClient{Name: "/dev/pts/1"},
-			},
-			want: session.ErrInvokingClientUnavailable,
-		},
 		"origin without client": {
 			req: session.SwitchRequest{
 				Target: target,

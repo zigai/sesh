@@ -243,3 +243,141 @@ func TestTmuxBindingCarriesItsParams(t *testing.T) {
 		t.Fatalf("M-c = %#v, want session.create in the root table with its params", binding)
 	}
 }
+
+func TestRejectedActionParametersCarryInvalidArgumentCode(t *testing.T) {
+	t.Parallel()
+
+	linked, err := action.AgentLink.Bind(
+		action.Subject{},
+		action.Values{"item": {"w1"}, "pr": {"abc"}},
+	)
+	if action.CodeOf(err) != action.CodeInvalidArgument {
+		t.Fatalf(
+			"AgentLink code = %q, want %q (err=%v)",
+			action.CodeOf(err),
+			action.CodeInvalidArgument,
+			err,
+		)
+	}
+
+	if linked.Item != "w1" {
+		t.Fatalf("AgentLink Item = %q, want w1", linked.Item)
+	}
+
+	_, err = action.SnapshotRestore.Bind(
+		action.Subject{},
+		action.Values{"operation": {"deploy-2026-12-06"}},
+	)
+	if action.CodeOf(err) != action.CodeInvalidArgument ||
+		!errors.Is(err, action.ErrInvalidOperationID) {
+		t.Fatalf(
+			"SnapshotRestore code = %q err=%v, want ErrInvalidOperationID with invalidArgument",
+			action.CodeOf(err),
+			err,
+		)
+	}
+}
+
+func TestProjectOnlyMenuKeyIsNotGlobal(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.DefaultConfig()
+	cfg.Menu.Items = map[string]config.MenuItemConfig{
+		"ship": {Key: "alt+p", Run: []string{"true"}},
+	}
+	cfg.Projects.Overrides = map[string]config.ProjectConfig{
+		"shop": {MenuItems: map[string]config.MenuItemConfig{
+			"ship":   {Key: "alt+q"},
+			"deploy": {Key: "alt+d", Run: []string{"true"}},
+		}},
+	}
+
+	bindings, err := action.Bindings(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok := boundTo(t, bindings, action.SurfacePicker, "alt+p"); !ok {
+		t.Fatal("global alt+p binding missing")
+	}
+
+	for _, key := range []string{"alt+q", "alt+d"} {
+		if _, ok := boundTo(t, bindings, action.SurfacePicker, key); ok {
+			t.Errorf("picker key %q leaked globally", key)
+		}
+	}
+
+	tildeCfg := config.DefaultConfig()
+	tildeCfg.Projects.Overrides = map[string]config.ProjectConfig{
+		"~/work/shop": {MenuItems: map[string]config.MenuItemConfig{
+			"deploy": {Key: "alt+d", Run: []string{"true"}},
+		}},
+	}
+
+	tildeBindings, err := action.Bindings(tildeCfg)
+	if err != nil {
+		t.Fatalf("valid tilde project menu override failed: %v", err)
+	}
+
+	if _, ok := boundTo(t, tildeBindings, action.SurfacePicker, "alt+d"); ok {
+		t.Fatal("tilde project key alt+d leaked globally")
+	}
+
+	tildeCollide := config.DefaultConfig()
+
+	tildeCollide.Projects.Overrides = map[string]config.ProjectConfig{
+		"~/work/shop": {MenuItems: map[string]config.MenuItemConfig{
+			"deploy": {Key: "alt+c", Run: []string{"true"}},
+		}},
+	}
+	if _, err := action.Bindings(tildeCollide); !errors.Is(err, action.ErrDuplicateBinding) {
+		t.Fatalf("tilde project override collision error = %v, want ErrDuplicateBinding", err)
+	}
+}
+
+func TestPickerRejectsUnknownKeyNamesAndCollisions(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"banana", "ctrl+", "alt+banana"} {
+		cfg := configWithBinds(bind("picker", key, "session.create", nil))
+		if _, err := action.Bindings(cfg); err == nil {
+			t.Errorf("picker bind %q accepted, want invalid key error", key)
+		}
+	}
+
+	dupCfg := config.DefaultConfig()
+
+	dupCfg.Menu.Items = map[string]config.MenuItemConfig{
+		"alpha": {Key: "alt+p", Run: []string{"true"}},
+		"bravo": {Key: "alt+p", Run: []string{"true"}},
+	}
+	if _, err := action.Bindings(dupCfg); !errors.Is(err, action.ErrDuplicateBinding) {
+		t.Fatalf("duplicate menu item keys error = %v, want ErrDuplicateBinding", err)
+	}
+
+	collideCfg := config.DefaultConfig()
+
+	collideCfg.Menu.Items = map[string]config.MenuItemConfig{
+		"ship": {Key: "alt+c", Run: []string{"true"}},
+	}
+	if _, err := action.Bindings(collideCfg); !errors.Is(err, action.ErrDuplicateBinding) {
+		t.Fatalf(
+			"menu item key colliding with session.create error = %v, want ErrDuplicateBinding",
+			err,
+		)
+	}
+
+	if _, err := action.TaskNew.Bind(
+		action.Subject{},
+		action.Values{"harness": {"claude"}, "where": {"worktree"}},
+	); action.CodeOf(err) != action.CodeInvalidArgument {
+		t.Fatalf("TaskNew worktree without dir code = %q, err = %v", action.CodeOf(err), err)
+	}
+
+	if _, err := action.TaskNew.Bind(
+		action.Subject{},
+		action.Values{"harness": {"claude"}, "where": {"branch"}},
+	); action.CodeOf(err) != action.CodeInvalidArgument {
+		t.Fatalf("TaskNew branch without branch code = %q, err = %v", action.CodeOf(err), err)
+	}
+}

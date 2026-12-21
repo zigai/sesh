@@ -29,6 +29,8 @@ const (
 	dialogWidthMargin       = 6
 	centerDivisor           = 2
 	innerFrameMargin        = 2
+	defaultHelpKeyWidth     = 22
+	helpKeyGap              = 4
 )
 
 type helpBinding struct {
@@ -99,7 +101,16 @@ func (m *Model) helpBindings(keys actionKeyMap) []helpBinding {
 
 func (m *Model) renderHelpOverlay() string {
 	contentWidth := m.contentWidth()
-	width := min(max(contentWidth-helpWidthMargin, minHelpOverlayWidth), maxHelpOverlayWidth)
+	width := max(
+		min(
+			max(contentWidth-helpWidthMargin, minHelpOverlayWidth),
+			maxHelpOverlayWidth,
+			contentWidth-innerFrameMargin,
+		),
+		1,
+	)
+	innerBoxWidth := max(width-innerFrameMargin-2*boxHorizontalPadding, 1)
+	keyColWidth := min(defaultHelpKeyWidth, max(innerBoxWidth-helpKeyGap, 1))
 	keys := m.actionKeys()
 
 	title := lipgloss.NewStyle().
@@ -124,7 +135,8 @@ func (m *Model) renderHelpOverlay() string {
 			continue
 		}
 
-		key := keyStyle.Render(fmt.Sprintf("%-22s", binding.key))
+		truncatedKey := display.Truncate(binding.key, keyColWidth)
+		key := keyStyle.Render(fmt.Sprintf("%-*s", keyColWidth, truncatedKey))
 		desc := descStyle.Render(binding.desc)
 		lines = append(lines, "  "+key+"  "+desc)
 	}
@@ -274,11 +286,20 @@ func enteredValues(descriptor action.Descriptor, request pendingAction) []string
 }
 
 func (m *Model) renderPathDialog(descriptor action.Descriptor, request pendingAction) string {
-	width := min(
-		max(m.contentWidth()-pathDialogWidthMargin, minPathDialogWidth),
-		maxPathDialogWidth,
+	contentWidth := m.contentWidth()
+	width := max(
+		min(
+			max(contentWidth-pathDialogWidthMargin, minPathDialogWidth),
+			maxPathDialogWidth,
+			contentWidth-innerFrameMargin,
+		),
+		1,
 	)
-	inputWidth := max(width-pathDialogBorderPadding, minSearchWidth)
+	innerBoxWidth := max(width-innerFrameMargin-2*boxHorizontalPadding, 1)
+	inputWidth := min(
+		max(width-pathDialogBorderPadding, minSearchWidth),
+		max(innerBoxWidth-lipgloss.Width(m.pathInput.Prompt), 1),
+	)
 	originalWidth := m.pathInput.Width()
 	m.pathInput.SetWidth(inputWidth)
 	input := m.pathInput.View()
@@ -296,7 +317,7 @@ func (m *Model) renderPathDialog(descriptor action.Descriptor, request pendingAc
 	end := min(start+m.visiblePathSuggestions(), len(m.pathSuggestions))
 	for i := start; i < start+m.visiblePathSuggestions(); i++ {
 		if i >= end {
-			lines = append(lines, strings.Repeat(" ", inputWidth))
+			lines = append(lines, strings.Repeat(" ", innerBoxWidth))
 			continue
 		}
 
@@ -314,7 +335,7 @@ func (m *Model) renderPathDialog(descriptor action.Descriptor, request pendingAc
 
 		suggestion = display.Truncate(
 			SanitizeTerminalText(suggestion),
-			inputWidth-lipgloss.Width(prefix),
+			max(innerBoxWidth-lipgloss.Width(prefix), 1),
 		)
 		lines = append(lines, style.Render(prefix+suggestion))
 	}
@@ -399,7 +420,7 @@ func renderConfirmButtons(confirmYes bool, cfg *config.Config) string {
 				Bold(true)
 		} else {
 			style = style.
-				Foreground(lipgloss.Color("252")).
+				Foreground(lipgloss.Color(selectedForegroundColor(cfg.Theme.Selected, "252"))).
 				Background(lipgloss.Color(cfg.Theme.Selected))
 		}
 
@@ -467,9 +488,25 @@ func overlayLineAt(baseLine string, overlayLine string, x int, width int) string
 	}
 
 	overlayWidth := lipgloss.Width(overlayLine)
-	left := ansi.Cut(baseLine, 0, min(x, width))
+	leftTarget := min(max(x, 0), width)
+	left := ansi.Cut(baseLine, 0, leftTarget)
+
+	if leftWidth := lipgloss.Width(left); leftWidth < leftTarget {
+		left += strings.Repeat(" ", leftTarget-leftWidth)
+	}
+
 	rightStart := min(max(x+overlayWidth, 0), width)
+	rightTarget := max(width-lipgloss.Width(left)-overlayWidth, 0)
 	right := ansi.Cut(baseLine, rightStart, width)
+
+	for rightStart < width && lipgloss.Width(right) > rightTarget {
+		rightStart++
+		right = ansi.Cut(baseLine, rightStart, width)
+	}
+
+	if rightWidth := lipgloss.Width(right); rightWidth < rightTarget {
+		right = strings.Repeat(" ", rightTarget-rightWidth) + right
+	}
 
 	return left + overlayLine + right
 }

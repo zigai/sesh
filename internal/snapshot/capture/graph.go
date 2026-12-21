@@ -1,11 +1,13 @@
 package capture
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/rs/zerolog"
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
 
@@ -37,12 +39,20 @@ func tiledGraph(
 	snapshot gotmux.Snapshot,
 	selected []gotmux.SessionID,
 ) (model.Manifest, int, error) {
+	return tiledGraphSelected(snapshot, selected, false)
+}
+
+func tiledGraphSelected(
+	snapshot gotmux.Snapshot,
+	selected []gotmux.SessionID,
+	skipUnsupported bool,
+) (model.Manifest, int, error) {
 	var m model.Manifest
 	if snapshot.Consistency != gotmux.ConsistencyComplete {
 		return m, 0, ErrChanged
 	}
 
-	wanted, err := closure(snapshot, selected)
+	wanted, err := closure(snapshot, selected, skipUnsupported)
 	if err != nil {
 		return m, 0, err
 	}
@@ -63,7 +73,8 @@ func tiledGraph(
 			Options:          nil,
 			Environment:      nil,
 		}
-		if name, grouped := info.Group.Get(); grouped {
+		if name, grouped := info.Group.Get(); grouped &&
+			(!skipUnsupported || model.ValidSessionName(model.Bytes(name))) {
 			index, found := groups[name]
 			if !found {
 				index = len(m.Groups)
@@ -308,9 +319,13 @@ func paneObservation(info gotmux.PaneInfo) model.Pane {
 
 func ref(prefix string, id string) string { return prefix + id[1:] }
 
-func resolveSelection(snapshot gotmux.Snapshot, selected []gotmux.SessionID) []gotmux.SessionID {
+func resolveSelection(
+	ctx context.Context,
+	snapshot gotmux.Snapshot,
+	selected []gotmux.SessionID,
+) ([]gotmux.SessionID, bool) {
 	if !slices.Contains(selected, AllSessions) {
-		return selected
+		return selected, false
 	}
 
 	sessions := snapshot.Sessions()
@@ -321,15 +336,26 @@ func resolveSelection(snapshot gotmux.Snapshot, selected []gotmux.SessionID) []g
 			continue
 		}
 
+		if !model.ValidSessionName(model.Bytes(info.Name)) {
+			zerolog.Ctx(ctx).
+				Warn().
+				Str("session_id", string(info.ID)).
+				Str("session_name", info.Name).
+				Msg("skipping snapshot capture for session with unsupported name")
+
+			continue
+		}
+
 		resolved = append(resolved, info.ID)
 	}
 
-	return resolved
+	return resolved, true
 }
 
 func closure(
 	snapshot gotmux.Snapshot,
 	selected []gotmux.SessionID,
+	skipUnsupported bool,
 ) (map[gotmux.SessionID]bool, error) {
 	if len(selected) == 0 {
 		return nil, ErrSelection
@@ -348,23 +374,42 @@ func closure(
 	links := snapshot.Links()
 
 	for {
-		before := len(wanted)
-		windows := make(map[gotmux.WindowID]bool)
-
-		for _, link := range links {
-			if wanted[link.SessionID] {
-				windows[link.WindowID] = true
-			}
-		}
-
-		for _, link := range links {
-			if windows[link.WindowID] {
-				wanted[link.SessionID] = true
-			}
-		}
-
-		if len(wanted) == before {
+		if !expandLinkedSessions(snapshot, wanted, links, skipUnsupported) {
 			return wanted, nil
 		}
 	}
+}
+
+func expandLinkedSessions(
+	snapshot gotmux.Snapshot,
+	wanted map[gotmux.SessionID]bool,
+	links []gotmux.WindowLinkInfo,
+	skipUnsupported bool,
+) bool {
+	before := len(wanted)
+	windows := make(map[gotmux.WindowID]bool)
+
+	for _, link := range links {
+		if wanted[link.SessionID] {
+			windows[link.WindowID] = true
+		}
+	}
+
+	for _, link := range links {
+		if !windows[link.WindowID] {
+			continue
+		}
+
+		if skipUnsupported {
+			info, found := snapshot.Session(link.SessionID)
+			if !found || tmuxserver.IsInternalSession(info.Name) ||
+				!model.ValidSessionName(model.Bytes(info.Name)) {
+				continue
+			}
+		}
+
+		wanted[link.SessionID] = true
+	}
+
+	return len(wanted) > before
 }

@@ -256,3 +256,30 @@ func TestExplicitDraculaPresetMatchesDefaultTheme(t *testing.T) {
 		t.Fatalf("explicit dracula theme = %+v, want default theme %+v", cfg.Theme, want)
 	}
 }
+
+func TestInvalidPresetErrorIncludesAllSupportedPresets(t *testing.T) {
+	t.Parallel()
+
+	_, err := config.Load(
+		config.WithExplicitPath("-"),
+		config.WithInput(strings.NewReader("[theme]\npreset = \"bogus99\"\n")),
+	)
+	if err == nil {
+		t.Fatal("Load() accepted invalid preset")
+	}
+
+	for _, name := range []string{
+		"dracula",
+		"catppuccin",
+		"catppuccin-mocha",
+		"catppuccin-latte",
+		"tokyo-night",
+		"gruvbox",
+		"nord",
+		"terminal",
+	} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error %q omits preset %q", err.Error(), name)
+		}
+	}
+}

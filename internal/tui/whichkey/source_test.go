@@ -2,6 +2,7 @@ package whichkey
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	gotmux "github.com/zigai/gotmux/tmux"
@@ -155,5 +156,56 @@ func TestTmuxSourceLoadsAllTablesNotesAndBracedBindings(t *testing.T) {
 
 	if got := bindings[renameIdx]; got.Description == got.Command || got.Description == "" {
 		t.Fatalf("prefix ',' = %+v, want human note distinct from raw command", got)
+	}
+}
+
+func TestFormattedNoteTabAndNewlinePreservesBindingAndCommand(t *testing.T) {
+	stdout := []byte("prefix\tx\t0\tKill (name=a\tb\nc)\trun-shell true\n")
+	bindings := parseFormattedBindings(stdout)
+
+	if len(bindings) != 1 || bindings[0].Command != "run-shell true" {
+		t.Fatalf("corrupted bindings: %+v", bindings)
+	}
+
+	if !strings.Contains(bindings[0].Description, "Kill (name=a b c)") {
+		t.Fatalf("description = %q, want full note", bindings[0].Description)
+	}
+}
+
+func TestTmuxSourcePreservesTabsAndNewlinesInRealNotesAndCommands(t *testing.T) {
+	server := tmuxtest.NewServer(t)
+	ctx := t.Context()
+
+	cmd, err := gotmux.NewCommand("display-message", "ok")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seq, err := gotmux.Sequence(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := server.Bind(ctx, gotmux.KeyTablePrefix, "Z", seq, gotmux.BindOptions{
+		Note: "Note with\ttab\nand newline",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	source := NewTmuxSource(server)
+
+	bindings, err := source.ListKeyBindings(ctx, "prefix")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idx := slices.IndexFunc(bindings, func(b Binding) bool { return b.Key == "Z" })
+	if idx < 0 {
+		t.Fatalf("missing Z binding in %d loaded bindings", len(bindings))
+	}
+
+	if bindings[idx].Command == "" ||
+		bindings[idx].Description != "Note with tab and newline" {
+		t.Fatalf("unexpected Z binding: %+v", bindings[idx])
 	}
 }

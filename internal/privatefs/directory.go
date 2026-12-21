@@ -231,7 +231,7 @@ func (d *Dir) Read(name string, limit int64) ([]byte, error) {
 	}
 
 	if int64(len(data)) > limit {
-		return nil, ErrUnsafe
+		return nil, ErrLimit
 	}
 
 	return data, nil

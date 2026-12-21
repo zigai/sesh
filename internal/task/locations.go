@@ -607,17 +607,19 @@ func aheadBehindFormat(ctx context.Context, root string, base string) (string, e
 }
 
 func listWorktrees(ctx context.Context, root string) ([]worktree, error) {
-	output, err := git.Output(ctx, root, "worktree", "list", "--porcelain")
+	output, err := git.Output(ctx, root, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, fmt.Errorf("list worktrees: %w", err)
 	}
 
 	var worktrees []worktree
 
-	for line := range strings.Lines(output) {
-		line = strings.TrimRight(line, "\n")
+	for field := range strings.SplitSeq(output, "\x00") {
+		if field == "" {
+			continue
+		}
 
-		if directory, found := strings.CutPrefix(line, "worktree "); found {
+		if directory, found := strings.CutPrefix(field, "worktree "); found {
 			worktrees = append(
 				worktrees,
 				worktree{directory: directory, branch: "", prunable: false},
@@ -632,11 +634,11 @@ func listWorktrees(ctx context.Context, root string) ([]worktree, error) {
 
 		current := &worktrees[len(worktrees)-1]
 
-		if branch, found := strings.CutPrefix(line, "branch refs/heads/"); found {
+		if branch, found := strings.CutPrefix(field, "branch refs/heads/"); found {
 			current.branch = branch
 		}
 
-		if line == "prunable" || strings.HasPrefix(line, "prunable ") {
+		if field == "prunable" || strings.HasPrefix(field, "prunable ") {
 			current.prunable = true
 		}
 	}

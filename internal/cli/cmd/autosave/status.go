@@ -40,33 +40,42 @@ type resultJSON struct {
 }
 
 func DaemonRuntimeState(ctx context.Context, socket string) (string, daemon.RuntimeStatus) {
+	state, status, _, _ := InspectDaemonRuntimeState(ctx, socket)
+
+	return state, status
+}
+
+func InspectDaemonRuntimeState(
+	ctx context.Context,
+	socket string,
+) (string, daemon.RuntimeStatus, string, error) {
 	path, err := daemon.RuntimeStatusPath(os.Getenv("XDG_RUNTIME_DIR"), socket)
 	if err != nil {
 		logStateUnavailable(ctx, "daemon_runtime_state", err)
 
-		return daemonUnverifiable, emptyDaemonRuntimeStatus()
+		return daemonUnverifiable, emptyDaemonRuntimeStatus(), "", err
 	}
 
 	status, err := daemon.QueryRuntimeStatus(ctx, path)
 	if err == nil {
 		if status.Phase != daemon.RuntimePhaseRunning || !status.InhibitorsHeld {
-			return daemonNotReady, status
+			return daemonNotReady, status, path, nil
 		}
 
-		return daemonReady, status
+		return daemonReady, status, path, nil
 	}
 
 	if errors.Is(err, os.ErrNotExist) {
-		return daemonAbsent, emptyDaemonRuntimeStatus()
+		return daemonAbsent, emptyDaemonRuntimeStatus(), path, nil
 	}
 
 	if errors.Is(err, unix.ECONNREFUSED) {
-		return daemonStale, emptyDaemonRuntimeStatus()
+		return daemonStale, emptyDaemonRuntimeStatus(), path, nil
 	}
 
 	logStateUnavailable(ctx, "daemon_runtime_state", err)
 
-	return daemonUnverifiable, emptyDaemonRuntimeStatus()
+	return daemonUnverifiable, emptyDaemonRuntimeStatus(), path, err
 }
 
 func emptyDaemonRuntimeStatus() daemon.RuntimeStatus {

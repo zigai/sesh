@@ -222,7 +222,6 @@ type RemoteConfig struct {
 	MaxParallelConnects int                      `toml:"max_parallel_connects"`
 	Connections         []RemoteConnectionConfig `toml:"connections"`
 	EnableReverseBridge bool                     `toml:"enable_reverse_bridge"`
-	ReturnToOrigin      bool                     `toml:"return_to_origin"`
 }
 
 type RemoteConnectionConfig struct {
@@ -442,7 +441,6 @@ func DefaultConfig() *Config {
 			MaxParallelConnects: defaultMaxParallelConnects,
 			Connections:         []RemoteConnectionConfig{},
 			EnableReverseBridge: true,
-			ReturnToOrigin:      true,
 		},
 		Actions:  nil,
 		Projects: DefaultProjectsConfig(),

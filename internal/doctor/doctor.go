@@ -137,6 +137,8 @@ type Daemon struct {
 	Phase          string
 	InhibitorsHeld bool
 	RuntimePath    string
+	RuntimeError   string
+	NoUserManager  bool
 }
 
 type Options struct {

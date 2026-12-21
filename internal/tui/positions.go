@@ -126,6 +126,33 @@ func pruneAgentsWithVanishedPanes(
 	return result
 }
 
+func recountSessionAgents(row *session.Session) {
+	summary := session.AgentSummary{
+		TmuxServerSocket:  "",
+		TmuxSessionID:     "",
+		TmuxSessionName:   "",
+		Agents:            row.Agents,
+		Total:             0,
+		Active:            0,
+		Waiting:           0,
+		Failed:            0,
+		Interrupted:       0,
+		Unknown:           0,
+		IdleSince:         time.Time{},
+		WaitingSince:      time.Time{},
+		ActivityChangedAt: time.Time{},
+	}
+	recountAgentSummary(&summary)
+	row.AgentTotal = summary.Total
+	row.AgentActive = summary.Active
+	row.AgentWaiting = summary.Waiting
+	row.AgentFailed = summary.Failed
+	row.AgentInterrupted = summary.Interrupted
+	row.AgentUnknown = summary.Unknown
+	row.AgentIdleSince = summary.IdleSince
+	row.AgentWaitingSince = summary.WaitingSince
+}
+
 func recountAgentSummary(summary *session.AgentSummary) {
 	summary.Total = len(summary.Agents)
 	summary.Active = 0

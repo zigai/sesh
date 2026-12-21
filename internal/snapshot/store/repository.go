@@ -161,6 +161,9 @@ func (r *Repository) Fail(ctx context.Context, id string) error {
 
 		return nil
 	})
+	if err == nil {
+		err = r.removeStagedAttempt(id)
+	}
 
 	return repositoryError("fail", err)
 }

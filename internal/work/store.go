@@ -395,7 +395,7 @@ func update(
 		return State{}, fmt.Errorf("work state update canceled: %w", err)
 	}
 
-	return state, write(dir, name, state)
+	return write(dir, name, state)
 }
 
 func read(dir *privatefs.Dir, name string) (State, error) {
@@ -404,7 +404,7 @@ func read(dir *privatefs.Dir, name string) (State, error) {
 		return emptyState(), nil
 	}
 
-	if errors.Is(err, privatefs.ErrUnsafe) {
+	if errors.Is(err, privatefs.ErrLimit) {
 		return State{}, errors.Join(ErrTooBig, err)
 	}
 
@@ -422,39 +422,97 @@ func read(dir *privatefs.Dir, name string) (State, error) {
 	return state, err
 }
 
-func write(dir *privatefs.Dir, name string, state State) error {
-	data, err := json.MarshalIndent(state, "", "  ")
+func write(dir *privatefs.Dir, name string, state State) (State, error) {
+	data, err := encodeWithinSizeLimit(&state)
 	if err != nil {
-		return fmt.Errorf("encode work state: %w", err)
-	}
-
-	if len(data) > maxFileBytes {
-		return ErrTooBig
+		return State{}, err
 	}
 
 	temp := fmt.Sprintf(".%s.tmp.%d.%d", name, os.Getpid(), time.Now().UnixNano())
 
 	file, err := dir.File(temp, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL)
 	if err != nil {
-		return fmt.Errorf("create temporary work state: %w", err)
+		return State{}, fmt.Errorf("create temporary work state: %w", err)
 	}
 
 	_, writeErr := file.Write(data)
 	syncErr := file.Sync()
 
 	if err := errors.Join(writeErr, syncErr, file.Close()); err != nil {
-		return errors.Join(fmt.Errorf("write temporary work state: %w", err), dir.Remove(temp))
+		return State{}, errors.Join(
+			fmt.Errorf("write temporary work state: %w", err),
+			dir.Remove(temp),
+		)
 	}
 
 	if err := dir.Rename(temp, dir, name); err != nil {
-		return errors.Join(fmt.Errorf("publish work state: %w", err), dir.Remove(temp))
+		return State{}, errors.Join(fmt.Errorf("publish work state: %w", err), dir.Remove(temp))
 	}
 
 	if err := dir.Sync(); err != nil {
-		return errors.Join(ErrUncertain, err)
+		return state, errors.Join(ErrUncertain, err)
 	}
 
-	return nil
+	return state, nil
+}
+
+func encodeWithinSizeLimit(state *State) ([]byte, error) {
+	data, err := json.MarshalIndent(*state, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode work state: %w", err)
+	}
+
+	for len(data) > maxFileBytes {
+		if len(state.Items) <= 1 {
+			return nil, ErrTooBig
+		}
+
+		victim := oldestEvictableItemIndex(state.Items)
+		if victim < 0 {
+			return nil, ErrTooBig
+		}
+
+		state.Items = slices.Delete(state.Items, victim, victim+1)
+
+		data, err = json.MarshalIndent(*state, "", "  ")
+		if err != nil {
+			return nil, fmt.Errorf("encode work state: %w", err)
+		}
+	}
+
+	return data, nil
+}
+
+func oldestEvictableItemIndex(items []Item) int {
+	victim := -1
+
+	for i, item := range items {
+		if item.Pinned() {
+			continue
+		}
+
+		if victim < 0 || itemEvictsBefore(item, items[victim]) {
+			victim = i
+		}
+	}
+
+	return victim
+}
+
+func itemEvictsBefore(candidate Item, current Item) bool {
+	if candidate.Finished() != current.Finished() {
+		return candidate.Finished()
+	}
+
+	if candidate.Finished() {
+		return candidate.FinishedAtUnix < current.FinishedAtUnix
+	}
+
+	return itemActivityUnix(candidate) < itemActivityUnix(current)
+}
+
+func itemActivityUnix(item Item) int64 {
+	return max(item.TurnAtUnix, item.PromptAtUnix, item.ReopenedAtUnix, item.CreatedAtUnix)
 }
 
 func (s *State) validate() error {

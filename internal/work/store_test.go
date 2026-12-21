@@ -3,6 +3,7 @@ package work_test
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +92,35 @@ func TestSyncKeepsPinnedItemsFinishedLongerThanTheRetentionAgo(t *testing.T) {
 
 	if kept := itemIDs(state.Items); !changed || !slices.Equal(kept, []string{"w2"}) {
 		t.Errorf("Sync() changed = %t, kept %v, want true and [w2]", changed, kept)
+	}
+}
+
+func TestWorkStoreEvictsOldestUnpinnedBeforeExceedingCap(t *testing.T) {
+	dir := t.TempDir()
+	store := work.NewStore(filepath.Join(dir, "state", "work.json"))
+
+	big := retainedItem("w1", dir)
+	big.Title = strings.Repeat("x", (8*1024*1024)-1000)
+
+	if _, err := store.Update(t.Context(), func(s *work.State) error {
+		s.Put(big)
+		return nil
+	}); err != nil {
+		t.Fatalf("first Update: %v", err)
+	}
+
+	small := retainedItem("w2", dir)
+	small.Title = "second"
+
+	state, err := store.Update(t.Context(), func(s *work.State) error {
+		s.Put(small)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("second Update: %v", err)
+	}
+
+	if kept := itemIDs(state.Items); !slices.Equal(kept, []string{"w2"}) {
+		t.Fatalf("kept items = %v, want [w2]", kept)
 	}
 }

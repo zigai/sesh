@@ -1,6 +1,9 @@
 package action
 
-import "strconv"
+import (
+	"fmt"
+	"strconv"
+)
 
 var (
 	TaskMenu = define(Descriptor{
@@ -66,6 +69,10 @@ var (
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (NewTask, error) {
+		if err := checkNewTask(values); err != nil {
+			return NewTask{}, err
+		}
+
 		return NewTask{
 			Harness: values.String(
 				"harness",
@@ -428,4 +435,23 @@ type RunTaskAction struct {
 type StartedTaskAction struct {
 	ID     string `json:"id"`
 	Action string `json:"action"`
+}
+
+func checkNewTask(values Values) error {
+	where := values.String("where")
+	if where == "worktree" && values.String("dir") == "" {
+		return Wrap(
+			CodeInvalidArgument,
+			fmt.Errorf("%w: --where worktree requires --dir", ErrInvalidParam),
+		)
+	}
+
+	if where == "branch" && values.String("branch") == "" {
+		return Wrap(
+			CodeInvalidArgument,
+			fmt.Errorf("%w: --where branch requires --branch", ErrInvalidParam),
+		)
+	}
+
+	return nil
 }

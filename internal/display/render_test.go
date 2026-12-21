@@ -284,11 +284,18 @@ func TestTruncateAndTruncateLeftEdgeCases(t *testing.T) {
 		{input: "abcdef", width: 2, want: "…f"},
 		{input: "abc", width: 5, want: "abc"},
 		{input: "abc", width: 3, want: "abc"},
+		{input: "日本語abc", width: 5, want: "…abc"},
 	}
 
 	for _, tt := range truncateLeftTests {
 		if got := TruncateLeft(tt.input, tt.width); got != tt.want {
 			t.Errorf("TruncateLeft(%q, %d) = %q, want %q", tt.input, tt.width, got, tt.want)
+		}
+
+		if gotWidth := StringWidth(TruncateLeft(tt.input, tt.width)); tt.width > 0 &&
+			gotWidth > tt.width {
+			t.Errorf("TruncateLeft(%q, %d) width = %d, want <= %d",
+				tt.input, tt.width, gotWidth, tt.width)
 		}
 	}
 }

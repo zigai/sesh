@@ -585,6 +585,44 @@ func TestFilterSessionsSeparatorVisibilityWhenFiltering(t *testing.T) {
 	}
 }
 
+func TestAgentFilterRecomputesAllSessionAgentCounters(t *testing.T) {
+	model := newTestModel()
+	model.displayMode = displayModeAgents
+	row := session.Session{
+		ID:               "$1",
+		Name:             "work",
+		AgentTotal:       7,
+		AgentActive:      2,
+		AgentWaiting:     1,
+		AgentFailed:      1,
+		AgentInterrupted: 1,
+		AgentUnknown:     1,
+		Agents: []session.AgentSession{
+			{Harness: "pi", HarnessSession: "alpha-run", Status: session.AgentStatusRunning},
+			{Harness: "claude", HarnessSession: "alpha-wait", Status: session.AgentStatusWaiting},
+			{Harness: "codex", HarnessSession: "beta-run", Status: session.AgentStatusRunning},
+			{Harness: "codex", HarnessSession: "beta-fail", Status: session.AgentStatusFailed},
+			{Harness: "omp", HarnessSession: "beta-int", Status: session.AgentStatusInterrupted},
+			{Harness: "gemini", HarnessSession: "beta-idle", Status: session.AgentStatusIdle},
+			{Harness: "kimi", HarnessSession: "beta-unk", Status: session.AgentStatusUnknown},
+		},
+	}
+
+	filtered, ok := model.filterSessionWithQuery("alpha", row)
+	if !ok {
+		t.Fatal("filterSessionWithQuery() did not match alpha agents")
+	}
+
+	if filtered.AgentTotal != 2 || filtered.AgentActive != 1 || filtered.AgentWaiting != 1 ||
+		filtered.AgentFailed != 0 || filtered.AgentInterrupted != 0 || filtered.AgentUnknown != 0 {
+		t.Fatalf("unexpected filtered counters: %+v", filtered)
+	}
+
+	if got := agentCountLabel(filtered); got != "1/2" {
+		t.Fatalf("agentCountLabel() = %q, want %q", got, "1/2")
+	}
+}
+
 func testSessions(count int) []session.Session {
 	sessions := make([]session.Session, count)
 	for i := range count {

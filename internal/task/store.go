@@ -354,7 +354,7 @@ func read(dir *privatefs.Dir, name string) (Ledger, error) {
 		return emptyLedger(), nil
 	}
 
-	if errors.Is(err, privatefs.ErrUnsafe) {
+	if errors.Is(err, privatefs.ErrLimit) {
 		return Ledger{}, errors.Join(ErrLedgerTooBig, err)
 	}
 

@@ -502,6 +502,8 @@ func keyBindings(cfg *config.Config) ([]keyBindingJSON, error) {
 		{Name: "help", Bind: keys.Help},
 		{Name: "cycle_mode", Bind: keys.CycleMode},
 		{Name: "agent_sort", Bind: keys.AgentSort},
+		{Name: "menu", Bind: keys.Menu},
+		{Name: "inbox_group", Bind: keys.InboxGroup},
 		{Name: "page_up", Bind: keys.PageUp},
 		{Name: "page_down", Bind: keys.PageDown},
 		{Name: "top", Bind: keys.Top},

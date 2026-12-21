@@ -266,18 +266,11 @@ func (local *Local) startTask(
 ) (action.StartedTask, error) {
 	none := action.StartedTask{ID: "", Kind: "", Number: 0, Directory: "", Branch: "", Session: ""}
 
-	service, place, err := local.startPlace(ctx, caller, input.Project)
-	if err != nil {
-		return none, err
-	}
-
-	record, err := service.Start(ctx, place, task.Request{
+	request := task.Request{
 		Harness: input.Harness,
 		Title:   strings.TrimSpace(input.Title),
 		Location: task.Location{
-			Where: task.Where(
-				input.Where,
-			),
+			Where:     task.Where(input.Where),
 			Branch:    input.Branch,
 			Remote:    input.Remote,
 			Directory: input.Directory,
@@ -285,7 +278,14 @@ func (local *Local) startTask(
 			TaskTitle: "",
 		},
 		Layout: input.Layout,
-	})
+	}
+
+	service, place, err := local.startPlace(ctx, caller, input.Project, request)
+	if err != nil {
+		return none, err
+	}
+
+	record, err := service.Start(ctx, place, request)
 	started := action.StartedTask{
 		ID:        record.ID,
 		Kind:      string(record.Kind),
@@ -306,16 +306,23 @@ func (local *Local) startPlace(
 	ctx context.Context,
 	caller action.Caller,
 	dir string,
+	request task.Request,
 ) (*task.Service, task.Place, error) {
 	if dir == "" || caller.Pane != "" || os.Getenv(paneEnvironment) != "" {
 		service, place, err := local.taskPlace(ctx, caller)
-		if err != nil || dir == "" {
+		if err != nil {
 			return service, place, err
 		}
 
-		place, err = local.projectPlace(ctx, place, dir)
+		if dir == "" {
+			if err := service.ValidateStart(place.Project, request); err != nil {
+				return service, place, oops.In("app").With("operation", "start_task").Wrap(err)
+			}
 
-		return service, place, err
+			return service, place, nil
+		}
+
+		return local.validatedProjectPlace(ctx, service, place, dir, request)
 	}
 
 	service, err := local.taskService()
@@ -323,13 +330,53 @@ func (local *Local) startPlace(
 		return nil, task.Place{}, err
 	}
 
-	place, err := local.projectPlace(
+	return local.validatedProjectPlace(
 		ctx,
+		service,
 		task.Place{Pane: "", Session: "", Dir: "", Project: "", Task: ""},
 		dir,
+		request,
 	)
+}
 
-	return service, place, err
+func (local *Local) validatedProjectPlace(
+	ctx context.Context,
+	service *task.Service,
+	from task.Place,
+	dir string,
+	request task.Request,
+) (*task.Service, task.Place, error) {
+	catalog, err := local.projectCatalog()
+	if err != nil {
+		return service, from, err
+	}
+
+	p, err := catalog.Resolve(ctx, dir)
+	if err != nil {
+		return service, from, oops.In("app").With("operation", "resolve_project").Wrap(err)
+	}
+
+	root := ""
+	if p.Kind == project.KindGit {
+		root = p.Root
+	}
+
+	if err := service.ValidateStart(root, request); err != nil {
+		return service, from, oops.In("app").With("operation", "start_task").Wrap(err)
+	}
+
+	opened, err := project.Open(ctx, local.server, p, false)
+	if err != nil {
+		return service, from, oops.In("app").With("operation", "open_project").Wrap(err)
+	}
+
+	return service, task.Place{
+		Pane:    from.Pane,
+		Session: opened.Session.ID,
+		Dir:     p.Root,
+		Project: p.Root,
+		Task:    "",
+	}, nil
 }
 
 func (local *Local) offerTask(

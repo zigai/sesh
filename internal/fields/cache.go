@@ -87,12 +87,9 @@ func mergeCache(dir *privatefs.Dir, name string, updates map[string]CacheEntry) 
 	}
 
 	if err == nil {
-		cached, err := decodeCache(data)
-		if err != nil {
-			return err
+		if cached, decodeErr := decodeCache(data); decodeErr == nil {
+			maps.Copy(entries, cached)
 		}
-
-		maps.Copy(entries, cached)
 	}
 
 	for row, entry := range updates {

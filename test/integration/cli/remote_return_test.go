@@ -61,7 +61,7 @@ func TestRemotePickerReturnsAcrossSSH(t *testing.T) {
 		t,
 		configPath,
 		fmt.Sprintf(
-			"[agent_sessions]\nenabled = false\n\n[remote]\nenabled = true\nreturn_to_origin = false\nssh_path = %q\n",
+			"[agent_sessions]\nenabled = false\n\n[remote]\nenabled = true\nssh_path = %q\n",
 			fixture.sshWrapper,
 		)+
 			remoteConnectionsTOML(

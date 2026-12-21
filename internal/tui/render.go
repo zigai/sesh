@@ -648,7 +648,7 @@ func rowStyles(cfg *config.Config, prefixWidth int, width int) sessionRowStyles 
 
 	nameStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(fg))
 	selectedNameStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("255")).
+		Foreground(lipgloss.Color(selectedForegroundColor(cfg.Theme.Selected, "255"))).
 		Background(selectedBg).
 		Bold(true)
 	selectedPad := lipgloss.NewStyle().Background(selectedBg)
@@ -836,6 +836,14 @@ func (m *Model) writeSessionFormatRight(
 
 func agentCountLabel(s session.Session) string {
 	return fmt.Sprintf("%d/%d", s.AgentActive, s.AgentTotal)
+}
+
+func selectedForegroundColor(selectedBg string, defaultColor string) string {
+	if config.ContrastForeground(selectedBg) == "#1e1e2e" {
+		return "#1e1e2e"
+	}
+
+	return defaultColor
 }
 
 func (m *Model) agentStatusStyle() string {

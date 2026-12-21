@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zigai/sesh/internal/project"
@@ -128,5 +129,47 @@ func TestCloneNamesTheProjectAfterTheRepository(t *testing.T) {
 
 	if _, err := catalog.Clone(t.Context(), "file://"+bare); !errors.Is(err, project.ErrExists) {
 		t.Fatalf("second Clone() error = %v, want ErrExists", err)
+	}
+}
+
+func TestCreateInitializesMissingFirstRootAndReportsUncreatableRoot(t *testing.T) {
+	base := realTempDir(t)
+	missingRoot := filepath.Join(base, "Projects")
+	catalog := newCatalog(t, []string{missingRoot}, nil)
+
+	created, err := catalog.Create(t.Context(), "demo")
+	if err != nil {
+		t.Fatalf("Create() with missing first root error = %v", err)
+	}
+
+	if created.Name != "demo" || created.Root != filepath.Join(missingRoot, "demo") {
+		t.Fatalf("Create() = %+v, want demo under %s", created, missingRoot)
+	}
+
+	blocker := filepath.Join(base, "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	blockedCatalog := newCatalog(t, []string{filepath.Join(blocker, "child")}, nil)
+	if _, err := blockedCatalog.Create(
+		t.Context(),
+		"demo",
+	); !errors.Is(
+		err,
+		project.ErrRootMissing,
+	) {
+		t.Fatalf("Create() under non-directory root error = %v, want ErrRootMissing", err)
+	}
+
+	if _, err := catalog.Create(
+		t.Context(),
+		strings.Repeat("a", 300),
+	); errors.Is(
+		err,
+		project.ErrExists,
+	) ||
+		!errors.Is(err, project.ErrNameInvalid) {
+		t.Fatalf("Create(300 bytes) error = %v, want ErrNameInvalid and not ErrExists", err)
 	}
 }

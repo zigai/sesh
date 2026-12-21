@@ -45,6 +45,7 @@ var (
 	errColumnPriorityUnknown   = errors.New("unknown display field")
 	errColumnPriorityDuplicate = errors.New("duplicate display field")
 	errDuplicateKeyBinding     = errors.New("duplicate key binding")
+	errInvalidPickerKey        = errors.New("invalid picker key")
 	errInvalidSessionKey       = errors.New("invalid session key")
 	errDisplayModesEmpty       = errors.New("display modes cannot be empty")
 	errDisplayModeInvalid      = errors.New("invalid display mode")
@@ -475,9 +476,26 @@ func ValidateKeyConfig(keys KeyConfig) error {
 	}
 
 	for _, entry := range keyEntries {
+		if strings.TrimSpace(entry.key) == "" {
+			continue
+		}
+
+		if !ValidPickerKey(entry.key) {
+			return fmt.Errorf("%w: keys.%s = %q", errInvalidPickerKey, entry.name, entry.key)
+		}
+
 		normalized := PickerKeyName(entry.key)
 		if normalized == "" {
 			continue
+		}
+
+		if isFixedNavigationKey(normalized) {
+			return fmt.Errorf(
+				"%w: keys.%s cannot reuse fixed navigation key %q",
+				errDuplicateKeyBinding,
+				entry.name,
+				normalized,
+			)
 		}
 
 		if previous, exists := seen[normalized]; exists {
@@ -529,11 +547,7 @@ func NormalizeStatusTimeFormat(format string) string {
 func ValidateThemeConfig(theme ThemeConfig) error {
 	if theme.Preset != "" {
 		if _, ok := LookupPreset(theme.Preset); !ok {
-			return fmt.Errorf(
-				"%w %q: expected dracula, catppuccin, catppuccin-latte, tokyo-night, gruvbox, nord, or terminal",
-				errThemePresetInvalid,
-				theme.Preset,
-			)
+			return invalidThemePresetError(theme.Preset)
 		}
 	}
 
@@ -955,7 +969,7 @@ func validateSessionPrefix(keys KeyConfig, seen map[string]string) error {
 	}
 
 	prefix := PickerKeyName(keys.SessionPrefix)
-	if prefix == "" || PickerKeyTypes(prefix) {
+	if prefix == "" || !ValidPickerKey(keys.SessionPrefix) || PickerKeyTypes(prefix) {
 		return fmt.Errorf(
 			"%w %q: expected alt or a key that does not type into the search field",
 			errSessionPrefixInvalid,
@@ -963,17 +977,12 @@ func validateSessionPrefix(keys KeyConfig, seen map[string]string) error {
 		)
 	}
 
-	for _, fixed := range [][]string{
-		PickerSelectKeys, PickerCloseKeys, PickerHandoffKeys,
-		PickerStepUpKeys, PickerStepDownKeys, PickerGroupUpKeys, PickerGroupDownKeys,
-	} {
-		if slices.Contains(fixed, prefix) {
-			return fmt.Errorf(
-				"%w %q: the picker already uses it",
-				errSessionPrefixInvalid,
-				keys.SessionPrefix,
-			)
-		}
+	if isFixedNavigationKey(prefix) {
+		return fmt.Errorf(
+			"%w %q: the picker already uses it",
+			errSessionPrefixInvalid,
+			keys.SessionPrefix,
+		)
 	}
 
 	if previous, exists := seen[prefix]; exists {
@@ -1044,4 +1053,17 @@ func validateSessionKeys(keys KeyConfig, seen map[string]string) error {
 	}
 
 	return nil
+}
+
+func isFixedNavigationKey(normalized string) bool {
+	for _, fixed := range [][]string{
+		PickerSelectKeys, PickerCloseKeys, PickerHandoffKeys,
+		PickerStepUpKeys, PickerStepDownKeys, PickerGroupUpKeys, PickerGroupDownKeys,
+	} {
+		if slices.Contains(fixed, normalized) {
+			return true
+		}
+	}
+
+	return false
 }

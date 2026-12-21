@@ -3,6 +3,8 @@ package action
 import (
 	"errors"
 	"fmt"
+
+	"github.com/zigai/sesh/internal/snapshot/store"
 )
 
 const (
@@ -11,7 +13,8 @@ const (
 )
 
 var (
-	ErrMixedGenerations = errors.New("selected saved sessions belong to different generations")
+	ErrMixedGenerations   = errors.New("selected saved sessions belong to different generations")
+	ErrInvalidOperationID = errors.New("operation ID must be 32 lowercase hexadecimal characters")
 
 	SnapshotSave = define(Descriptor{
 		ID:      "snapshot.save",
@@ -61,7 +64,8 @@ var (
 			newParam(
 				"operation",
 				ParamText,
-				"Restore under this operation ID; an existing operation resumes without replaying uncertain effects",
+				"Restore under this 32-character lowercase hex operation ID; "+
+					"an existing operation resumes without replaying uncertain effects",
 			),
 			newParam(
 				"no-processes",
@@ -194,10 +198,18 @@ func bindRestoreSnapshot(subject Subject, values Values) (RestoreSnapshot, error
 		sessions = append(sessions, target.ID)
 	}
 
+	operation := values.String("operation")
+	if operation != "" && !store.ValidOperationID(operation) {
+		return RestoreSnapshot{}, Wrap(
+			CodeInvalidArgument,
+			fmt.Errorf("%w: %q", ErrInvalidOperationID, operation),
+		)
+	}
+
 	return RestoreSnapshot{
 		Generation:      generation,
 		Sessions:        sessions,
-		Operation:       values.String("operation"),
+		Operation:       operation,
 		LaunchProcesses: !values.Bool("no-processes"),
 		AllowMissingDir: values.Bool("allow-missing-dir"),
 		OnCollision:     values.String("on-collision"),

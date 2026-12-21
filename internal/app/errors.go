@@ -17,12 +17,14 @@ import (
 	"github.com/zigai/sesh/internal/snapshot/restore"
 	"github.com/zigai/sesh/internal/snapshot/store"
 	"github.com/zigai/sesh/internal/task"
+	"github.com/zigai/sesh/internal/work"
 )
 
 var classifications = []classification{
 	// The first match wins, so uncertain outcomes come before failures that may accompany them.
 	{context.Canceled, action.CodeCanceled},
 	{store.ErrUncertain, action.CodeUncertain},
+	{work.ErrUncertain, action.CodeUncertain},
 	{session.ErrUncertain, action.CodeUncertain},
 	{restore.ErrExecutionUncertain, action.CodeUncertain},
 	{restore.ErrPriorUncertainty, action.CodeUncertain},
@@ -90,6 +92,7 @@ var classifications = []classification{
 	{project.ErrNameTaken, action.CodeAlreadyExists},
 	{project.ErrExists, action.CodeAlreadyExists},
 	{project.ErrNoRoot, action.CodeUnavailable},
+	{project.ErrRootMissing, action.CodeUnavailable},
 	{project.ErrSessionNotFound, action.CodeNotFound},
 }
 

@@ -35,8 +35,8 @@ type SwitchRequest struct {
 }
 
 // InvokingClient is the tmux client that asked for a switch. The switch is refused with
-// ErrInvokingClientUnavailable when either field is empty or the client no longer displays
-// the origin session.
+// ErrInvokingClientUnavailable when Name is empty or, when OriginSessionID is set, the
+// client no longer displays that session.
 type InvokingClient struct {
 	Name            string
 	OriginSessionID string
@@ -166,7 +166,7 @@ func (w *Workflow) Switch(ctx context.Context, req SwitchRequest) (EnterOutcome,
 			Wrap(gotmux.ErrInvalidArgument)
 	}
 
-	if req.Client != nil && (req.Client.Name == "" || req.Client.OriginSessionID == "") {
+	if req.Client != nil && req.Client.Name == "" {
 		return EnterOutcome{}, invokingClientUnavailable()
 	}
 
@@ -457,11 +457,17 @@ func selectOriginClient(
 		}
 
 		displayed, ok := client.SessionID.Get()
-		if client.Control || !ok || string(displayed) != originSessionID {
+		if client.Control || !ok ||
+			(originSessionID != "" && string(displayed) != originSessionID) {
 			return gotmux.ClientInfo{}, previousSession{}, oops.In("session").
 				Code("client_unavailable").
 				With("operation", "select_client").
 				Wrap(ErrInvokingClientUnavailable)
+		}
+
+		sessionID := originSessionID
+		if sessionID == "" {
+			sessionID = string(displayed)
 		}
 
 		originName, ok := client.Raw("session_name")
@@ -472,7 +478,7 @@ func selectOriginClient(
 				Wrap(gotmux.ErrProtocol)
 		}
 
-		return client, previousSession{Name: string(originName), ID: originSessionID}, nil
+		return client, previousSession{Name: string(originName), ID: sessionID}, nil
 	}
 
 	return gotmux.ClientInfo{}, previousSession{}, oops.In("session").
@@ -683,11 +689,16 @@ func (w *Workflow) clientForSession(
 	}
 
 	displayed, ok := client.SessionID.Get()
-	if client.Control || !ok || string(displayed) != originSessionID {
+	if client.Control || !ok || (originSessionID != "" && string(displayed) != originSessionID) {
 		return gotmux.ClientInfo{}, previousSession{}, oops.In("session").
 			Code("client_unavailable").
 			With("operation", "select_client").
 			Wrap(ErrInvokingClientUnavailable)
+	}
+
+	sessionID := originSessionID
+	if sessionID == "" {
+		sessionID = string(displayed)
 	}
 
 	originName, ok := client.Raw("session_name")
@@ -698,7 +709,7 @@ func (w *Workflow) clientForSession(
 			Wrap(gotmux.ErrProtocol)
 	}
 
-	return client, previousSession{Name: string(originName), ID: originSessionID}, nil
+	return client, previousSession{Name: string(originName), ID: sessionID}, nil
 }
 
 func (w *Workflow) createSession(

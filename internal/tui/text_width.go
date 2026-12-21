@@ -9,13 +9,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/zigai/sesh/internal/config"
+	"github.com/zigai/sesh/internal/display"
 )
 
-const (
-	ellipsis           = "…"
-	ellipsisLength     = 1
-	compactAgeMaxHours = 99
-)
+const compactAgeMaxHours = 99
 
 func SanitizeTerminalText(s string) string {
 	if s == "" {
@@ -140,20 +137,7 @@ func formatAgentStatusAgeAt(t time.Time, now time.Time, format string) string {
 }
 
 func truncateLeftWidth(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-
-	currentWidth := ansi.StringWidth(s)
-	if currentWidth <= width {
-		return s
-	}
-
-	if width <= ellipsisLength {
-		return ansi.TruncateLeft(s, currentWidth-width, "")
-	}
-
-	return ansi.TruncateLeft(s, currentWidth-width+ellipsisLength, ellipsis)
+	return display.TruncateLeft(s, width)
 }
 
 func isBidiOrDangerousControl(r rune) bool {

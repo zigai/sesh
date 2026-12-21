@@ -75,20 +75,22 @@ func Resolve(cfg *config.Config, locations Locations) (Workspace, error) {
 	}
 
 	for _, path := range []struct {
-		target   *string
-		value    string
-		fallback string
+		target     *string
+		value      string
+		fallback   string
+		configured bool
 	}{
-		{&workspace.Repository, locations.Repository, filepath.Join(dataDir, "snapshots")},
-		{&workspace.LeaseRoot, locations.LeaseRoot, filepath.Join(dataDir, "leases")},
-		{&workspace.History, locations.History, filepath.Join(stateDir, "history.json")},
+		{&workspace.Repository, locations.Repository, filepath.Join(dataDir, "snapshots"), false},
+		{&workspace.LeaseRoot, locations.LeaseRoot, filepath.Join(dataDir, "leases"), false},
+		{&workspace.History, locations.History, filepath.Join(stateDir, "history.json"), false},
 		{
 			&workspace.FinalSaveStatus,
 			locations.FinalSaveStatus,
 			filepath.Join(stateDir, automation.FinalSaveStatusName),
+			false,
 		},
-		{&workspace.AgentStore, locations.AgentStore, cfg.AgentStatus.StorePath},
-		{&workspace.WorktreeDir, os.Getenv(worktreeDirEnvironment), filepath.Join(home, "Worktrees")},
+		{&workspace.AgentStore, locations.AgentStore, cfg.AgentStatus.StorePath, locations.AgentStore == ""},
+		{&workspace.WorktreeDir, os.Getenv(worktreeDirEnvironment), filepath.Join(home, "Worktrees"), false},
 	} {
 		value := path.value
 		if value == "" {
@@ -99,7 +101,16 @@ func Resolve(cfg *config.Config, locations Locations) (Workspace, error) {
 			continue
 		}
 
-		absolute, err := filepath.Abs(value)
+		var (
+			absolute string
+			err      error
+		)
+		if path.configured {
+			absolute, err = config.ResolvePath(value)
+		} else {
+			absolute, err = filepath.Abs(value)
+		}
+
 		if err != nil {
 			return Workspace{}, oops.In("app").
 				With("operation", "resolve_workspace_path", "path", value).

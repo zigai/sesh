@@ -216,3 +216,54 @@ func daemonCheck(t *testing.T, opts doctor.Options) doctor.Result {
 
 	return findCheck(results, doctor.CheckAutosaveDaemon)
 }
+
+func TestUnverifiableDaemonReportsCauseWithoutBlankPathOrBrokenFix(t *testing.T) {
+	t.Parallel()
+
+	t.Run("missing runtime path reports error and omits systemctl", func(t *testing.T) {
+		t.Parallel()
+
+		check := daemonCheck(t, doctor.Options{
+			Daemon: doctor.Daemon{
+				State:        doctor.DaemonUnverifiable,
+				RuntimeError: "runtime socket path exceeds 107-byte limit",
+			},
+		})
+		if check.Status != doctor.StatusWarn || check.Reason != doctor.ReasonUnverifiable {
+			t.Fatalf("unexpected check: %+v", check)
+		}
+
+		if strings.Contains(check.Message, "at  could") ||
+			!strings.Contains(check.Message, "exceeds 107-byte limit") {
+			t.Fatalf("message = %q, want cause without blank path", check.Message)
+		}
+
+		if check.Fix != nil {
+			t.Fatalf("expected no systemctl fix without valid runtime path, got %+v", check.Fix)
+		}
+	})
+
+	t.Run("no user manager omits systemctl even when fallback path exists", func(t *testing.T) {
+		t.Parallel()
+
+		check := daemonCheck(t, doctor.Options{
+			Daemon: doctor.Daemon{
+				State:         doctor.DaemonUnverifiable,
+				RuntimePath:   "/tmp/sesh-1000/sesh/daemon-1.sock",
+				RuntimeError:  "permission denied",
+				NoUserManager: true,
+			},
+		})
+		if check.Status != doctor.StatusWarn || check.Reason != doctor.ReasonUnverifiable {
+			t.Fatalf("unexpected check: %+v", check)
+		}
+
+		if check.Fix != nil {
+			t.Fatalf("expected no systemctl fix when XDG_RUNTIME_DIR is unset, got %+v", check.Fix)
+		}
+
+		if len(check.Details) == 0 || check.Details[0] != "permission denied" {
+			t.Fatalf("details = %v, want permission denied", check.Details)
+		}
+	})
+}

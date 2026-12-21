@@ -95,6 +95,10 @@ func (c Catalog) List() ([]Project, error) {
 
 	for _, root := range c.roots {
 		found, err := repositoriesUnder(root)
+		if errors.Is(err, ErrRootMissing) {
+			continue
+		}
+
 		if err != nil {
 			return nil, err
 		}
@@ -109,6 +113,10 @@ func (c Catalog) List() ([]Project, error) {
 
 	for _, folder := range c.extra {
 		resolved, err := filepath.EvalSymlinks(folder)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
 		if err != nil {
 			return nil, oops.In("project").
 				Code("project_list_failed").
@@ -185,6 +193,10 @@ func repositoryOf(ctx context.Context, dir string) (repository, bool, error) {
 func repositoriesUnder(root string) ([]Project, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrRootMissing, root)
+		}
+
 		return nil, oops.In("project").
 			Code("project_list_failed").
 			With("operation", "list_root").
@@ -255,5 +267,12 @@ func expandAll(paths []string) ([]string, error) {
 }
 
 func within(path string, dir string) bool {
-	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+	if path == "" || dir == "" {
+		return false
+	}
+
+	relative, err := filepath.Rel(dir, path)
+
+	return err == nil && relative != ".." &&
+		!strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
