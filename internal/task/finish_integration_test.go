@@ -32,6 +32,9 @@ type finishFixture struct {
 	closed []string
 	record task.Record
 	repo   string
+
+	popupErr      error
+	finishCommand []string
 }
 
 func TestFinishRefusesToLoseUnmergedCommitsAndChanges(t *testing.T) {
@@ -385,6 +388,62 @@ func TestFinishingAStoppedRemovalAgainRefusesChangesMadeSince(t *testing.T) {
 	assertTaskRemoved(t, f)
 }
 
+func TestFinishingAStoppedRemovalAgainRefusesCommitsMadeSince(t *testing.T) {
+	f := newFinishFixture(t)
+	f.prs.pr, f.prs.found = task.PullRequest{Number: 7, State: task.PRMerged, URL: ""}, true
+
+	f.popupErr = errors.New("popup stays open")
+	if _, err := f.service.Finish(
+		t.Context(),
+		f.record.ID,
+		task.FinishOptions{Discard: false, SkipRun: false},
+	); err == nil {
+		t.Fatal("Finish() with a popup that does not close succeeded")
+	}
+
+	assertStoredTaskState(t, f, task.StateFinishing)
+
+	f.popupErr = nil
+
+	commit(t, f.record.Directory)
+
+	_, err := f.service.Finish(
+		t.Context(),
+		f.record.ID,
+		task.FinishOptions{Discard: false, SkipRun: false},
+	)
+
+	var loss *task.LossError
+	if !errors.As(err, &loss) || loss.UnmergedCommits != 1 || loss.ChangedFiles != 0 ||
+		loss.ClosedUnmerged {
+		t.Fatalf("Finish() error = %v, want 1 unmerged commit", err)
+	}
+
+	runGit(t, f.repo, "rev-parse", "--verify", f.record.Branch)
+}
+
+func TestFinishRefusesWorkSavedWhileTheFinishCommandRuns(t *testing.T) {
+	f := newFinishFixture(t)
+	f.finishCommand = []string{"sh", "-c", "echo draft > notes"}
+
+	_, err := f.service.Finish(
+		t.Context(),
+		f.record.ID,
+		task.FinishOptions{Discard: false, SkipRun: false},
+	)
+
+	var loss *task.LossError
+	if !errors.As(err, &loss) || loss.ChangedFiles != 1 {
+		t.Fatalf("Finish() error = %v, want 1 changed file", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(f.record.Directory, "notes")); err != nil {
+		t.Fatalf("work saved by the finish command is gone: %v", err)
+	}
+
+	assertTaskKept(t, f)
+}
+
 func TestFinishLeavesACheckoutSeshDidNotCreateWithItsWork(t *testing.T) {
 	t.Parallel()
 
@@ -698,6 +757,9 @@ func newFinishFixture(t *testing.T) *finishFixture {
 		closed: nil,
 		record: task.EmptyRecord(),
 		repo:   "",
+
+		popupErr:      nil,
+		finishCommand: nil,
 	}
 
 	catalog, err := project.NewCatalog(
@@ -733,10 +795,15 @@ func newFinishFixture(t *testing.T) *finishFixture {
 		SleepingAgentCommand: nil,
 		PRs:                  f.prs,
 		ClosePopup: func(_ context.Context, id string) error {
+			if f.popupErr != nil {
+				return f.popupErr
+			}
+
 			f.closed = append(f.closed, id)
 
 			return nil
 		},
+		FinishCommand: func(string) []string { return f.finishCommand },
 	})
 
 	f.repo = initRepository(t, filepath.Join(f.base, "code", "shop"))

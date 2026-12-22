@@ -71,16 +71,18 @@ type Record struct {
 	Branch    string `json:"branch"`
 	Base      string `json:"base"`
 	// OwnsWorktree and OwnsBranch record what sesh created, which is all finishing removes.
-	OwnsWorktree bool        `json:"ownsWorktree"`
-	OwnsBranch   bool        `json:"ownsBranch"`
-	Upstream     string      `json:"upstream"`
-	CreatedAt    int64       `json:"createdAt"`
-	Title        string      `json:"title"`
-	WindowName   string      `json:"windowName"`
-	Resume       Resume      `json:"resume"`
-	PR           PullRequest `json:"pr"`
-	Runs         []Run       `json:"runs"`
-	Owner        Process     `json:"owner"`
+	OwnsWorktree bool   `json:"ownsWorktree"`
+	OwnsBranch   bool   `json:"ownsBranch"`
+	Upstream     string `json:"upstream"`
+	// FinishTip is the branch tip a finish accepted; commits beyond it were never accepted.
+	FinishTip  string      `json:"finishTip"`
+	CreatedAt  int64       `json:"createdAt"`
+	Title      string      `json:"title"`
+	WindowName string      `json:"windowName"`
+	Resume     Resume      `json:"resume"`
+	PR         PullRequest `json:"pr"`
+	Runs       []Run       `json:"runs"`
+	Owner      Process     `json:"owner"`
 }
 
 type Process struct {
@@ -205,6 +207,7 @@ func EmptyRecord() Record {
 		OwnsWorktree: false,
 		OwnsBranch:   false,
 		Upstream:     "",
+		FinishTip:    "",
 		CreatedAt:    0,
 		Title:        "",
 		WindowName:   "",

@@ -131,7 +131,7 @@ func (s *Service) refreshPR(ctx context.Context, record Record) (Record, string,
 // Finish removes only the worktree and branch sesh created. Without discard it refuses to lose
 // unmerged commits, uncommitted changes, or a pull request closed without merging. A failing
 // finish command stops it; a stopped finish leaves the task finishing, and finishing again
-// completes it, still refusing uncommitted changes without discard.
+// completes it, still refusing changes and commits made since without discard.
 func (s *Service) Finish(ctx context.Context, id string, opts FinishOptions) (Record, error) {
 	record, err := s.record(ctx, id)
 	if err != nil {
@@ -177,12 +177,19 @@ func (s *Service) prepareFinish(
 	record Record,
 	opts FinishOptions,
 ) (Record, error) {
-	if !opts.Discard {
-		mergedHead := ""
+	tip, err := branchTip(ctx, record)
+	if err != nil {
+		return record, err
+	}
 
+	record.FinishTip = tip
+	mergedHead := ""
+
+	if !opts.Discard {
 		refreshed, head, _, refreshErr := s.refreshPR(ctx, record)
 		if refreshErr == nil {
 			record = refreshed
+			record.FinishTip = tip
 			mergedHead = head
 		} else {
 			logFinishPRLookup(ctx, record.ID, refreshErr)
@@ -197,7 +204,15 @@ func (s *Service) prepareFinish(
 		return record, nil
 	}
 
-	return record, s.runFinish(ctx, record)
+	if err := s.runFinish(ctx, record); err != nil {
+		return record, err
+	}
+
+	if opts.Discard {
+		return record, nil
+	}
+
+	return record, s.checkLoss(ctx, record, mergedHead)
 }
 
 func logFinishPRLookup(ctx context.Context, id string, err error) {
@@ -232,14 +247,70 @@ func checkResumedLoss(ctx context.Context, record Record, opts FinishOptions) er
 		return nil
 	}
 
-	// The stopped attempt already accounted for the branch's commits, but the worktree stayed
-	// open and can have gained changes since.
+	// The stopped attempt accepted the branch up to FinishTip, but the worktree stayed open and
+	// can have gained changes and commits since.
 	changed, err := changedFiles(ctx, record)
 	if err != nil {
 		return err
 	}
 
-	return lossOf(LossError{UnmergedCommits: 0, ChangedFiles: changed, ClosedUnmerged: false})
+	commits, err := commitsBeyondTip(ctx, record)
+	if err != nil {
+		return err
+	}
+
+	return lossOf(LossError{UnmergedCommits: commits, ChangedFiles: changed, ClosedUnmerged: false})
+}
+
+func branchTip(ctx context.Context, record Record) (string, error) {
+	if !record.OwnsBranch {
+		return "", nil
+	}
+
+	exists, err := branchExists(ctx, record.Project, record.Branch)
+	if err != nil || !exists {
+		return "", err
+	}
+
+	tip, err := git.Output(
+		ctx,
+		record.Project,
+		"rev-parse",
+		"--verify",
+		"refs/heads/"+record.Branch,
+	)
+	if err != nil {
+		return "", fmt.Errorf("read branch tip: %w", err)
+	}
+
+	return strings.TrimSpace(tip), nil
+}
+
+func commitsBeyondTip(ctx context.Context, record Record) (int, error) {
+	if record.FinishTip == "" || !record.OwnsBranch {
+		return 0, nil
+	}
+
+	exists, err := branchExists(ctx, record.Project, record.Branch)
+	if err != nil || !exists {
+		return 0, err
+	}
+
+	count, err := git.Output(
+		ctx,
+		record.Project,
+		"rev-list", "--count", "refs/heads/"+record.Branch, "--not", record.FinishTip,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("count commits since the accepted tip: %w", err)
+	}
+
+	commits, err := strconv.Atoi(count)
+	if err != nil {
+		return 0, fmt.Errorf("parse commits since the accepted tip: %w", err)
+	}
+
+	return commits, nil
 }
 
 func (s *Service) runFinish(ctx context.Context, record Record) error {
