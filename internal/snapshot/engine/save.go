@@ -230,7 +230,8 @@ func observeCarryingResumeEvidence(
 		pane := &observation.Manifest.Panes[i]
 
 		launch, ok := baseline[paneProcess{pane: pane.ID, birth: string(pane.Launch.Birth)}]
-		if ok && pane.Launch.Recovery != model.RecoveryResume {
+		if ok && pane.Launch.Recovery != model.RecoveryResume &&
+			sameExecutableName(pane.Launch.Executable, launch.Executable) {
 			zerolog.Ctx(ctx).Warn().
 				Str("component", "snapshot").
 				Str("operation", "carry_resume").
@@ -249,6 +250,11 @@ func observeCarryingResumeEvidence(
 	}
 
 	return observation, carried, nil
+}
+
+func sameExecutableName(observed model.Bytes, baseline model.Bytes) bool {
+	return len(observed) > 0 && len(baseline) > 0 &&
+		filepath.Base(string(observed)) == filepath.Base(string(baseline))
 }
 
 func resumeBaseline(

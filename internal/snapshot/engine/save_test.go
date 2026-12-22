@@ -673,3 +673,42 @@ func TestSaveAcceptsAgentPaneWhoseProcessChanged(t *testing.T) {
 		t.Fatalf("current launch = %+v, want the replacement process", launch)
 	}
 }
+
+func TestSaveAcceptsPaneWhoseExecutableChangedToShellWithSameBirth(t *testing.T) {
+	r := testRepository(t)
+	leaseRoot, socketPath := testLeaseEndpoint(t)
+
+	shell := observationFixture()
+	shell.Manifest.Panes[0].Launch = model.Launch{
+		Executable: model.Bytes("/usr/bin/zsh"),
+		Arguments:  []model.Bytes{model.Bytes("zsh")},
+		Directory:  model.Bytes("/work"),
+		Birth:      model.Bytes("boot-a:100"),
+		Recovery:   model.RecoveryRestart,
+	}
+
+	for _, observation := range []capture.Observation{
+		agentObservation("boot-a:100", model.RecoveryResume),
+		shell,
+	} {
+		if _, err := save(
+			t.Context(),
+			r,
+			leaseRoot,
+			socketPath,
+			func(context.Context) (capture.Observation, error) { return observation, nil },
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, current, err := r.ReadPracticalCurrent(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if launch := current.Panes[0].Launch; launch.Recovery != model.RecoveryRestart ||
+		string(launch.Executable) != "/usr/bin/zsh" {
+		t.Fatalf("current launch = %+v, want zsh restart instead of carried resume", launch)
+	}
+}
