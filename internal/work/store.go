@@ -276,6 +276,15 @@ func (i Item) PRsEnded() bool {
 		!slices.ContainsFunc(linked, func(pr PRLink) bool { return !pr.Ended() })
 }
 
+func (i Item) latestPREnd() int64 {
+	var latest int64
+	for _, pr := range i.Linked() {
+		latest = max(latest, pr.EndedAtUnix)
+	}
+
+	return latest
+}
+
 func (i Item) reopened(now time.Time) Item {
 	i.FinishedAtUnix, i.FinishedBy, i.ReopenedAtUnix = 0, "", now.Unix()
 

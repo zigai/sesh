@@ -453,10 +453,7 @@ func (i Item) endedByPRs() bool {
 		return false
 	}
 
-	var latest int64
-	for _, pr := range i.Linked() {
-		latest = max(latest, pr.EndedAtUnix)
-	}
+	latest := i.latestPREnd()
 
 	return latest >= i.CreatedAtUnix && latest >= i.PromptAtUnix && latest >= i.ReopenedAtUnix
 }

@@ -135,7 +135,19 @@ func continuesItem(item Item, seen Sighting) bool {
 func reopenedBy(item Item, seen Sighting) bool {
 	moved := item.Server != seen.Server || item.Pane != seen.Pane || item.PanePID != seen.PanePID
 
-	return item.Finished() && (moved || unixOrZero(seen.PromptAt) > item.FinishedAtUnix)
+	return item.Finished() && (moved || unixOrZero(seen.PromptAt) > item.promptedAfter())
+}
+
+// promptedAfter is when a prompt starts to count as new. A pull request finishes an item by its
+// end time, not by the time a sync noticed it, as in endedByPRs.
+func (i Item) promptedAfter() int64 {
+	if i.FinishedBy == FinishedByPR {
+		if ended := i.latestPREnd(); ended > 0 {
+			return ended
+		}
+	}
+
+	return i.FinishedAtUnix
 }
 
 func same(a Item, b Item) bool {

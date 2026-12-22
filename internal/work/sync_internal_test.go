@@ -152,6 +152,33 @@ func TestAPullRequestThatEndedBeforeTheLatestPromptDoesNotFinishTheItem(t *testi
 	}
 }
 
+func TestAPromptThatFollowedTheMergeReopensAnItemTheSyncFinishedFirst(t *testing.T) {
+	item := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkBranch))
+	item.Harness = "claude"
+
+	finished := synced(item, prOpenedBeforeStart(4, task.PRMerged, ""))
+	if !finished.Finished() || finished.FinishedBy != FinishedByPR {
+		t.Fatalf("item = %+v, want it finished by its pull request", finished)
+	}
+
+	state := State{Version: Version, LastID: 1, Items: []Item{finished}}
+	prompt := time.Unix(startedAt+120, 0)
+	seen := []Sighting{{
+		Harness: "claude", Conversation: "c1", Resume: []string{"claude"}, Directory: "/code/shop",
+		PromptAt: prompt,
+	}}
+
+	state.Observe(
+		seen,
+		syncedAt.Add(time.Second),
+		func(string) (string, string) { return "fix", "" },
+	)
+
+	if state.Items[0].Finished() {
+		t.Errorf("item = %+v, want it open after a prompt that followed the merge", state.Items[0])
+	}
+}
+
 func TestAResumedItemWhosePullRequestEndedBeforeIsNotFinishedAgain(t *testing.T) {
 	state := State{
 		Version: Version,
