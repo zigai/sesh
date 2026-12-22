@@ -143,9 +143,15 @@ func TestStartTaskRejectsUnknownHarnessOrLayoutBeforeOpeningProject(t *testing.T
 		t.Fatal(err)
 	}
 
+	fakeClaude := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fakeClaude, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	cfg := config.DefaultConfig()
 	cfg.Projects.Roots = []string{roots}
 	cfg.Projects.Extra = []string{repoPath}
+	cfg.Tasks.Harness = []config.HarnessConfig{{Name: "claude", Command: []string{fakeClaude}}}
 
 	server, err := gotmux.New(gotmux.Config{SocketPath: filepath.Join(t.TempDir(), "absent.sock")})
 	if err != nil {
