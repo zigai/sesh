@@ -22,7 +22,7 @@ import (
 const (
 	replayFenceName         = "fence.json"
 	maxFenceRecords         = 16384
-	maxFenceBytes           = 2 << 20
+	maxFenceBytes           = 8 << 20
 	invocationDirName       = "receipts"
 	invocationLockName      = "receipts.lock"
 	invocationFileSuffix    = ".json"
@@ -210,7 +210,10 @@ func (s InvocationStore) Resolve(
 		return oops.In("remote").With("operation", "resolve_invocation").Wrap(ErrInvalidFrame)
 	}
 
-	lock, err := s.dir.Lock(ctx, invocationLockName)
+	lockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultConnect)
+	defer cancel()
+
+	lock, err := s.dir.Lock(lockCtx, invocationLockName)
 	if err != nil {
 		return oops.In("remote").With("operation", "resolve_invocation").Wrap(err)
 	}
@@ -591,6 +594,10 @@ func (s InvocationStore) writeReplayFence(fence ReplayFence) error {
 func (s InvocationStore) removeOtherProtocolRecord(name string) (bool, error) {
 	content, err := s.dir.Read(name, int64(maxInvocationBytes))
 	if err != nil {
+		if errors.Is(err, privatefs.ErrLimit) {
+			return false, nil
+		}
+
 		return false, oops.In("remote").With("operation", "prune_invocations").Wrap(err)
 	}
 

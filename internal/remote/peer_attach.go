@@ -111,7 +111,7 @@ func RunPeerAttachPrepare(
 	ctx context.Context,
 	opts PeerAttachOptions,
 	bootstrap AttachBootstrap,
-) (AttachPrepareResult, error) {
+) (result AttachPrepareResult, resultErr error) {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -126,7 +126,10 @@ func RunPeerAttachPrepare(
 	if err != nil {
 		return AttachPrepareResult{}, err
 	}
-	defer func() { _ = dir.Close() }()
+
+	defer func() {
+		resultErr = errors.Join(resultErr, dir.Close())
+	}()
 
 	store := NewCapabilityStore(dir)
 

@@ -279,6 +279,28 @@ func TestExecutePeerActionInterruptedWhileRunningIsUncertain(t *testing.T) {
 	}
 }
 
+func TestExecutePeerActionPersistsResultWhenCanceledAfterDispatch(t *testing.T) {
+	options, dispatcher := peerActionFixture(t)
+	request := liveActionRequest(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	dispatcher.dispatch = func(context.Context, action.Invocation) (any, error) {
+		cancel()
+
+		return action.KilledSession{Session: action.SessionRef{Name: "work"}}, nil
+	}
+
+	result, err := ExecutePeerAction(ctx, options, request)
+	if err != nil || !result.OK || result.Code == action.CodeUncertain {
+		t.Fatalf("ExecutePeerAction() = %#v, %v; want resolved success", result, err)
+	}
+
+	recorded, getErr := NewInvocationStore(options.Receipts).GetPeerResult(request.InvocationID)
+	if getErr != nil || !recorded.OK {
+		t.Fatalf("receipt = %#v, %v; want persisted success", recorded, getErr)
+	}
+}
+
 func TestExecutePeerActionIsUncertainWhenTheReceiptCannotBeResolved(t *testing.T) {
 	options, dispatcher, receiptsPath := peerActionFixtureAt(t)
 	request := liveActionRequest(t)

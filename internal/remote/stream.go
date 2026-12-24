@@ -121,6 +121,8 @@ func Stream(ctx context.Context, opts StreamOptions) error {
 			backoff = streamBackoffMin
 		}
 
+		pending.Wait()
+
 		yieldErr := opts.Yield(Frame{
 			Version:        0,
 			Type:           "",
@@ -131,9 +133,6 @@ func Stream(ctx context.Context, opts StreamOptions) error {
 			Snapshot:       nil,
 			Health:         nil,
 		}, streamErr, false)
-
-		pending.Wait()
-
 		if yieldErr != nil {
 			return yieldErr
 		}
@@ -313,6 +312,8 @@ func consumeFrames(
 				return acceptErr, acceptedSnapshot
 			}
 		case <-ctx.Done():
+			pending.Wait()
+
 			return oops.In("remote").
 					With("operation", "accept_stream_frame").
 					Wrap(ctx.Err()),
@@ -353,6 +354,8 @@ func readFrameWithTimeout(
 	select {
 	case <-ctx.Done():
 		_ = stream.Close()
+
+		<-result
 
 		return Frame{}, oops.In("remote").With("operation", "read_stream_frame").Wrap(ctx.Err())
 	case <-timer.C:

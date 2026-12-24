@@ -446,6 +446,51 @@ func TestPruneInvocationsRefusesWhenUnresolvedRecordsFillTheStore(t *testing.T) 
 	}
 }
 
+func TestReplayFenceFitsMaxRecords(t *testing.T) {
+	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
+
+	fence := ReplayFence{
+		Version:    ProtocolVersion,
+		Tombstones: make(map[string]Tombstone, maxFenceRecords),
+	}
+	now := time.Unix(1000, 0).UTC()
+	hexDigits := "0123456789abcdef"
+
+	for i := range maxFenceRecords {
+		id := strings.Repeat("0", 24) + string([]byte{
+			hexDigits[(i>>28)&0xf], hexDigits[(i>>24)&0xf],
+			hexDigits[(i>>20)&0xf], hexDigits[(i>>16)&0xf],
+			hexDigits[(i>>12)&0xf], hexDigits[(i>>8)&0xf],
+			hexDigits[(i>>4)&0xf], hexDigits[i&0xf],
+		})
+		fence.Tombstones[id] = Tombstone{
+			IntentDigest: strings.Repeat("b", 64),
+			Action:       action.SessionKill.ID,
+			Outcome:      outcomeOK,
+			RetiredAt:    now,
+		}
+	}
+
+	if err := store.writeReplayFence(fence); err != nil {
+		t.Fatalf("writeReplayFence(%d tombstones) error = %v", maxFenceRecords, err)
+	}
+}
+
+func TestPruneInvocationsSkipsOversizedUnreadableFile(t *testing.T) {
+	dir, path := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
+
+	oversized := filepath.Join(path, strings.Repeat("c", 32)+invocationFileSuffix)
+	if err := os.WriteFile(oversized, make([]byte, maxInvocationBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.prune(4, time.Unix(1000, 0).UTC()); err != nil {
+		t.Fatalf("prune() with oversized receipt error = %v", err)
+	}
+}
+
 func TestInvocationResultMapsDurableOutcomes(t *testing.T) {
 	invocation := Invocation{
 		Version:      ProtocolVersion,
@@ -573,7 +618,10 @@ func TestResolvedInvocationKeepsOutputThatFitsTheReceipt(t *testing.T) {
 		t.Fatalf("small receipt = %#v, %v; want success with its output", result, err)
 	}
 
-	if result, err := store.GetPeerResult(large.ID); err != nil || result.Code != action.CodePartial ||
+	if result, err := store.GetPeerResult(
+		large.ID,
+	); err != nil ||
+		result.Code != action.CodePartial ||
 		len(result.Output) != 0 {
 		t.Fatalf(
 			"oversized receipt = %#v, %v; want the partial outcome without output",

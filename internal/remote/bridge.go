@@ -441,7 +441,7 @@ func (server *BridgeServer) admit(connection net.Conn) bool {
 	server.connectionsMu.Lock()
 	defer server.connectionsMu.Unlock()
 
-	if len(server.connections) >= bridgeMaxConnections {
+	if server.closed.Load() || len(server.connections) >= bridgeMaxConnections {
 		<-server.handshakes
 
 		return false

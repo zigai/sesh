@@ -440,6 +440,65 @@ func TestReadFrameWithTimeoutClosesAndJoinsTimedOutRead(t *testing.T) {
 	}
 }
 
+type gatedFrameStream struct {
+	started    chan struct{}
+	closed     chan struct{}
+	release    chan struct{}
+	readExited chan struct{}
+}
+
+func (stream *gatedFrameStream) Read([]byte) (int, error) {
+	close(stream.started)
+	<-stream.release
+	close(stream.readExited)
+
+	return 0, io.EOF
+}
+
+func (stream *gatedFrameStream) Close() error {
+	close(stream.closed)
+
+	return nil
+}
+
+func TestReadFrameWithTimeoutJoinsReaderOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	stream := &gatedFrameStream{
+		started:    make(chan struct{}),
+		closed:     make(chan struct{}),
+		release:    make(chan struct{}),
+		readExited: make(chan struct{}),
+	}
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := readFrameWithTimeout(ctx, NewFrameReader(stream), stream, time.Second)
+		done <- err
+	}()
+
+	<-stream.started
+	cancel()
+	<-stream.closed
+
+	select {
+	case err := <-done:
+		t.Fatalf("readFrameWithTimeout returned (%v) before reader goroutine exited", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	close(stream.release)
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("readFrameWithTimeout() error = %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("readFrameWithTimeout did not return after reader exited")
+	}
+}
+
 func TestStreamIdentityRequiresMonotonicSequence(t *testing.T) {
 	var identity StreamIdentity
 

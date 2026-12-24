@@ -278,6 +278,22 @@ func TestRunPeerAttachConsumesAndRevokesCapability(t *testing.T) {
 
 	streams := AttachStreams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}
 
+	// The remote picker reads the capability to reach the origin while the client is attached.
+	live.onAttach = func(record StoredCapability) {
+		dir, err := openPrivateDir(bridgePath, false)
+		if err != nil {
+			t.Error(err)
+
+			return
+		}
+
+		defer func() { _ = dir.Close() }()
+
+		if _, err := NewCapabilityStore(dir).Read(record.Grant.AttachmentID, options.Now()); err != nil {
+			t.Errorf("capability unreadable while attached: %v", err)
+		}
+	}
+
 	if err := RunPeerAttach(
 		t.Context(),
 		options,
@@ -546,6 +562,8 @@ type fakeLiveServer struct {
 	attachErr   error
 	paneOwners  map[string]string
 	attached    []StoredCapability
+	//exhaustruct:optional
+	onAttach func(StoredCapability)
 }
 
 func (server *fakeLiveServer) Sessions(context.Context) ([]session.Session, error) {
@@ -564,6 +582,9 @@ func (server *fakeLiveServer) Attach(
 	defer server.mu.Unlock()
 
 	server.attached = append(server.attached, record)
+	if server.onAttach != nil {
+		server.onAttach(record)
+	}
 
 	return server.attachErr
 }

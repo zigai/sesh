@@ -465,6 +465,14 @@ func TestBridgeServerCloseRemovesOnlyItsOwnSocket(t *testing.T) {
 	if err := server.Close(); err != nil {
 		t.Fatalf("repeated Close() error = %v", err)
 	}
+
+	clientConn, serverConn := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+	defer func() { _ = serverConn.Close() }()
+
+	if server.admit(serverConn) {
+		t.Fatal("admit() accepted a connection after Close()")
+	}
 }
 
 func TestBridgeClientRejectsCancellation(t *testing.T) {
@@ -500,7 +508,10 @@ func TestBridgeRequestBoundClosesLongLivedConnections(t *testing.T) {
 
 	reader := bufio.NewReaderSize(connection, BridgeMaxFrameBytes)
 
-	if err := WriteMessage(connection, Message{Type: MessageTypeAuthRequest, Token: token}); err != nil {
+	if err := WriteMessage(
+		connection,
+		Message{Type: MessageTypeAuthRequest, Token: token},
+	); err != nil {
 		t.Fatal(err)
 	}
 
