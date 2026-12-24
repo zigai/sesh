@@ -745,6 +745,7 @@ func newRemoteAttachCommand() *cobra.Command {
 	cmd.Flags().String("pane", "", "Exact remote pane ID to select")
 	cmd.Flags().
 		String("origin-socket", "", "Explicit local tmux socket exposed through the scoped reverse bridge")
+	_ = cmd.MarkFlagRequired("origin-socket")
 	cmd.Flags().String("origin-label", "", "Fixed origin label shown by the remote peer")
 
 	return cmd
@@ -1009,6 +1010,14 @@ func runRemoteAttachSession(
 }
 
 func runRemoteAttach(cmd *cobra.Command, args []string) (resultErr error) {
+	originSocket, _ := cmd.Flags().GetString("origin-socket")
+	if !filepath.IsAbs(originSocket) {
+		return clibase.NewSafeExitError(
+			clibase.ExitCodeUsage,
+			cliError("validate_origin_socket", errOriginSocketNotAbsolute),
+		)
+	}
+
 	cfg, err := clibase.LoadCommandConfig(cmd.Context(), cmd)
 	if err != nil {
 		return err
@@ -1016,7 +1025,7 @@ func runRemoteAttach(cmd *cobra.Command, args []string) (resultErr error) {
 
 	connection, err := remote.FindConnection(cfg.Remote, args[0])
 	if err != nil {
-		return cliError("find_remote_connection", err)
+		return clibase.NewExitError(clibase.ExitCodeUsage, cliError("find_remote_connection", err))
 	}
 
 	catalog, dir, err := loadRemoteCatalog()
@@ -1034,14 +1043,6 @@ func runRemoteAttach(cmd *cobra.Command, args []string) (resultErr error) {
 	}
 
 	paneID, _ := cmd.Flags().GetString("pane")
-
-	originSocket, _ := cmd.Flags().GetString("origin-socket")
-	if !filepath.IsAbs(originSocket) {
-		return clibase.NewExitError(
-			clibase.ExitCodeUsage,
-			cliError("validate_origin_socket", errOriginSocketNotAbsolute),
-		)
-	}
 
 	originLabel, _ := cmd.Flags().GetString("origin-label")
 	if originLabel == "" {

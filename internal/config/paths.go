@@ -24,34 +24,22 @@ type XDGPaths struct {
 	CacheHome  string
 }
 
+func absEnvDir(name string, fallback string) string {
+	if value := os.Getenv(name); value != "" && filepath.IsAbs(value) {
+		return value
+	}
+
+	return fallback
+}
+
 func GetXDGPaths() XDGPaths {
 	home := homeDir()
 
-	configHome := os.Getenv("XDG_CONFIG_HOME")
-	if configHome == "" {
-		configHome = filepath.Join(home, ".config")
-	}
-
-	dataHome := os.Getenv("XDG_DATA_HOME")
-	if dataHome == "" {
-		dataHome = filepath.Join(home, ".local", "share")
-	}
-
-	cacheHome := os.Getenv("XDG_CACHE_HOME")
-	if cacheHome == "" {
-		cacheHome = filepath.Join(home, ".cache")
-	}
-
-	stateHome := os.Getenv("XDG_STATE_HOME")
-	if stateHome == "" {
-		stateHome = filepath.Join(home, ".local", "state")
-	}
-
 	return XDGPaths{
-		ConfigHome: configHome,
-		DataHome:   dataHome,
-		StateHome:  stateHome,
-		CacheHome:  cacheHome,
+		ConfigHome: absEnvDir("XDG_CONFIG_HOME", filepath.Join(home, ".config")),
+		DataHome:   absEnvDir("XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
+		StateHome:  absEnvDir("XDG_STATE_HOME", filepath.Join(home, ".local", "state")),
+		CacheHome:  absEnvDir("XDG_CACHE_HOME", filepath.Join(home, ".cache")),
 	}
 }
 

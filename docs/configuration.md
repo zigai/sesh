@@ -1,6 +1,6 @@
 # Configuration
 
-sesh reads its configuration from `$XDG_CONFIG_HOME/sesh/config.toml`, which defaults to `~/.config/sesh/config.toml`. Every setting is optional.
+sesh reads its configuration from `/etc/sesh/config.toml` and `$XDG_CONFIG_HOME/sesh/config.toml`, which defaults to `~/.config/sesh/config.toml`; the user file wins. Every setting is optional.
 
 To create the file, run:
 
@@ -418,7 +418,7 @@ The inbox lists agent conversations by state. The agent status service records t
 
 Row menus, opened with `keys.menu` or a right-click. A menu shows only the entries that apply to the row. `-` is a divider, and `items` lists the `[menu.items]` entries not named elsewhere.
 
-- `agent` `(list: ["go", "move", "snooze", "unsnooze", "seen", "unseen", "pin", "unpin", "evidence", "pr", "link", "unlink", "merge", "sleep", "wake", "open", "finish", "task", "-", "items"])` - Menu of agent rows.
+- `agent` `(list: ["go", "move", "rename-window", "stop", "close", "snooze", "unsnooze", "seen", "unseen", "pin", "unpin", "evidence", "pr", "link", "unlink", "merge", "sleep", "wake", "open", "finish", "task", "-", "items"])` - Menu of agent rows.
 - `session` `(list: ["go", "rename", "snapshot", "kill", "delete"])` - Menu of session rows.
 
 `move` shows **move** for live local agent tabs. The menu closes and the current

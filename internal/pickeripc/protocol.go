@@ -562,7 +562,7 @@ func closeFDs(fds []int) {
 }
 
 func defaultRuntimeDir() string {
-	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" && filepath.IsAbs(dir) {
 		return dir
 	}
 

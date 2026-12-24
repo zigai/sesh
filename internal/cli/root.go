@@ -81,14 +81,37 @@ type keyBindingJSON struct {
 }
 
 func Execute() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	done := make(chan struct{})
+
+	go func() {
+		select {
+		case sig := <-signals:
+			signal.Stop(signals)
+
+			if sig == syscall.SIGTERM {
+				cancel(clibase.ErrTerminated)
+			} else {
+				cancel(context.Canceled)
+			}
+		case <-done:
+			signal.Stop(signals)
+		}
+	}()
 
 	err := ExecuteApplication(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	if err == nil && ctx.Err() != nil {
-		err = ctx.Err()
+		err = context.Cause(ctx)
+	} else if errors.Is(context.Cause(ctx), clibase.ErrTerminated) &&
+		clibase.OnlyErrorCauses(err, context.Canceled) {
+		err = clibase.ErrTerminated
 	}
 
-	stop()
+	close(done)
+	cancel(nil)
 
 	if err != nil {
 		os.Exit(ExitCode(err))
@@ -178,8 +201,17 @@ func newBaseRootCommand() *cobra.Command {
 	rootCommand.PersistentFlags().String("config", "", "Explicit native TOML configuration file")
 	rootCommand.PersistentFlags().
 		Bool("no-config", false, "Use built-in settings without reading configuration files")
-	rootCommand.PersistentFlags().
-		String(logLevelFlag, "", "Override logging level (trace, debug, info, warn, error, disabled)")
+	rootCommand.PersistentFlags().String(logLevelFlag, "", "Override logging level")
+	clibase.SetFlagChoices(
+		rootCommand,
+		logLevelFlag,
+		"trace",
+		"debug",
+		"info",
+		"warn",
+		"error",
+		"disabled",
+	)
 	rootCommand.PersistentFlags().
 		Bool(setup.BindingFlag, false, "Report through tmux messages, as a key binding run by run-shell")
 	_ = rootCommand.PersistentFlags().MarkHidden(setup.BindingFlag)
@@ -210,7 +242,7 @@ func newRootCommand() *cobra.Command {
 			cmdagent.NewDaemonWindowStatusCommand(),
 			cmdpicker.NewDaemonCommand(cmdremote.DefaultPickerRemoteFactory),
 		),
-		cmddoctor.NewCommand(cmddoctor.Build{Version: version, Commit: commit, Date: date}),
+		cmddoctor.NewCommand(doctorBuild()),
 	)
 	rootCommand.InitDefaultHelpCmd()
 	rootCommand.InitDefaultCompletionCmd()

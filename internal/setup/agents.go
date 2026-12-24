@@ -128,6 +128,10 @@ func Agents(ctx context.Context, request AgentRequest) (AgentResult, error) {
 }
 
 func AgentStatus(ctx context.Context, request AgentRequest) (AgentResult, error) {
+	if err := validateTrackerMode(request.Tracker); err != nil {
+		return AgentResult{}, err
+	}
+
 	harnesses, err := resolveHarnesses(request.Agents)
 	if err != nil {
 		return AgentResult{}, oops.In("setup").

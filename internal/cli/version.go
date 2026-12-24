@@ -3,11 +3,13 @@ package cli
 import (
 	"fmt"
 	"runtime/debug"
+
+	cmddoctor "github.com/zigai/sesh/internal/cli/cmd/doctor"
 )
 
 const shortCommitLen = 7
 
-func versionText() string {
+func buildIdentity() (string, string) {
 	v, c, modified := version, commit, dirty
 
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -28,6 +30,18 @@ func versionText() string {
 	if modified == "true" {
 		c += ", dirty"
 	}
+
+	return v, c
+}
+
+func doctorBuild() cmddoctor.Build {
+	v, c := buildIdentity()
+
+	return cmddoctor.Build{Version: v, Commit: c, Date: date}
+}
+
+func versionText() string {
+	v, c := buildIdentity()
 
 	return fmt.Sprintf("sesh %s (%s)", v, c)
 }

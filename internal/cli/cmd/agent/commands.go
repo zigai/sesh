@@ -484,6 +484,10 @@ func runAgentStatusRun(cmd *cobra.Command, _ []string) error {
 	defer stop()
 
 	watchOptions := statusWatchOptions(ctx, resolved, quiet)
+	if cmd.Flags().Changed("quiet") {
+		watchOptions.Quiet = quiet
+	}
+
 	watchOptions.FocusServer = server
 
 	syncCtx, stopSync := context.WithCancel(ctx)

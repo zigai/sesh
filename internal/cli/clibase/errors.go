@@ -30,6 +30,7 @@ var (
 	ErrDoctorChecksFailed = errors.New("doctor checks failed")
 	ErrLogFileUnavailable = errors.New("log file cannot be opened")
 	ErrSubcommandRequired = errors.New("subcommand required")
+	ErrTerminated         = errors.New("terminated")
 	ErrHelpShorthand      = errors.New("-h is not a help flag; use --help")
 	RawArgsContextKey     = rawArgsKey{}
 )
@@ -38,6 +39,7 @@ type rawArgsKey struct{}
 
 type ExitError struct {
 	code int
+	safe bool
 	err  error
 }
 
@@ -66,7 +68,19 @@ func NewExitError(code int, err error) error {
 		err = oops.In("cli").With("exit_code", code).Wrap(err)
 	}
 
-	return &ExitError{code: code, err: err}
+	return &ExitError{code: code, safe: false, err: err}
+}
+
+func NewSafeExitError(code int, err error) error {
+	if err == nil {
+		return nil
+	}
+
+	if _, ok := oops.AsOops(err); !ok {
+		err = oops.In("cli").With("exit_code", code).Wrap(err)
+	}
+
+	return &ExitError{code: code, safe: true, err: err}
 }
 
 func UnknownCommandError(cmd *cobra.Command, arg string) error {
@@ -75,7 +89,7 @@ func UnknownCommandError(cmd *cobra.Command, arg string) error {
 		With("operation", "validate_args", "command", cmd.CommandPath()).
 		Wrap(fmt.Errorf("%w %q for %q", ErrUnknownCommand, arg, cmd.CommandPath()))
 
-	return &ExitError{code: ExitCodeUsage, err: err}
+	return &ExitError{code: ExitCodeUsage, safe: false, err: err}
 }
 
 func ExitCode(err error) int {
@@ -103,6 +117,10 @@ func ExitCode(err error) int {
 		return ExitCodeUsage
 	}
 
+	if OnlyErrorCauses(err, ErrTerminated) {
+		return action.ExitCodeTerminated
+	}
+
 	if OnlyErrorCauses(err, context.Canceled) {
 		return action.ExitCodeCanceled
 	}
@@ -118,7 +136,7 @@ func UsageArgs(validate cobra.PositionalArgs) cobra.PositionalArgs {
 				With("operation", "validate_args", "command", cmd.CommandPath()).
 				Wrap(err)
 
-			return &ExitError{code: ExitCodeUsage, err: oopsErr}
+			return &ExitError{code: ExitCodeUsage, safe: false, err: oopsErr}
 		}
 
 		return nil

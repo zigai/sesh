@@ -3,10 +3,21 @@
 package remote
 
 import (
+	"errors"
+
 	"github.com/spf13/cobra"
 
 	"github.com/zigai/sesh/internal/cli/clibase"
 	"github.com/zigai/sesh/internal/remote"
+)
+
+var (
+	errInvalidOpenLine        = errors.New("--line must be 1 or greater")
+	errInvalidOpenColumn      = errors.New("--column must be 1 or greater")
+	errOpenColumnRequiresLine = errors.New("--column requires --line")
+	errInvalidOpenTarget      = errors.New(
+		"target must be an absolute path, ~/ path, or http(s) URL",
+	)
 )
 
 func newRemoteOpenCommand() *cobra.Command {
@@ -22,9 +33,30 @@ func newRemoteOpenCommand() *cobra.Command {
 	}
 	cmd.Flags().String("client", "", "Tmux client name or TTY attached through an origin bridge")
 	cmd.Flags().Int("line", 0, "Optional 1-based line number for file targets")
-	cmd.Flags().Int("column", 0, "Optional 1-based column number for file targets")
+	cmd.Flags().
+		Int("column", 0, "Optional 1-based column number for file targets (requires --line)")
 
 	return cmd
+}
+
+func validateOpenTargetFlags(target remote.OpenTarget) error {
+	if target.Line < 0 {
+		return errInvalidOpenLine
+	}
+
+	if target.Column < 0 {
+		return errInvalidOpenColumn
+	}
+
+	if target.Column > 0 && target.Line == 0 {
+		return errOpenColumnRequiresLine
+	}
+
+	if err := remote.ValidateOpenTarget(target); err != nil {
+		return errInvalidOpenTarget
+	}
+
+	return nil
 }
 
 func runRemoteOpen(cmd *cobra.Command, args []string) error {
@@ -38,8 +70,8 @@ func runRemoteOpen(cmd *cobra.Command, args []string) error {
 		Line:   line,
 		Column: column,
 	}
-	if err := remote.ValidateOpenTarget(target); err != nil {
-		return cliError("validate_remote_open_target", err)
+	if err := validateOpenTargetFlags(target); err != nil {
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, err)
 	}
 
 	workspace, err := clibase.ResolveWorkspace(ctx, cmd)

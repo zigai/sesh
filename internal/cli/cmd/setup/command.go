@@ -144,12 +144,17 @@ func describeSetupBindings(bindings []setup.Binding, conflicts map[string]bool) 
 			status = "applied"
 		}
 
+		program := binding.Program
+		if program == nil {
+			program = []string{}
+		}
+
 		described = append(described, bindingJSON{
 			Key:      binding.Key,
 			Table:    binding.Table,
 			Action:   binding.Action,
 			Purpose:  binding.Purpose,
-			Program:  binding.Program,
+			Program:  program,
 			Status:   status,
 			Skipped:  conflict,
 			Conflict: conflict,

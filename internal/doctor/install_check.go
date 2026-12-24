@@ -74,6 +74,10 @@ func (s *Service) checkConfig() Result {
 }
 
 func (s *Service) configFixStep() string {
+	if strings.Contains(s.opts.ConfigError, "SESH_") {
+		return "Correct or unset the invalid SESH_ environment variable"
+	}
+
 	var present []string
 
 	for _, file := range s.opts.ConfigFiles {

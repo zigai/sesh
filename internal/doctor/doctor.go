@@ -58,10 +58,11 @@ const (
 )
 
 const (
-	ConfigLoaded    = "loaded"
-	ConfigNotFound  = "not_found"
-	ConfigNotLoaded = "not_loaded"
-	ConfigSkipped   = "skipped"
+	ConfigLoaded     = "loaded"
+	ConfigNotFound   = "not_found"
+	ConfigNotLoaded  = "not_loaded"
+	ConfigUnreadable = "unreadable"
+	ConfigSkipped    = "skipped"
 )
 
 const (

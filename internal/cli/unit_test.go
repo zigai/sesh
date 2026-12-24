@@ -19,8 +19,8 @@ func TestBareCommandsPrintHelp(t *testing.T) {
 				t.Fatalf("exit code = %d, want usage error: %v", ExitCode(err), err)
 			}
 
-			if !strings.Contains(stderr, "subcommand required") {
-				t.Fatalf("stderr missing subcommand diagnostic: %s", stderr)
+			if stderr != "" {
+				t.Fatalf("stderr should be empty on bare group help, got: %q", stderr)
 			}
 
 			if !strings.Contains(stdout, "Usage:") {

@@ -26,7 +26,9 @@ func showBindingFailureMessage(ctx context.Context, cmd *cobra.Command, err erro
 		return false
 	}
 
-	if code := ExitCode(err); code == action.ExitCodeCanceled || code == exitCodePipe {
+	if code := ExitCode(err); code == action.ExitCodeCanceled ||
+		code == action.ExitCodeTerminated ||
+		code == exitCodePipe {
 		return false
 	}
 

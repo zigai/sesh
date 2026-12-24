@@ -99,7 +99,7 @@ var (
 		ID:      "task.offer",
 		Title:   "Task choices",
 		Summary: "List what a new task can start with in a project",
-		Help: "List the agents and checkouts a new task can start with in the git project named --project, " +
+		Help: "List the agents and checkouts a new task can start with in the named git project, " +
 			"found by its directory name among the configured projects. With --describe the branches are " +
 			"described too. The new task popup uses it to start a task on a remote connection.",
 		Subject: SubjectNone,

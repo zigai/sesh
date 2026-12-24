@@ -581,7 +581,7 @@ func titleCacheKey(lookup aht.Session) string {
 
 func sessionTitlesPath() string {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
+	if dir == "" || !filepath.IsAbs(dir) {
 		return ""
 	}
 

@@ -85,7 +85,7 @@ func parseTimestampLayout(
 		}
 
 		if layout == "15:04:05" || layout == "15:04" {
-			return time.Date(
+			candidate := time.Date(
 				localNow.Year(),
 				localNow.Month(),
 				localNow.Day(),
@@ -94,7 +94,12 @@ func parseTimestampLayout(
 				parsed.Second(),
 				0,
 				loc,
-			), nil
+			)
+			if candidate.After(localNow) {
+				candidate = candidate.AddDate(0, 0, -1)
+			}
+
+			return candidate, nil
 		}
 
 		return parsed, nil
@@ -128,6 +133,10 @@ func parseHumanDuration(value string) (time.Duration, error) {
 		}
 
 		pos = end
+	}
+
+	if totalNs <= 0 || time.Duration(totalNs) <= 0 {
+		return 0, errInvalidTimeFilter
 	}
 
 	return time.Duration(totalNs), nil

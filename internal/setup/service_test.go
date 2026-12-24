@@ -314,7 +314,7 @@ func assertTmuxServiceContent(t *testing.T, content string) {
 		"--status-file /home/user/.local/state/sesh/autosave-status.json",
 		"TimeoutStopSec=25s",
 		"OOMPolicy=continue\n",
-		"SuccessExitStatus=130\n",
+		"SuccessExitStatus=130 143\n",
 		"Wants=" + setup.RestoreServiceName + "\n",
 	} {
 		if !strings.Contains(content, want) {
@@ -831,7 +831,7 @@ func TestSystemdLongRunningServicesTreatAStopAsSuccess(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 
-		if !strings.Contains(rendered.Content, "SuccessExitStatus=130\n") {
+		if !strings.Contains(rendered.Content, "SuccessExitStatus=130 143\n") {
 			t.Errorf(
 				"%s counts the CLI's stop exit status as a failure:\n%s",
 				name,

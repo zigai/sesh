@@ -260,11 +260,11 @@ func newLogsClearCommand() *cobra.Command {
 
 func validateExclusiveFlags(cmd *cobra.Command) error {
 	if getBoolFlag(cmd, "all") && cmd.Flags().Changed("lines") {
-		return clibase.NewExitError(clibase.ExitCodeUsage, errAllAndLinesExclusive)
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errAllAndLinesExclusive)
 	}
 
-	if getBoolFlag(cmd, "watch") && getStringFlag(cmd, "until") != "" {
-		return clibase.NewExitError(clibase.ExitCodeUsage, errWatchAndUntilExclusive)
+	if getBoolFlag(cmd, "watch") && cmd.Flags().Changed("until") {
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errWatchAndUntilExclusive)
 	}
 
 	if err := validateGrepFlags(cmd); err != nil {
@@ -275,16 +275,16 @@ func validateExclusiveFlags(cmd *cobra.Command) error {
 }
 
 func validateGrepFlags(cmd *cobra.Command) error {
-	if getStringFlag(cmd, "grep") != "" {
+	if cmd.Flags().Changed("grep") {
 		return nil
 	}
 
 	if getBoolFlag(cmd, "ignore-case") {
-		return clibase.NewExitError(clibase.ExitCodeUsage, errIgnoreCaseRequiresGrep)
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errIgnoreCaseRequiresGrep)
 	}
 
 	if getBoolFlag(cmd, "invert-match") {
-		return clibase.NewExitError(clibase.ExitCodeUsage, errInvertMatchRequiresGrep)
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errInvertMatchRequiresGrep)
 	}
 
 	return nil
@@ -292,12 +292,12 @@ func validateGrepFlags(cmd *cobra.Command) error {
 
 func validateDisplayFlags(cmd *cobra.Command) error {
 	if getBoolFlag(cmd, "relative") && getBoolFlag(cmd, "utc") {
-		return clibase.NewExitError(clibase.ExitCodeUsage, errRelativeAndUTCExclusive)
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errRelativeAndUTCExclusive)
 	}
 
 	rawJSON := getBoolFlag(cmd, "json")
 	if getBoolFlag(cmd, "pretty") && !rawJSON {
-		return clibase.NewExitError(clibase.ExitCodeUsage, errPrettyRequiresJSON)
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errPrettyRequiresJSON)
 	}
 
 	if !rawJSON {
@@ -305,7 +305,7 @@ func validateDisplayFlags(cmd *cobra.Command) error {
 	}
 
 	if getBoolFlag(cmd, "verbose") || getBoolFlag(cmd, "relative") || getBoolFlag(cmd, "no-wrap") {
-		return clibase.NewExitError(clibase.ExitCodeUsage, errJSONIncompatibleDisplay)
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errJSONIncompatibleDisplay)
 	}
 
 	return nil
@@ -344,11 +344,11 @@ func parseLogsOptions(cmd *cobra.Command) (logview.Options, error) {
 	}
 
 	if err := parseLogsLinesOptions(cmd, &opts); err != nil {
-		return logview.Options{}, clibase.NewExitError(clibase.ExitCodeUsage, err)
+		return logview.Options{}, clibase.NewSafeExitError(clibase.ExitCodeUsage, err)
 	}
 
 	if err := parseLogsFilterOptions(cmd, &opts); err != nil {
-		return logview.Options{}, clibase.NewExitError(clibase.ExitCodeUsage, err)
+		return logview.Options{}, clibase.NewSafeExitError(clibase.ExitCodeUsage, err)
 	}
 
 	if err := parseLogsTimeOptions(cmd, &opts); err != nil {
@@ -552,7 +552,7 @@ func parseLogsTimeOptions(cmd *cobra.Command, opts *logview.Options) error {
 	if rawSince != "" {
 		since, err := parseTimeFilter(rawSince, now, loc)
 		if err != nil {
-			return clibase.NewExitError(clibase.ExitCodeUsage, err)
+			return clibase.NewSafeExitError(clibase.ExitCodeUsage, err)
 		}
 
 		opts.Since = since
@@ -563,7 +563,7 @@ func parseLogsTimeOptions(cmd *cobra.Command, opts *logview.Options) error {
 	if rawUntil != "" {
 		until, err := parseTimeFilter(rawUntil, now, loc)
 		if err != nil {
-			return clibase.NewExitError(clibase.ExitCodeUsage, err)
+			return clibase.NewSafeExitError(clibase.ExitCodeUsage, err)
 		}
 
 		opts.Until = until
@@ -571,7 +571,7 @@ func parseLogsTimeOptions(cmd *cobra.Command, opts *logview.Options) error {
 	}
 
 	if opts.HasSince && opts.HasUntil && opts.Since.After(opts.Until) {
-		return clibase.NewExitError(clibase.ExitCodeUsage, errTimeOrderInvalid)
+		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errTimeOrderInvalid)
 	}
 
 	return nil
@@ -688,7 +688,7 @@ func confirmLogsClear(cmd *cobra.Command) (bool, error) {
 
 	if clibase.JSONOutputEnabled(clibase.CommandContext(cmd), cmd) ||
 		!isTerminalInput(cmd.InOrStdin()) {
-		return false, clibase.NewExitError(clibase.ExitCodeUsage, errClearConfirmationRequired)
+		return false, clibase.NewSafeExitError(clibase.ExitCodeUsage, errClearConfirmationRequired)
 	}
 
 	promptOut := cmd.ErrOrStderr()

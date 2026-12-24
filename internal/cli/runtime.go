@@ -207,7 +207,7 @@ func ExecuteApplication(
 func (r *commandRuntime) prepare(cmd *cobra.Command, args []string) error {
 	r.cmd = cmd
 	if err := validateFlags(cmd); err != nil {
-		return NewExitError(exitCodeUsage, err)
+		return clibase.NewSafeExitError(exitCodeUsage, err)
 	}
 
 	if cmd.Annotations != nil && cmd.Annotations[clibase.AnnotationStreaming] == "true" {
@@ -441,7 +441,7 @@ func (r *commandRuntime) logOutcome(err error) {
 		return
 	}
 
-	if clibase.OnlyErrorCauses(err, context.Canceled) {
+	if clibase.OnlyErrorCauses(err, context.Canceled, clibase.ErrTerminated) {
 		logger.Info().
 			Str("component", "cli").
 			Str("operation", r.operation).
@@ -568,6 +568,10 @@ func publishCommandOutput(
 		return errors.Join(resultErr, writeFinalizationErrors(ctx, cmd, runErr, closeErr))
 	}
 
+	if errors.Is(runErr, clibase.ErrSubcommandRequired) && !clibase.JSONOutputEnabled(ctx, cmd) {
+		return resultErr
+	}
+
 	if output.streaming && !clibase.JSONOutputEnabled(ctx, cmd) {
 		if runErr != nil && !clibase.CommandErrorWasRendered(runErr) {
 			return errors.Join(resultErr, writeStreamDiagnosticError(cmd, runErr))
@@ -606,13 +610,22 @@ func copyStagedBuffers(
 }
 
 func writeStreamDiagnosticError(cmd *cobra.Command, err error) error {
-	if err == nil || onlyErrorCauses(err, context.Canceled, io.ErrClosedPipe, syscall.EPIPE) {
+	if err == nil ||
+		onlyErrorCauses(
+			err,
+			context.Canceled,
+			clibase.ErrTerminated,
+			io.ErrClosedPipe,
+			syscall.EPIPE,
+		) {
 		return nil
 	}
 
 	msg := clibase.HumanErrorMessage(err)
 	if errors.Is(err, context.Canceled) {
 		msg = "log operation failed during cancellation"
+	} else if cmd != nil && clibase.ExitCode(err) == exitCodeUsage {
+		msg += "; run '" + cmd.CommandPath() + " --help' for valid usage"
 	}
 
 	_, writeErr := fmt.Fprintf(cmd.ErrOrStderr(), "%s\n", msg)

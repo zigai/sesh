@@ -76,6 +76,10 @@ func unverifiableDaemon(daemon Daemon, status string) Result {
 
 	if daemon.RuntimePath != "" && !daemon.NoUserManager {
 		res = res.withCommand(status)
+	} else {
+		res = res.withManual(
+			"Check that XDG_RUNTIME_DIR is set and the runtime directory is accessible",
+		)
 	}
 
 	return res

@@ -21,7 +21,10 @@ const (
 	CodeFailed          Code = "failed"
 )
 
-const ExitCodeCanceled = 130
+const (
+	ExitCodeCanceled   = 130
+	ExitCodeTerminated = 143
+)
 
 var errUnspecified = errors.New("action failed")
 

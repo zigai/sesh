@@ -238,8 +238,8 @@ func TestUnverifiableDaemonReportsCauseWithoutBlankPathOrBrokenFix(t *testing.T)
 			t.Fatalf("message = %q, want cause without blank path", check.Message)
 		}
 
-		if check.Fix != nil {
-			t.Fatalf("expected no systemctl fix without valid runtime path, got %+v", check.Fix)
+		if check.Fix == nil || check.Fix.Command != "" || check.Fix.Manual == "" {
+			t.Fatalf("expected manual fix without systemctl command, got %+v", check.Fix)
 		}
 	})
 
@@ -258,8 +258,11 @@ func TestUnverifiableDaemonReportsCauseWithoutBlankPathOrBrokenFix(t *testing.T)
 			t.Fatalf("unexpected check: %+v", check)
 		}
 
-		if check.Fix != nil {
-			t.Fatalf("expected no systemctl fix when XDG_RUNTIME_DIR is unset, got %+v", check.Fix)
+		if check.Fix == nil || check.Fix.Command != "" || check.Fix.Manual == "" {
+			t.Fatalf(
+				"expected manual fix without systemctl command when XDG_RUNTIME_DIR is unset, got %+v",
+				check.Fix,
+			)
 		}
 
 		if len(check.Details) == 0 || check.Details[0] != "permission denied" {

@@ -829,12 +829,12 @@ func isLogDisplayBaseField(key string) bool {
 
 func renderLogFieldValue(value any) (string, error) {
 	if text, ok := value.(string); ok {
-		safe := safeLogText(text)
-		if safe == "" || strings.ContainsAny(safe, " \t\r\n\"") {
-			return strconv.Quote(safe), nil
+		if text == "" || strings.ContainsAny(text, " \t\r\n\"=") ||
+			strings.ContainsFunc(text, func(r rune) bool { return !strconv.IsGraphic(r) }) {
+			return strconv.QuoteToGraphic(text), nil
 		}
 
-		return safe, nil
+		return safeLogText(text), nil
 	}
 
 	encoded, err := json.Marshal(value)

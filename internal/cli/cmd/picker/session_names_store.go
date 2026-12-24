@@ -44,7 +44,7 @@ func newSessionNameStamp(info os.FileInfo) sessionNameStamp {
 func sessionNamesPath() string {
 	// The store only saves disk work, so it is kept only in a memory-backed runtime directory.
 	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
+	if dir == "" || !filepath.IsAbs(dir) {
 		return ""
 	}
 

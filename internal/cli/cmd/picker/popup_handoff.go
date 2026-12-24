@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/samber/oops"
 	gotmux "github.com/zigai/gotmux/tmux"
@@ -21,7 +22,12 @@ const (
 var errPickerHandoffInvalid = errors.New("invalid popup handoff")
 
 func createPopupHandoff() (string, func(), error) {
-	file, err := os.CreateTemp(os.Getenv("XDG_RUNTIME_DIR"), "sesh-picker-*.handoff")
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if !filepath.IsAbs(dir) {
+		dir = ""
+	}
+
+	file, err := os.CreateTemp(dir, "sesh-picker-*.handoff")
 	if err != nil {
 		return "", nil, oops.In("cli").With("operation", "create_picker_handoff").Wrap(err)
 	}

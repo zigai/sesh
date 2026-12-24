@@ -486,6 +486,13 @@ func resolveServiceTiming(
 		return 0, 0, oops.In("cli").With("operation", "read_setup_flag").Wrap(err)
 	}
 
+	if cmd.Flags().Changed("interval") && interval <= 0 {
+		return 0, 0, clibase.NewSafeExitError(
+			clibase.ExitCodeUsage,
+			errors.New("--interval must be greater than 0"),
+		)
+	}
+
 	if interval <= 0 {
 		interval = config.AutosaveInterval(cfg)
 	}
@@ -1169,7 +1176,7 @@ func serviceSearchPath() []string {
 
 func managedTmuxSocket() string {
 	runtimeDir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR"))
-	if runtimeDir == "" {
+	if runtimeDir == "" || !filepath.IsAbs(runtimeDir) {
 		runtimeDir = filepath.Join(os.TempDir(), "sesh-runtime")
 	}
 

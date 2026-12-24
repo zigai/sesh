@@ -759,7 +759,10 @@ func runRemoteLookup(cmd *cobra.Command, args []string) (resultErr error) {
 
 	connection, err := remote.FindConnection(cfg.Remote, args[0])
 	if err != nil {
-		return cliError("find_remote_lookup_connection", err)
+		return clibase.NewExitError(
+			clibase.ExitCodeUsage,
+			cliError("find_remote_lookup_connection", err),
+		)
 	}
 
 	catalog, dir, err := loadRemoteCatalog()

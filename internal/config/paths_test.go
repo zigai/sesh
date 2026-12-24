@@ -110,6 +110,27 @@ func TestGetXDGPathsUsesStandardDefaults(t *testing.T) {
 	}
 }
 
+func TestGetXDGPathsIgnoresRelativeHomes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "relative/config")
+	t.Setenv("XDG_DATA_HOME", "./data")
+	t.Setenv("XDG_STATE_HOME", "state")
+	t.Setenv("XDG_CACHE_HOME", "../cache")
+
+	paths := config.GetXDGPaths()
+
+	want := config.XDGPaths{
+		ConfigHome: filepath.Join(home, ".config"),
+		DataHome:   filepath.Join(home, ".local", "share"),
+		StateHome:  filepath.Join(home, ".local", "state"),
+		CacheHome:  filepath.Join(home, ".cache"),
+	}
+	if paths != want {
+		t.Fatalf("GetXDGPaths() with relative env = %#v, want %#v", paths, want)
+	}
+}
+
 func TestGetXDGPathsFallsBackToUserProfile(t *testing.T) {
 	profile := t.TempDir()
 	t.Setenv("HOME", "")

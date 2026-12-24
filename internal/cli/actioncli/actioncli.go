@@ -270,6 +270,10 @@ func run[In, Out any](
 		return err
 	}
 
+	if err := validateCaller(cmd); err != nil {
+		return err
+	}
+
 	if opts.Prepare != nil {
 		proceed, prepareErr := opts.Prepare(ctx, cmd, values)
 		if prepareErr != nil || !proceed {
@@ -289,6 +293,22 @@ func run[In, Out any](
 	return Render(ctx, cmd, definition, output, runErr)
 }
 
+func validateCaller(cmd *cobra.Command) error {
+	if caller := CallerOf(cmd); caller.Session != "" && caller.Client == "" {
+		return action.Wrap(
+			action.CodeInvalidArgument,
+			fmt.Errorf(
+				"%w: --%s requires --%s",
+				action.ErrInvalidParam,
+				ClientSessionFlag,
+				ClientFlag,
+			),
+		)
+	}
+
+	return nil
+}
+
 func dispatch[In, Out any](
 	ctx context.Context,
 	cmd *cobra.Command,
@@ -298,18 +318,10 @@ func dispatch[In, Out any](
 	subjectArgs []string,
 	values action.Values,
 ) (Out, bool, error) {
-	if caller := CallerOf(cmd); caller.Session != "" && caller.Client == "" {
+	if err := validateCaller(cmd); err != nil {
 		var zero Out
 
-		return zero, false, action.Wrap(
-			action.CodeInvalidArgument,
-			fmt.Errorf(
-				"%w: --%s requires --%s",
-				action.ErrInvalidParam,
-				ClientSessionFlag,
-				ClientFlag,
-			),
-		)
+		return zero, false, err
 	}
 
 	if at := commandLocation(cmd); at.Kind == action.LocationPeer {

@@ -48,6 +48,10 @@ func TestExitCode(t *testing.T) {
 		t.Fatalf("ExitCode(context.Canceled) = %d, want %d", code, action.ExitCodeCanceled)
 	}
 
+	if code := clibase.ExitCode(clibase.ErrTerminated); code != action.ExitCodeTerminated {
+		t.Fatalf("ExitCode(ErrTerminated) = %d, want %d", code, action.ExitCodeTerminated)
+	}
+
 	if code := clibase.ExitCode(errTestUnknown); code != clibase.ExitCodeUsage {
 		t.Fatalf("ExitCode(unknown flag) = %d, want %d", code, clibase.ExitCodeUsage)
 	}

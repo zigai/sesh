@@ -95,17 +95,17 @@ func NewAttachCommand() *cobra.Command {
 func runAttach(cmd *cobra.Command, args []string) error {
 	ctx := clibase.CommandContext(cmd)
 
-	workspace, err := clibase.ResolveWorkspace(ctx, cmd)
-	if err != nil {
-		return err
-	}
-
 	opts := readAttachOptions(cmd, args)
 	if hasSocketFlag(opts.tmuxFlags) {
 		return clibase.NewExitError(
 			clibase.ExitCodeUsage,
 			oops.In("cli").With("operation", "attach").Wrap(errAttachSocketFlagConflict),
 		)
+	}
+
+	workspace, err := clibase.ResolveWorkspace(ctx, cmd)
+	if err != nil {
+		return err
 	}
 
 	server, err := tmuxserver.Open(workspace.Socket)

@@ -41,6 +41,16 @@ func TestParseTimeFilterTimezoneConsistency(t *testing.T) {
 	if !todayLocal.Equal(expectedToday) {
 		t.Fatalf("parseTimeFilter(today, JST) = %s, want %s", todayLocal, expectedToday)
 	}
+
+	futureClock, err := parseTimeFilter("02:00", now, tokyo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expectedYesterday := time.Date(2026, 9, 9, 2, 0, 0, 0, tokyo)
+	if !futureClock.Equal(expectedYesterday) {
+		t.Fatalf("parseTimeFilter(02:00, JST) = %s, want %s", futureClock, expectedYesterday)
+	}
 }
 
 func TestParseHumanDurationExtendedForms(t *testing.T) {
@@ -70,7 +80,7 @@ func TestParseHumanDurationExtendedForms(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"", "-5m", "+5m", "10", "1x", "1d2", "999999d"} {
+	for _, bad := range []string{"", "0s", "0m", "0h", "0.0d", "0.5ns", "-5m", "+5m", "10", "1x", "1d2", "999999d"} {
 		if _, err := parseHumanDuration(bad); err == nil {
 			t.Fatalf("parseHumanDuration(%q) succeeded, want error", bad)
 		}

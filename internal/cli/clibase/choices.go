@@ -12,7 +12,12 @@ const (
 
 // SetFlagChoices only feeds help and shell completion; the command still validates the value.
 func SetFlagChoices(cmd *cobra.Command, name string, choices ...string) {
-	_ = cmd.Flags().SetAnnotation(name, FlagChoicesAnnotation, choices)
+	flags := cmd.Flags()
+	if flags.Lookup(name) == nil && cmd.PersistentFlags().Lookup(name) != nil {
+		flags = cmd.PersistentFlags()
+	}
+
+	_ = flags.SetAnnotation(name, FlagChoicesAnnotation, choices)
 	_ = cmd.RegisterFlagCompletionFunc(
 		name,
 		cobra.FixedCompletions(choices, cobra.ShellCompDirectiveNoFileComp),

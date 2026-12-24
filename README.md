@@ -85,7 +85,7 @@ Available Commands:
 Flags:
       --config <path>        Explicit native TOML configuration file
       --help                 Show help for this command
-      --log-level <string>   Override logging level (trace, debug, info, warn, error, disabled)
+      --log-level <choice>   Override logging level [choices: trace, debug, info, warn, error, disabled]
       --no-config            Use built-in settings without reading configuration files
   -V, --version              Print version
 

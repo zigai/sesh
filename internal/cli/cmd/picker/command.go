@@ -317,11 +317,6 @@ func runPickCommand(
 	presentation presentation,
 	remoteFactory RemoteFactory,
 ) error {
-	workspace, err := clibase.ResolveWorkspace(ctx, cmd)
-	if err != nil {
-		return err
-	}
-
 	var mode string
 
 	if rawMode, _ := cmd.Flags().GetString(modeFlag); rawMode != "" {
@@ -335,6 +330,11 @@ func runPickCommand(
 
 	if !hasTerminal(cmd) {
 		return clibase.NewExitError(clibase.ExitCodeUsage, errPickerTerminalRequired)
+	}
+
+	workspace, err := clibase.ResolveWorkspace(ctx, cmd)
+	if err != nil {
+		return err
 	}
 
 	return runPickerInteractive(ctx, cmd, presentation, workspace, mode, remoteFactory)

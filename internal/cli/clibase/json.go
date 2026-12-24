@@ -361,6 +361,10 @@ func SafeCommandErrorMessage(err error) string {
 		return msg
 	}
 
+	if exitErr, ok := errors.AsType[*ExitError](err); ok && exitErr.safe {
+		return exitErr.err.Error()
+	}
+
 	return cobraErrorMessage(err)
 }
 
@@ -387,7 +391,7 @@ func WriteCommandError(ctx context.Context, cmd *cobra.Command, err error) error
 		})
 	}
 
-	if OnlyErrorCauses(err, context.Canceled) {
+	if OnlyErrorCauses(err, context.Canceled, ErrTerminated) {
 		return nil
 	}
 
@@ -536,26 +540,29 @@ func tomlDocumentError(err error) bool {
 	return strict || decode
 }
 
+func appendUsageHint(message string, cmd *cobra.Command, err error) string {
+	if cmd == nil || ExitCode(err) != ExitCodeUsage {
+		return message
+	}
+
+	if strings.Contains(message, "\nDid you mean this?\n") {
+		return message + "\n\nRun '" + cmd.CommandPath() + " --help' for valid usage."
+	}
+
+	return message + "; run '" + cmd.CommandPath() + " --help' for valid usage"
+}
+
 func humanCommandErrorMessage(cmd *cobra.Command, err error) string {
 	message := HumanErrorMessage(err)
 	if EnvironmentError(err) {
 		return message + "; run 'sesh doctor' for details"
 	}
 
-	if cmd == nil || ExitCode(err) != ExitCodeUsage {
-		return message
-	}
-
-	return message + "; run '" + cmd.CommandPath() + " --help' for valid usage"
+	return appendUsageHint(message, cmd, err)
 }
 
 func commandErrorMessage(cmd *cobra.Command, err error) string {
-	message := SafeCommandErrorMessage(err)
-	if cmd == nil || ExitCode(err) != ExitCodeUsage {
-		return message
-	}
-
-	return message + "; run '" + cmd.CommandPath() + " --help' for valid usage"
+	return appendUsageHint(SafeCommandErrorMessage(err), cmd, err)
 }
 
 func captureErrorCode(err error) (string, bool) {

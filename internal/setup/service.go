@@ -131,7 +131,7 @@ func ServiceDirectory(platform string) (string, error) {
 	switch platform {
 	case PlatformLinux:
 		configHome := os.Getenv("XDG_CONFIG_HOME")
-		if configHome == "" {
+		if configHome == "" || !filepath.IsAbs(configHome) {
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return "", oops.In("setup").
@@ -453,7 +453,10 @@ func renderSystemdCoordinatorService(inputs ServiceInputs) string {
 	content.WriteString(
 		"ExecStart=" + systemdCommand(inputs.Program, CoordinatorArgs(inputs)) + "\n",
 	)
-	content.WriteString("SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) + "\n")
+	content.WriteString(
+		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
+			" " + strconv.Itoa(action.ExitCodeTerminated) + "\n",
+	)
 	content.WriteString("Restart=on-failure\n\n")
 	content.WriteString("[Install]\n")
 	content.WriteString("WantedBy=default.target\n")
@@ -474,7 +477,10 @@ func renderSystemdRemoteMonitor(inputs ServiceInputs) string {
 	content.WriteString(
 		"ExecStart=" + systemdCommand(inputs.Program, RemoteMonitorArgs(inputs)) + "\n",
 	)
-	content.WriteString("SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) + "\n")
+	content.WriteString(
+		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
+			" " + strconv.Itoa(action.ExitCodeTerminated) + "\n",
+	)
 	content.WriteString("Restart=on-failure\n\n")
 	content.WriteString("[Install]\n")
 	content.WriteString("WantedBy=default.target\n")
@@ -495,7 +501,10 @@ func renderSystemdAgentStatus(inputs ServiceInputs) string {
 	content.WriteString(
 		"ExecStart=" + systemdCommand(inputs.Program, AgentStatusArgs(inputs)) + "\n",
 	)
-	content.WriteString("SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) + "\n")
+	content.WriteString(
+		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
+			" " + strconv.Itoa(action.ExitCodeTerminated) + "\n",
+	)
 	content.WriteString("Restart=on-failure\n\n")
 	content.WriteString("[Install]\n")
 	content.WriteString("WantedBy=default.target\n")
@@ -516,7 +525,10 @@ func renderSystemdPicker(inputs ServiceInputs) string {
 	content.WriteString(
 		"ExecStart=" + systemdCommand(inputs.Program, PickerArgs(inputs)) + "\n",
 	)
-	content.WriteString("SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) + "\n")
+	content.WriteString(
+		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
+			" " + strconv.Itoa(action.ExitCodeTerminated) + "\n",
+	)
 	content.WriteString("Restart=on-failure\n\n")
 	content.WriteString("[Install]\n")
 	content.WriteString("WantedBy=default.target\n")
@@ -628,7 +640,10 @@ func renderSystemdTmuxService(inputs ServiceInputs) string {
 	content.WriteString("KillMode=control-group\n")
 	// One OOM-killed process must cost that process, not the server and every pane with it.
 	content.WriteString("OOMPolicy=continue\n")
-	content.WriteString("SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) + "\n")
+	content.WriteString(
+		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
+			" " + strconv.Itoa(action.ExitCodeTerminated) + "\n",
+	)
 	content.WriteString("Restart=no\n\n")
 	content.WriteString("[Install]\n")
 	content.WriteString("WantedBy=default.target\n")

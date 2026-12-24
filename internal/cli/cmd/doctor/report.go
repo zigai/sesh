@@ -84,7 +84,7 @@ func writeReport(output io.Writer, report Report, width int, color bool) error {
 		}
 	}
 
-	fmt.Fprintf(&b, "\n%s\n%s\n", verdict(report.Summary), counts(report.Summary))
+	fmt.Fprintf(&b, "\n%s\n%s\n", report.Verdict, counts(report.Summary))
 
 	_, err := io.WriteString(output, b.String())
 
@@ -156,6 +156,8 @@ func configStatus(status string) string {
 		return "not found"
 	case doctor.ConfigNotLoaded:
 		return "not loaded"
+	case doctor.ConfigUnreadable:
+		return "unreadable"
 	case doctor.ConfigSkipped:
 		return "skipped, --no-config"
 	default:

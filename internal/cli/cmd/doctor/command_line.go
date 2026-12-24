@@ -127,7 +127,7 @@ func parseShortFlags(target *cobra.Command, arg string) (bool, error) {
 }
 
 func lookupFlag(target *cobra.Command, name string, long bool) *pflag.Flag {
-	if name == "help" || (!long && name == "h") {
+	if long && name == "help" {
 		return &pflag.Flag{Name: "help", NoOptDefVal: "true"}
 	}
 

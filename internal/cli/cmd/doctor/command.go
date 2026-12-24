@@ -48,6 +48,7 @@ type Report struct {
 	Paths   ReportPaths     `json:"paths"`
 	Env     []EnvVar        `json:"env"`
 	Checks  []doctor.Result `json:"checks"`
+	Verdict string          `json:"verdict"`
 	Summary doctor.Summary  `json:"summary"`
 }
 
@@ -268,6 +269,8 @@ func configFiles(cmd *cobra.Command, loaded bool) []doctor.ConfigFile {
 		switch {
 		case noConfig:
 			file.Status = doctor.ConfigSkipped
+		case file.Path != "-" && errors.Is(statErr, os.ErrPermission):
+			file.Status = doctor.ConfigUnreadable
 		case !exists:
 			file.Status = doctor.ConfigNotFound
 		case loaded:
@@ -410,6 +413,8 @@ func newReport(
 		location.Path = doctor.DisplayPath(location.Path)
 	}
 
+	summary := doctor.Summarize(results)
+
 	return Report{
 		Version: build.Version,
 		Build: ReportBuild{
@@ -421,6 +426,7 @@ func newReport(
 		Paths:   paths,
 		Env:     env,
 		Checks:  results,
-		Summary: doctor.Summarize(results),
+		Verdict: verdict(summary),
+		Summary: summary,
 	}
 }
