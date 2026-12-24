@@ -85,7 +85,10 @@ func TestToggleRejectsStaleEndpointsAndCorruptStateWithoutNavigation(t *testing.
 
 			var logs bytes.Buffer
 
-			_, err := n.Toggle(zerolog.New(&logs).WithContext(t.Context()), agents.NavigationScopeGlobal)
+			_, err := n.Toggle(
+				zerolog.New(&logs).WithContext(t.Context()),
+				agents.NavigationScopeGlobal,
+			)
 			if err == nil || len(controller.activated) != before || logs.Len() != 0 {
 				t.Fatalf(
 					"error = %v, activations = %v, logs = %q",

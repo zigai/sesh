@@ -72,7 +72,7 @@ type cachedPRResult struct {
 
 type prFinder struct {
 	defaultBranches map[string]string
-	remoteByRepo      map[string]bool
+	remoteByRepo    map[string]bool
 	branchPRs       map[string]cachedPRResult
 	viewedPRs       map[string]cachedPRResult
 }
@@ -282,7 +282,7 @@ func syncOnTicks(ctx context.Context, store Store, ticks <-chan time.Time) {
 func newPRFinder() *prFinder {
 	return &prFinder{
 		defaultBranches: make(map[string]string),
-		remoteByRepo:      make(map[string]bool),
+		remoteByRepo:    make(map[string]bool),
 		branchPRs:       make(map[string]cachedPRResult),
 		viewedPRs:       make(map[string]cachedPRResult),
 	}

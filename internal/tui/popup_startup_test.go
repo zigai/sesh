@@ -215,7 +215,9 @@ func TestPopupStartupKeepsHiddenRowsInactiveUntilLoadingCompletes(t *testing.T) 
 				}
 			}
 
-			model.handleSessionLoadResult(sessionLoadResultMsg{status: session.CatalogStatusComplete})
+			model.handleSessionLoadResult(
+				sessionLoadResultMsg{status: session.CatalogStatusComplete},
+			)
 
 			_, cmd := model.Update(keyCode(tea.KeyEnter))
 			if cmd == nil {

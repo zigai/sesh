@@ -335,7 +335,8 @@ func validateRefreshPlans(definitions []ServiceDefinition, plans []ArtifactPlan)
 			return ErrPlanMismatch
 		}
 
-		if definition.Kind != ServiceKindSystemdService && definition.Kind != ServiceKindSystemdTimer {
+		if definition.Kind != ServiceKindSystemdService &&
+			definition.Kind != ServiceKindSystemdTimer {
 			return ErrUnsupportedPlatform
 		}
 	}

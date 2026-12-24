@@ -284,7 +284,7 @@ func TestResolveWorkingDirPreservesAbsoluteSymlink(t *testing.T) {
 type noopRestoreJournal struct{}
 
 func (noopRestoreJournal) Steps(context.Context, []Step) (map[string]StepState, error) {
-	return nil, nil
+	return map[string]StepState{}, nil
 }
 func (noopRestoreJournal) Intent(context.Context, Step) error            { return nil }
 func (noopRestoreJournal) Confirmed(context.Context, Step, string) error { return nil }

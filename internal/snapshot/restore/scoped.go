@@ -69,11 +69,18 @@ func ImportScopedState(
 			Wrap(tmuxserver.ErrEndpoint)
 	}
 
-	missing := ScopedStateRequirements(plan)
+	report := ImportReport{
+		Sessions:    0,
+		Windows:     0,
+		Panes:       0,
+		Options:     0,
+		Environment: 0,
+		Missing:     ScopedStateRequirements(plan),
+	}
 
 	identities, err := ResolveRuntimeIdentities(ctx, server, plan, receipts)
 	if err != nil {
-		return ImportReport{Missing: missing}, err
+		return report, err
 	}
 
 	importer := &scopedImporter{
@@ -82,14 +89,7 @@ func ImportScopedState(
 		identities:   identities,
 		ownership:    ownership,
 		targetGlobal: nil,
-		report: ImportReport{
-			Sessions:    0,
-			Windows:     0,
-			Panes:       0,
-			Options:     0,
-			Environment: 0,
-			Missing:     missing,
-		},
+		report:       report,
 	}
 
 	err = importer.run(ctx)

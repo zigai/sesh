@@ -282,7 +282,10 @@ func TestLatestIdleActivationFailurePreservesCauseAndHistory(t *testing.T) {
 
 	var output bytes.Buffer
 
-	_, err := n.LatestIdle(zerolog.New(&output).WithContext(t.Context()), agents.NavigationScopeGlobal)
+	_, err := n.LatestIdle(
+		zerolog.New(&output).WithContext(t.Context()),
+		agents.NavigationScopeGlobal,
+	)
 	if !errors.Is(err, errFakeActivation) || controller.history != "" || output.Len() != 0 {
 		t.Fatalf("error = %v, history = %q, logs = %s", err, controller.history, output.String())
 	}

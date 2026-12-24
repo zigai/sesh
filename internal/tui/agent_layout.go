@@ -505,7 +505,10 @@ func agentBaseCell(
 }
 
 func agentCellText(part display.Part) string {
-	if info, ok := display.FieldInfo(part.Field); ok && info.Provider == display.FieldProviderCustom {
+	if info, ok := display.FieldInfo(
+		part.Field,
+	); ok &&
+		info.Provider == display.FieldProviderCustom {
 		return part.Value
 	}
 

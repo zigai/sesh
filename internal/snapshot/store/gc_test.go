@@ -695,8 +695,8 @@ func twoArtifactFixture() (model.Manifest, map[string]io.Reader) {
 	firstSum, secondSum := sha256.Sum256(first), sha256.Sum256(second)
 
 	manifest := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1,
 		FinishedUnixNano: 2,
 		Source: model.Source{

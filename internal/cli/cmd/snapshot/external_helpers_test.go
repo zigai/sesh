@@ -114,8 +114,8 @@ func commitCLIMaintenanceFixturesAt(t *testing.T, path string, at time.Time, cou
 		}
 
 		manifest := model.Manifest{
-			Format:   "sesh",
-			Version:  model.Schema,
+			Format:           "sesh",
+			Version:          model.Schema,
 			StartedUnixNano:  base + int64(index*2+1),
 			FinishedUnixNano: base + int64(index*2+2),
 			Source: model.Source{

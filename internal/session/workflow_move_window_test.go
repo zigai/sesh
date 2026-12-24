@@ -59,16 +59,14 @@ func TestMovingAgentViewsPreservesSeenAndUnseenForEveryPane(t *testing.T) {
 	}
 	state.MoveAgentViews(source, destination, []string{"%1", "%2", "%4"})
 
-	if state.LastAgentViewUnixNano(source, "%1") != 0 || state.LastAgentViewUnixNano(source, "%2") != 0 ||
-		state.LastAgentViewUnixNano(
-			destination,
-			"%1",
-		) != 100 || state.LastAgentViewUnixNano(destination, "%2") != 500 ||
-		state.LastAgentViewUnixNano(
-			destination,
-			"%4",
-		) != 0 || state.LastAgentViewUnixNano(source, "%3") != 300 ||
-		state.LastAgentViewUnixNano(other, "%1") != 400 || len(state.AgentViewHistory) != 4 {
+	if state.LastAgentViewUnixNano(source, "%1") != 0 ||
+		state.LastAgentViewUnixNano(source, "%2") != 0 ||
+		state.LastAgentViewUnixNano(destination, "%1") != 100 ||
+		state.LastAgentViewUnixNano(destination, "%2") != 500 ||
+		state.LastAgentViewUnixNano(destination, "%4") != 0 ||
+		state.LastAgentViewUnixNano(source, "%3") != 300 ||
+		state.LastAgentViewUnixNano(other, "%1") != 400 ||
+		len(state.AgentViewHistory) != 4 {
 		t.Fatalf("moved history = %+v", state.AgentViewHistory)
 	}
 

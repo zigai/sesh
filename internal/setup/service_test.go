@@ -814,15 +814,11 @@ func TestSystemdLongRunningServicesTreatAStopAsSuccess(t *testing.T) {
 	inputs := linuxInputs(t)
 
 	render := map[string]func() (setup.ServiceDefinition, error){
-		setup.CoordinatorServiceName: func() (setup.ServiceDefinition, error) {
-			return inputs.CoordinatorDefinition()
-		},
+		setup.CoordinatorServiceName: inputs.CoordinatorDefinition,
 		setup.RemoteServiceName: func() (setup.ServiceDefinition, error) {
 			return inputs.RemoteMonitorDefinition(true)
 		},
-		setup.AgentStatusServiceName: func() (setup.ServiceDefinition, error) {
-			return inputs.AgentStatusDefinition()
-		},
+		setup.AgentStatusServiceName: inputs.AgentStatusDefinition,
 	}
 
 	for name, definition := range render {

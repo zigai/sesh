@@ -43,7 +43,10 @@ func newLossFixture(t *testing.T, committed bool) *lossFixture {
 		repo:        repo,
 		historyPath: historyPath,
 		buffer:      &bytes.Buffer{},
-		env:         commandState{workspace: app.Workspace{History: historyPath}, lastSavedUnix: 1_000},
+		env: commandState{
+			workspace:     app.Workspace{History: historyPath},
+			lastSavedUnix: 1_000,
+		},
 	}
 }
 

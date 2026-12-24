@@ -486,8 +486,8 @@ func commitSavedDeleteFixture(
 	const sessionID = "saved-session"
 
 	manifest := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1,
 		FinishedUnixNano: 2,
 		Source: model.Source{

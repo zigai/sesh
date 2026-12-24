@@ -244,14 +244,19 @@ func Restore(
 		return result, restoreFailure(ctx, "lease", err)
 	}
 
+	var (
+		daemon restoreDaemonIdentity
+		plan   restore.Plan
+	)
+
 	run := &restoreRun{
 		repository: repository,
 		server:     server,
 		lease:      lease,
 		cfg:        cfg,
-		daemon:     restoreDaemonIdentity{},
+		daemon:     daemon,
 		generation: "",
-		plan:       restore.Plan{},
+		plan:       plan,
 		ledger:     nil,
 		operation:  "",
 	}

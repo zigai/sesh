@@ -137,8 +137,8 @@ func testSnapshotManifest(sessionName string, dir string, linkCount int) model.M
 	hash := sha256.Sum256(content)
 
 	m := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1000,
 		FinishedUnixNano: 2000,
 		Source: model.Source{
@@ -428,8 +428,8 @@ func TestListCatalogBoundsTotalInventory(t *testing.T) {
 	hash := sha256.Sum256(content)
 
 	m := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1,
 		FinishedUnixNano: 2,
 		Source: model.Source{
@@ -650,8 +650,8 @@ func TestListCatalogOverlapsPrefetchWithSavedSnapshotRead(t *testing.T) {
 	repo := blockingSavedSnapshots{
 		started: savedStarted,
 		listing: store.Listing{
-			Generation: store.Generation{ID: "gen-1"},
-			FinishedUnixNano:   1000,
+			Generation:       store.Generation{ID: "gen-1"},
+			FinishedUnixNano: 1000,
 			Sessions: []store.ListedSession{{
 				ID:        "s0",
 				Name:      model.Bytes("saved-only"),

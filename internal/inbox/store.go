@@ -35,14 +35,14 @@ var (
 )
 
 type Snooze struct {
-	Key       string `json:"key"`
+	Key           string `json:"key"`
 	UntilUnix     int64  `json:"until"`
 	SnoozedAtUnix int64  `json:"since"`
 }
 
 type Unseen struct {
-	Key string `json:"key"`
-	AtUnixNano  int64  `json:"at"`
+	Key        string `json:"key"`
+	AtUnixNano int64  `json:"at"`
 }
 
 type State struct {
@@ -276,7 +276,8 @@ func (s *State) validSnoozes() bool {
 	keys := make(map[string]bool, len(s.Snoozes))
 
 	for _, snooze := range s.Snoozes {
-		if snooze.Key == "" || keys[snooze.Key] || snooze.UntilUnix < 0 || snooze.SnoozedAtUnix <= 0 {
+		if snooze.Key == "" || keys[snooze.Key] || snooze.UntilUnix < 0 ||
+			snooze.SnoozedAtUnix <= 0 {
 			return false
 		}
 

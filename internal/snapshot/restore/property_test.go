@@ -323,8 +323,8 @@ func drawRandomManifest(rt *rapid.T) model.Manifest {
 	windowCount := rapid.IntRange(1, 3).Draw(rt, "windowCount")
 
 	m := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1000,
 		FinishedUnixNano: 2000,
 		Source: model.Source{

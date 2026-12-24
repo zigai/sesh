@@ -320,7 +320,8 @@ func TestFinishingATaskFinishesItsConversationsInTheMainCheckout(t *testing.T) {
 		t.Errorf("open item = %+v, want it finished by pr, detached and in /code/shop", open)
 	}
 
-	if earlier.FinishedBy != work.FinishReasonByUser || earlier.FinishedAtUnix != observedAt.Unix() ||
+	if earlier.FinishedBy != work.FinishReasonByUser ||
+		earlier.FinishedAtUnix != observedAt.Unix() ||
 		earlier.Task != "" ||
 		earlier.Directory != "/code/shop" {
 		t.Errorf(

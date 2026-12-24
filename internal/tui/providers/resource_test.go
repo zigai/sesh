@@ -27,7 +27,8 @@ func TestResourceRowsAggregateSubtreesAndRejectPIDReuse(t *testing.T) {
 	}
 
 	rows := ResourceRows(current, previous, targets)
-	if got := rows["%1"][display.FieldPaneCPU]; got.Text != "200%" || got.State != layout.StatePresent {
+	if got := rows["%1"][display.FieldPaneCPU]; got.Text != "200%" ||
+		got.State != layout.StatePresent {
 		t.Fatalf("pane cpu = %+v", got)
 	}
 

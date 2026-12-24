@@ -83,19 +83,19 @@ func TestFinalSaveAfterTheServerDiedRecordsServerGoneNotAGenericFailure(t *testi
 
 func announcedStopStatus(completed time.Time) automation.FinalSaveStatus {
 	return automation.FinalSaveStatus{
-		StartedAtUnix:   completed.Add(-time.Second).Unix(),
-		CompletedAtUnix: completed.Unix(),
-		DurationMS:      1000,
-		Result:          automation.FinalSaveSaved,
-		Attempt:         "attempt",
-		Generation:      "generation",
-		SnapshotStatus:  "complete",
-		Recorded:        true,
-		Bookkeeping:     true,
-		Incomplete:      false,
-		ServerPID:       4242,
-		ServerStartedUnix:   1700000000,
-		Announcement:    true,
+		StartedAtUnix:     completed.Add(-time.Second).Unix(),
+		CompletedAtUnix:   completed.Unix(),
+		DurationMS:        1000,
+		Result:            automation.FinalSaveSaved,
+		Attempt:           "attempt",
+		Generation:        "generation",
+		SnapshotStatus:    "complete",
+		Recorded:          true,
+		Bookkeeping:       true,
+		Incomplete:        false,
+		ServerPID:         4242,
+		ServerStartedUnix: 1700000000,
+		Announcement:      true,
 	}
 }
 

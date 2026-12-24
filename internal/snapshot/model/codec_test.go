@@ -15,11 +15,15 @@ import (
 
 func fixture() Manifest {
 	m := Manifest{
-		Format:   "sesh",
-		Version:  Schema,
+		Format:           "sesh",
+		Version:          Schema,
 		StartedUnixNano:  1,
 		FinishedUnixNano: 2,
-		Source:   Source{TmuxVersion: "3.6", LibraryVersion: "v0.3.0", Consistency: "observed"},
+		Source: Source{
+			TmuxVersion:    "3.6",
+			LibraryVersion: "v0.3.0",
+			Consistency:    "observed",
+		},
 		Sessions: []Session{
 			{ID: "s0", Name: Bytes("work"), Directory: Bytes("/tmp"), Group: "g0"},
 			{ID: "s1", Name: Bytes("peer"), Directory: Bytes("/tmp"), Group: "g0"},

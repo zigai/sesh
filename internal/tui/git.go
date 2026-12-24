@@ -397,7 +397,7 @@ func needsUnmergedQuery(gitDir string, commonDir string, headOID string) bool {
 		return true
 	}
 
-	loc := git.Location{GitDir: gitDir, CommonDir: commonDir}
+	loc := git.Location{Worktree: "", GitDir: gitDir, CommonDir: commonDir}
 
 	if originOID, ok := loc.ResolveRefOID("refs/remotes/origin/HEAD"); ok {
 		return originOID != headOID

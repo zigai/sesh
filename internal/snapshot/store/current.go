@@ -37,10 +37,10 @@ var noGeneration = Generation{
 }
 
 type Listing struct {
-	Generation Generation      `json:"generation"`
-	StartedUnixNano    int64           `json:"started"`
-	FinishedUnixNano   int64           `json:"finished"`
-	Sessions   []ListedSession `json:"sessions"`
+	Generation       Generation      `json:"generation"`
+	StartedUnixNano  int64           `json:"started"`
+	FinishedUnixNano int64           `json:"finished"`
+	Sessions         []ListedSession `json:"sessions"`
 }
 
 type ListedSession struct {
@@ -73,10 +73,10 @@ func listingFromManifest(generation Generation, manifest model.Manifest) Listing
 	}
 
 	return Listing{
-		Generation: generation,
-		StartedUnixNano:    manifest.StartedUnixNano,
-		FinishedUnixNano:   manifest.FinishedUnixNano,
-		Sessions:   sessions,
+		Generation:       generation,
+		StartedUnixNano:  manifest.StartedUnixNano,
+		FinishedUnixNano: manifest.FinishedUnixNano,
+		Sessions:         sessions,
 	}
 }
 
@@ -85,10 +85,10 @@ func emptyCurrentState(status string) currentState {
 		Version: currentStateVersion,
 		Status:  status,
 		Listing: Listing{
-			Generation: noGeneration,
-			StartedUnixNano:    0,
-			FinishedUnixNano:   0,
-			Sessions:   []ListedSession{},
+			Generation:       noGeneration,
+			StartedUnixNano:  0,
+			FinishedUnixNano: 0,
+			Sessions:         []ListedSession{},
 		},
 	}
 }

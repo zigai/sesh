@@ -30,8 +30,8 @@ type StepKind string
 
 func baseFixture() model.Manifest {
 	return model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1000,
 		FinishedUnixNano: 2000,
 		Source: model.Source{

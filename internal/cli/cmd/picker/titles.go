@@ -35,8 +35,8 @@ const (
 type titleCache struct {
 	restored bool
 	//exhaustruct:optional
-	cacheMu    sync.Mutex
-	cache map[string]titleState
+	cacheMu sync.Mutex
+	cache   map[string]titleState
 	//exhaustruct:optional
 	ttlCache map[string]ttlTitleEntry
 	inflight singleflight.Group

@@ -35,20 +35,20 @@ const (
 
 func newFinalSaveStatus() automation.FinalSaveStatus {
 	return automation.FinalSaveStatus{
-		StartedAtUnix:   0,
-		CompletedAtUnix: 0,
-		DurationMS:      0,
-		Result:          automation.FinalSaveSaved,
-		Reason:          "",
-		Attempt:         "",
-		Generation:      "",
-		SnapshotStatus:  "",
-		Recorded:        false,
-		Bookkeeping:     true,
-		Incomplete:      false,
-		ServerPID:       0,
-		ServerStartedUnix:   0,
-		Announcement:    false,
+		StartedAtUnix:     0,
+		CompletedAtUnix:   0,
+		DurationMS:        0,
+		Result:            automation.FinalSaveSaved,
+		Reason:            "",
+		Attempt:           "",
+		Generation:        "",
+		SnapshotStatus:    "",
+		Recorded:          false,
+		Bookkeeping:       true,
+		Incomplete:        false,
+		ServerPID:         0,
+		ServerStartedUnix: 0,
+		Announcement:      false,
 	}
 }
 

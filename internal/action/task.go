@@ -360,10 +360,10 @@ type OfferedLocation struct {
 }
 
 type OfferedRef struct {
-	TimeUnix    int64  `json:"time"`
-	Subject string `json:"subject"`
-	Ahead   int    `json:"ahead"`
-	Behind  int    `json:"behind"`
+	TimeUnix int64  `json:"time"`
+	Subject  string `json:"subject"`
+	Ahead    int    `json:"ahead"`
+	Behind   int    `json:"behind"`
 }
 
 type OpenTab struct{}

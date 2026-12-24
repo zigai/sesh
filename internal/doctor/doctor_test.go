@@ -1124,8 +1124,8 @@ func commitTestFixture(t *testing.T, r *store.Repository, complete bool) store.G
 	hash := sha256.Sum256(content)
 
 	m := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1,
 		FinishedUnixNano: 2,
 		Source: model.Source{
@@ -1214,8 +1214,8 @@ func commitObservationalTestFixture(t *testing.T, r *store.Repository) store.Gen
 	hash := sha256.Sum256(content)
 
 	m := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1,
 		FinishedUnixNano: 2,
 		Source: model.Source{

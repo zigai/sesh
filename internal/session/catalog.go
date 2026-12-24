@@ -21,10 +21,10 @@ import (
 )
 
 const (
-	maxCatalogInventory               = 4096
-	CatalogStatusComplete      CatalogStatus = "complete"
-	CatalogStatusPartial       CatalogStatus = "partial"
-	CatalogStatusFailed        CatalogStatus = "failed"
+	maxCatalogInventory                 = 4096
+	CatalogStatusComplete CatalogStatus = "complete"
+	CatalogStatusPartial  CatalogStatus = "partial"
+	CatalogStatusFailed   CatalogStatus = "failed"
 )
 
 var ErrCurrentSessionAmbiguous = errors.New("current pane belongs to multiple sessions")

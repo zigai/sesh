@@ -117,8 +117,8 @@ func RegisterRestore(t *testing.T, repoPath string, pid int, birth string) strin
 
 func fixtureManifest(digest string, length int64) model.Manifest {
 	return model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  fixtureStarted,
 		FinishedUnixNano: fixtureFinished,
 		Source: model.Source{

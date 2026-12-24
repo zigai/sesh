@@ -111,7 +111,7 @@ func RunPeerAttachPrepare(
 	ctx context.Context,
 	opts PeerAttachOptions,
 	bootstrap AttachBootstrap,
-) (result AttachPrepareResult, resultErr error) {
+) (AttachPrepareResult, error) {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -127,12 +127,19 @@ func RunPeerAttachPrepare(
 		return AttachPrepareResult{}, err
 	}
 
-	defer func() {
-		resultErr = errors.Join(resultErr, dir.Close())
-	}()
+	result, err := prepareAttach(ctx, opts, bootstrap, NewCapabilityStore(dir), socketPath, now)
 
-	store := NewCapabilityStore(dir)
+	return result, errors.Join(err, dir.Close())
+}
 
+func prepareAttach(
+	ctx context.Context,
+	opts PeerAttachOptions,
+	bootstrap AttachBootstrap,
+	store CapabilityStore,
+	socketPath string,
+	now func() time.Time,
+) (AttachPrepareResult, error) {
 	if err := store.CheckSocketAbsent(bootstrap.Capability.AttachmentID); err != nil {
 		return AttachPrepareResult{}, err
 	}

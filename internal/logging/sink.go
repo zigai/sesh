@@ -158,7 +158,11 @@ func (d logDir) fd() int {
 }
 
 func (d logDir) close() error {
-	return d.parent.Close()
+	if err := d.parent.Close(); err != nil {
+		return fmt.Errorf("close log directory: %w", err)
+	}
+
+	return nil
 }
 
 func validateInitialPath(path string) (string, error) {

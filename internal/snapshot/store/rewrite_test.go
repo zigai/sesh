@@ -26,8 +26,8 @@ func multiSessionSnapshotFixture() (model.Manifest, map[string]io.Reader) {
 	h1 := sha256.Sum256(c1)
 
 	m := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  10,
 		FinishedUnixNano: 20,
 		Source: model.Source{

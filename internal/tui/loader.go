@@ -1375,7 +1375,9 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 		m.syncTasksCommand(),
 		m.syncWorkCommand(),
 		m.taskRunTickCommand(false),
-		m.assignLoadedSessionKeys(msg.catalogErr == nil && msg.status != session.CatalogStatusPartial),
+		m.assignLoadedSessionKeys(
+			msg.catalogErr == nil && msg.status != session.CatalogStatusPartial,
+		),
 	}
 
 	if wasLoading {

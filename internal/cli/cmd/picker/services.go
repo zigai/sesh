@@ -334,7 +334,10 @@ func (s *services) PrepareEntry(ctx context.Context, target session.Session) (tu
 	}
 
 	if s.InsideTmux() {
-		return tui.Result{Action: tui.ExitActionSwitchSession, Target: clonePickerTarget(target)}, nil
+		return tui.Result{
+			Action: tui.ExitActionSwitchSession,
+			Target: clonePickerTarget(target),
+		}, nil
 	}
 
 	return tui.Result{Action: tui.ExitActionAttachLocal, Target: clonePickerTarget(target)}, nil
@@ -551,10 +554,14 @@ func openServices(
 		panes:            singleflight.Group{},
 		initialReads:     nil,
 		workflow:         local.Workflow(),
-		actions:          action.Router{Local: local, Peer: remoteSvc.Peer, Origin: remoteSvc.Origin},
-		local:            local,
-		remote:           remoteSvc,
-		deferredViews:    nil,
+		actions: action.Router{
+			Local:  local,
+			Peer:   remoteSvc.Peer,
+			Origin: remoteSvc.Origin,
+		},
+		local:         local,
+		remote:        remoteSvc,
+		deferredViews: nil,
 	}
 	svc.bindOriginActions()
 

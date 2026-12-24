@@ -229,7 +229,12 @@ func decisionStatus(decision automation.DueDecision) string {
 	return "not_due"
 }
 
-func renderAutosaveResult(ctx context.Context, cmd *cobra.Command, env commandState, outcome outcome) error {
+func renderAutosaveResult(
+	ctx context.Context,
+	cmd *cobra.Command,
+	env commandState,
+	outcome outcome,
+) error {
 	logAutosaveSkip(ctx, cmd, outcome)
 
 	if clibase.JSONOutputEnabled(ctx, cmd) {

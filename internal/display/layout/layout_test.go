@@ -172,7 +172,8 @@ func TestTruncationKeepsGraphemesWhole(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		width := rapid.IntRange(1, 20).Draw(t, "width")
 		value := rapid.SampledFrom(values).Draw(t, "value")
-		side := rapid.SampledFrom([]TruncateSide{TruncateSideRight, TruncateSideLeft}).Draw(t, "side")
+		side := rapid.SampledFrom([]TruncateSide{TruncateSideRight, TruncateSideLeft}).
+			Draw(t, "side")
 		specs := []ColumnSpec{{ID: "value", Min: width, Max: width, TruncateSide: side}}
 		rows := [][]Cell{{{Text: value, State: StatePresent}}}
 		plan := Plan(specs, Measure(specs, rows), width, nil, time.Time{})
@@ -273,7 +274,8 @@ func TestColoredCellsPaintLikePlainCellsAndCloseTheirStyles(t *testing.T) {
 			len(words),
 		).Draw(t, "styles")
 		width := rapid.IntRange(1, 16).Draw(t, "width")
-		side := rapid.SampledFrom([]TruncateSide{TruncateSideRight, TruncateSideLeft}).Draw(t, "side")
+		side := rapid.SampledFrom([]TruncateSide{TruncateSideRight, TruncateSideLeft}).
+			Draw(t, "side")
 		role := rapid.SampledFrom([]string{"", "success"}).Draw(t, "role")
 
 		var colored strings.Builder
@@ -288,7 +290,10 @@ func TestColoredCellsPaintLikePlainCellsAndCloseTheirStyles(t *testing.T) {
 		}
 		next := Cell{Text: "next", State: StatePresent}
 		coloredRow := []Cell{{Text: colored.String(), Role: role, State: StatePresent}, next}
-		plainRow := []Cell{{Text: ansi.Strip(colored.String()), Role: role, State: StatePresent}, next}
+		plainRow := []Cell{
+			{Text: ansi.Strip(colored.String()), Role: role, State: StatePresent},
+			next,
+		}
 		plan := Plan(specs, Measure(specs, [][]Cell{coloredRow}), width+4, nil, time.Time{})
 
 		plain, _ := PaintColumns(plan, plainRow, Theme{"success": "32"})

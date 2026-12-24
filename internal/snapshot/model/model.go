@@ -16,18 +16,18 @@ const (
 type Recovery string
 
 type Manifest struct {
-	Format    string     `json:"format"`
-	Version   int        `json:"version"`
-	StartedUnixNano   int64      `json:"started"`
-	FinishedUnixNano  int64      `json:"finished"`
-	Source    Source     `json:"source"`
-	Evidence  []Evidence `json:"evidence"`
-	Sessions  []Session  `json:"sessions"`
-	Groups    []Group    `json:"groups"`
-	Windows   []Window   `json:"windows"`
-	Links     []Link     `json:"links"`
-	Panes     []Pane     `json:"panes"`
-	Artifacts []Artifact `json:"artifacts"`
+	Format           string     `json:"format"`
+	Version          int        `json:"version"`
+	StartedUnixNano  int64      `json:"started"`
+	FinishedUnixNano int64      `json:"finished"`
+	Source           Source     `json:"source"`
+	Evidence         []Evidence `json:"evidence"`
+	Sessions         []Session  `json:"sessions"`
+	Groups           []Group    `json:"groups"`
+	Windows          []Window   `json:"windows"`
+	Links            []Link     `json:"links"`
+	Panes            []Pane     `json:"panes"`
+	Artifacts        []Artifact `json:"artifacts"`
 }
 
 type Source struct {

@@ -57,7 +57,8 @@ func (m Manifest) Validate() error {
 			Wrap(ErrVersion)
 	}
 
-	if m.StartedUnixNano <= 0 || m.FinishedUnixNano < m.StartedUnixNano || m.Source.TmuxVersion == "" ||
+	if m.StartedUnixNano <= 0 || m.FinishedUnixNano < m.StartedUnixNano ||
+		m.Source.TmuxVersion == "" ||
 		m.Source.LibraryVersion == "" ||
 		!validEndpointScope(m.Source.EndpointScope) {
 		return oops.In("snapshot.model").

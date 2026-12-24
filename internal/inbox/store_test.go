@@ -97,7 +97,9 @@ func TestUpdatePersistsSnoozesAndUnseenMarks(t *testing.T) {
 	seen := time.Unix(1_700_000_100, 42)
 
 	returned, err := inbox.NewStore(path).Update(t.Context(), func(state *inbox.State) error {
-		state.PutSnooze(inbox.Snooze{Key: "agent/one", UntilUnix: 1_700_003_600, SnoozedAtUnix: 1_700_000_000})
+		state.PutSnooze(
+			inbox.Snooze{Key: "agent/one", UntilUnix: 1_700_003_600, SnoozedAtUnix: 1_700_000_000},
+		)
 		state.PutSnooze(inbox.Snooze{Key: "agent/two", UntilUnix: 0, SnoozedAtUnix: 1_700_000_050})
 		state.MarkUnseen("agent/three", seen)
 
@@ -147,7 +149,10 @@ func TestUpdatePropagatesChangeErrorWithoutWriting(t *testing.T) {
 func TestUpdateRejectsInvalidStateWithoutWriting(t *testing.T) {
 	cases := map[string]func(*inbox.State){
 		"duplicate snooze key": func(s *inbox.State) {
-			s.Snoozes = append(s.Snoozes, inbox.Snooze{Key: "agent/seed", UntilUnix: 0, SnoozedAtUnix: 5})
+			s.Snoozes = append(
+				s.Snoozes,
+				inbox.Snooze{Key: "agent/seed", UntilUnix: 0, SnoozedAtUnix: 5},
+			)
 		},
 		"empty snooze key": func(s *inbox.State) {
 			s.PutSnooze(inbox.Snooze{Key: "", UntilUnix: 0, SnoozedAtUnix: 5})
@@ -300,7 +305,10 @@ func TestUpdateRejectsStateThatEncodesOverTheSizeLimit(t *testing.T) {
 	before := readFile(t, path)
 
 	_, err := inbox.NewStore(path).Update(t.Context(), func(state *inbox.State) error {
-		state.PutSnooze(inbox.Snooze{Key: strings.Repeat("k", 1<<20), UntilUnix: 0, SnoozedAtUnix: 5})
+		state.PutSnooze(
+			inbox.Snooze{Key: strings.Repeat("k", 1<<20), UntilUnix: 0, SnoozedAtUnix: 5},
+		)
+
 		return nil
 	})
 	if !errors.Is(err, inbox.ErrTooBig) {
@@ -566,7 +574,7 @@ func agedSnoozes(count int) []inbox.Snooze {
 	out := make([]inbox.Snooze, count)
 	for i := range out {
 		out[i] = inbox.Snooze{
-			Key:       fmt.Sprintf("agent/%d", i),
+			Key:           fmt.Sprintf("agent/%d", i),
 			UntilUnix:     0,
 			SnoozedAtUnix: int64(count - i),
 		}

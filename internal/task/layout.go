@@ -85,7 +85,10 @@ func (s *Service) Relayout(ctx context.Context, place Place, name string) error 
 		return taskError("relayout_task", fmt.Errorf("find task window: %w", err))
 	}
 
-	return taskError("relayout_task", s.arrange(ctx, window, record, name, arrangeExistingWindow, nil))
+	return taskError(
+		"relayout_task",
+		s.arrange(ctx, window, record, name, arrangeExistingWindow, nil),
+	)
 }
 
 func (s *Service) arrange(

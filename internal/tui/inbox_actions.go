@@ -103,7 +103,10 @@ func (m *Model) markedUnseen(item inboxItem) bool {
 		return false
 	}
 
-	return m.state.LastAgentViewUnixNano(item.owner.HistoryIdentity(), item.agent.PaneID) < mark.AtUnixNano
+	return m.state.LastAgentViewUnixNano(
+		item.owner.HistoryIdentity(),
+		item.agent.PaneID,
+	) < mark.AtUnixNano
 }
 
 func (m *Model) selectedTaskLive() task.Live {

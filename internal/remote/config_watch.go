@@ -32,10 +32,10 @@ type configGeneration struct {
 }
 
 type configFileStamp struct {
-	exists  bool
-	size    int64
+	exists          bool
+	size            int64
 	modTimeUnixNano int64
-	mode    fs.FileMode
+	mode            fs.FileMode
 }
 
 type configWatchRunner struct {
@@ -387,10 +387,10 @@ func statConfigPath(path string) configFileStamp {
 	}
 
 	return configFileStamp{
-		exists:  true,
-		size:    info.Size(),
+		exists:          true,
+		size:            info.Size(),
 		modTimeUnixNano: info.ModTime().UnixNano(),
-		mode:    info.Mode(),
+		mode:            info.Mode(),
 	}
 }
 

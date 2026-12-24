@@ -285,7 +285,11 @@ func (m *Model) attachPendingResumeWhenListed() tea.Cmd {
 	}
 
 	m.pendingResume = nil
-	m.result = Result{Action: ExitActionAttachRemote, Target: m.sessions[index], PaneID: pending.pane}
+	m.result = Result{
+		Action: ExitActionAttachRemote,
+		Target: m.sessions[index],
+		PaneID: pending.pane,
+	}
 
 	return tea.Quit
 }

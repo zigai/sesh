@@ -340,7 +340,10 @@ func TestStateDeleteSession(t *testing.T) {
 		t.Fatalf("unrelated state changed: %#v", st)
 	}
 
-	if got := st.LastAgentViewUnixNano(HistoryIdentity{Name: historyTestSessionName}, "%7"); got != 0 {
+	if got := st.LastAgentViewUnixNano(
+		HistoryIdentity{Name: historyTestSessionName},
+		"%7",
+	); got != 0 {
 		t.Fatalf("deleted agent view history = %d, want 0", got)
 	}
 

@@ -29,6 +29,7 @@ const (
 )
 
 var (
+	errSetupInterval         = errors.New("--interval must be greater than 0")
 	errSetupProgramRequired  = errors.New("the sesh executable path is required")
 	errSetupBlockedArtifacts = errors.New("some service definitions have unmet prerequisites")
 	errSetupForeignArtifacts = errors.New("some service definitions are not owned by sesh")
@@ -489,7 +490,7 @@ func resolveServiceTiming(
 	if cmd.Flags().Changed("interval") && interval <= 0 {
 		return 0, 0, clibase.NewSafeExitError(
 			clibase.ExitCodeUsage,
-			errors.New("--interval must be greater than 0"),
+			errSetupInterval,
 		)
 	}
 

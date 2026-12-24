@@ -126,10 +126,10 @@ func (local *Local) RunTaskAction(
 	}
 
 	started := task.Run{
-		Action:     name,
-		Window:     name,
-		Status:     task.RunRunning,
-		ExitCode:   0,
+		Action:         name,
+		Window:         name,
+		Status:         task.RunRunning,
+		ExitCode:       0,
 		StartedAtUnix:  time.Now().Unix(),
 		FinishedAtUnix: 0,
 	}

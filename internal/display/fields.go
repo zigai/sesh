@@ -6,17 +6,17 @@ import (
 )
 
 const (
-	FieldProviderSession     FieldProvider = "session"
-	FieldProviderAgent       FieldProvider = "agent"
-	FieldProviderClock       FieldProvider = "clock"
-	FieldProviderGit         FieldProvider = "git"
-	FieldProviderAHT         FieldProvider = "aht"
-	FieldProviderResource    FieldProvider = "resource"
-	FieldProviderGH          FieldProvider = "gh"
-	FieldProviderCustom      FieldProvider = "custom"
-	CustomFieldPrefix                 = "custom."
-	markerCellWidth                   = 2
-	compactAgeCellWidth               = 3
+	FieldProviderSession  FieldProvider = "session"
+	FieldProviderAgent    FieldProvider = "agent"
+	FieldProviderClock    FieldProvider = "clock"
+	FieldProviderGit      FieldProvider = "git"
+	FieldProviderAHT      FieldProvider = "aht"
+	FieldProviderResource FieldProvider = "resource"
+	FieldProviderGH       FieldProvider = "gh"
+	FieldProviderCustom   FieldProvider = "custom"
+	CustomFieldPrefix                   = "custom."
+	markerCellWidth                     = 2
+	compactAgeCellWidth                 = 3
 )
 
 var fieldRegistry = buildFieldRegistry()

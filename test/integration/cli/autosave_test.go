@@ -309,16 +309,16 @@ func TestAutosaveFinalSaveSkipsAServerTheShutdownSaveCovered(t *testing.T) {
 
 	statusPath := filepath.Join(dataHome(t), "final-save-status.json")
 	covered := automation.FinalSaveStatus{
-		StartedAtUnix:   1,
-		CompletedAtUnix: 2,
-		Result:          automation.FinalSaveSaved,
-		Generation:      "covered",
-		SnapshotStatus:  "best_effort",
-		Recorded:        true,
-		Bookkeeping:     true,
-		ServerPID:       probe.Identity.PID,
-		ServerStartedUnix:   probe.Identity.Started.Unix(),
-		Announcement:    true,
+		StartedAtUnix:     1,
+		CompletedAtUnix:   2,
+		Result:            automation.FinalSaveSaved,
+		Generation:        "covered",
+		SnapshotStatus:    "best_effort",
+		Recorded:          true,
+		Bookkeeping:       true,
+		ServerPID:         probe.Identity.PID,
+		ServerStartedUnix: probe.Identity.Started.Unix(),
+		Announcement:      true,
 	}
 
 	finalSave := func() commandExecution {

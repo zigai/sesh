@@ -71,7 +71,8 @@ func TestAnOpenPullRequestThatMergesFinishesTheItem(t *testing.T) {
 			prOpenedBeforeStart(4, ended, ""),
 		)
 
-		if !item.Finished() || item.FinishedBy != FinishReasonByPR || item.PRs[0].Source != LinkSourceBranch {
+		if !item.Finished() || item.FinishedBy != FinishReasonByPR ||
+			item.PRs[0].Source != LinkSourceBranch {
 			t.Errorf(
 				"after the pull request was %s, item = %+v, want it finished by its pull request",
 				ended,

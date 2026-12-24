@@ -155,10 +155,10 @@ type entityIndexes struct {
 }
 
 type groupRoles struct {
-	leaderOf   map[string]string
+	leaderOf  map[string]string
 	followers map[string]bool
-	groupOf    map[string]string
-	nameOf     map[string]model.Bytes
+	groupOf   map[string]string
+	nameOf    map[string]model.Bytes
 }
 
 type windowOwnership struct {
@@ -465,10 +465,10 @@ func buildGroupRoles(g model.Manifest) groupRoles {
 	}
 
 	return groupRoles{
-		leaderOf:   leaderOf,
+		leaderOf:  leaderOf,
 		followers: isFollower,
-		groupOf:    groupOf,
-		nameOf:     nameOf,
+		groupOf:   groupOf,
+		nameOf:    nameOf,
 	}
 }
 

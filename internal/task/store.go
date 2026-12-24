@@ -75,14 +75,14 @@ type Record struct {
 	OwnsBranch   bool   `json:"ownsBranch"`
 	Upstream     string `json:"upstream"`
 	// FinishTip is the branch tip a finish accepted; commits beyond it were never accepted.
-	FinishTip  string      `json:"finishTip"`
-	CreatedAtUnix  int64       `json:"createdAt"`
-	Title      string      `json:"title"`
-	WindowName string      `json:"windowName"`
-	Resume     Resume      `json:"resume"`
-	PR         PullRequest `json:"pr"`
-	Runs       []Run       `json:"runs"`
-	Owner      Process     `json:"owner"`
+	FinishTip     string      `json:"finishTip"`
+	CreatedAtUnix int64       `json:"createdAt"`
+	Title         string      `json:"title"`
+	WindowName    string      `json:"windowName"`
+	Resume        Resume      `json:"resume"`
+	PR            PullRequest `json:"pr"`
+	Runs          []Run       `json:"runs"`
+	Owner         Process     `json:"owner"`
 }
 
 type Process struct {
@@ -103,10 +103,10 @@ type PullRequest struct {
 }
 
 type Run struct {
-	Action     string    `json:"action"`
-	Window     string    `json:"window"`
-	Status     RunStatus `json:"status"`
-	ExitCode   int       `json:"exitCode"`
+	Action         string    `json:"action"`
+	Window         string    `json:"window"`
+	Status         RunStatus `json:"status"`
+	ExitCode       int       `json:"exitCode"`
 	StartedAtUnix  int64     `json:"startedAt"`
 	FinishedAtUnix int64     `json:"finishedAt"`
 }
@@ -195,26 +195,26 @@ func (l *Ledger) Remove(id string) {
 
 func EmptyRecord() Record {
 	return Record{
-		ID:           "",
-		Kind:         "",
-		State:        "",
-		Project:      "",
-		Number:       0,
-		Harness:      "",
-		Directory:    "",
-		Branch:       "",
-		Base:         "",
-		OwnsWorktree: false,
-		OwnsBranch:   false,
-		Upstream:     "",
-		FinishTip:    "",
-		CreatedAtUnix:    0,
-		Title:        "",
-		WindowName:   "",
-		Resume:       Resume{Harness: "", Session: "", Command: []string{}},
-		PR:           PullRequest{Number: 0, State: "", URL: ""},
-		Runs:         []Run{},
-		Owner:        Process{PID: 0, Birth: ""},
+		ID:            "",
+		Kind:          "",
+		State:         "",
+		Project:       "",
+		Number:        0,
+		Harness:       "",
+		Directory:     "",
+		Branch:        "",
+		Base:          "",
+		OwnsWorktree:  false,
+		OwnsBranch:    false,
+		Upstream:      "",
+		FinishTip:     "",
+		CreatedAtUnix: 0,
+		Title:         "",
+		WindowName:    "",
+		Resume:        Resume{Harness: "", Session: "", Command: []string{}},
+		PR:            PullRequest{Number: 0, State: "", URL: ""},
+		Runs:          []Run{},
+		Owner:         Process{PID: 0, Birth: ""},
 	}
 }
 

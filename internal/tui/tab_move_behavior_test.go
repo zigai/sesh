@@ -44,7 +44,8 @@ func TestTabMoveDestinationClickMovesRatherThanAttaches(t *testing.T) {
 
 				_ = cmd()
 
-				if calls != 1 || !model.tabMove.pending || model.Result().Action != ExitActionNone ||
+				if calls != 1 || !model.tabMove.pending ||
+					model.Result().Action != ExitActionNone ||
 					model.menu != nil {
 					t.Fatal("destination click attached, opened menu, or did not move exactly once")
 				}

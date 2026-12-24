@@ -202,12 +202,12 @@ func TestConversationFromListingReportsLeadingFileIssue(t *testing.T) {
 		t.Fatalf("error %v carries no oops diagnostic", err)
 	}
 
-	context := diagnostic.Context()
-	reason, _ := context["reason"].(string)
+	details := diagnostic.Context()
+	reason, _ := details["reason"].(string)
 
-	if context["path"] != "/h/file.jsonl" || !strings.HasPrefix(reason, "xxx") ||
+	if details["path"] != "/h/file.jsonl" || !strings.HasPrefix(reason, "xxx") ||
 		len(reason) > maxIssueMessageBytes+len("…") {
-		t.Fatalf("context = %v, want the file issue with a bounded reason", context)
+		t.Fatalf("context = %v, want the file issue with a bounded reason", details)
 	}
 }
 

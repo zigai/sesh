@@ -246,7 +246,8 @@ func TestCtrlPQuitsWithFloatingTerminalReplayKey(t *testing.T) {
 		t.Fatal("ctrl+p returned no quit command")
 	}
 
-	if got := model.Result(); got.Action != ExitActionReplayKey || got.Key != ReplayKeyFloatingTerminal {
+	if got := model.Result(); got.Action != ExitActionReplayKey ||
+		got.Key != ReplayKeyFloatingTerminal {
 		t.Fatalf("Result() = %+v, want replay of %q", got, ReplayKeyFloatingTerminal)
 	}
 }

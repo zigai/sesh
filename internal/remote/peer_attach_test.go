@@ -289,7 +289,9 @@ func TestRunPeerAttachConsumesAndRevokesCapability(t *testing.T) {
 
 		defer func() { _ = dir.Close() }()
 
-		if _, err := NewCapabilityStore(dir).Read(record.Grant.AttachmentID, options.Now()); err != nil {
+		if _, err := NewCapabilityStore(
+			dir,
+		).Read(record.Grant.AttachmentID, options.Now()); err != nil {
 			t.Errorf("capability unreadable while attached: %v", err)
 		}
 	}

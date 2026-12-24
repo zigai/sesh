@@ -100,18 +100,18 @@ func retainedGraph(m Manifest, removed map[string]bool) (Manifest, []string) {
 	artifacts, dropped := survivors.artifacts(m, referenced)
 
 	graph := Manifest{
-		Format:    m.Format,
-		Version:   m.Version,
-		StartedUnixNano:   m.StartedUnixNano,
-		FinishedUnixNano:  m.FinishedUnixNano,
-		Source:    cloneSource(m.Source),
-		Evidence:  cloneEvidence(m.Evidence),
-		Sessions:  survivors.sessionsOf(m),
-		Groups:    survivors.groupsOf(m),
-		Windows:   survivors.windowsOf(m),
-		Links:     survivors.linksOf(m),
-		Panes:     panes,
-		Artifacts: artifacts,
+		Format:           m.Format,
+		Version:          m.Version,
+		StartedUnixNano:  m.StartedUnixNano,
+		FinishedUnixNano: m.FinishedUnixNano,
+		Source:           cloneSource(m.Source),
+		Evidence:         cloneEvidence(m.Evidence),
+		Sessions:         survivors.sessionsOf(m),
+		Groups:           survivors.groupsOf(m),
+		Windows:          survivors.windowsOf(m),
+		Links:            survivors.linksOf(m),
+		Panes:            panes,
+		Artifacts:        artifacts,
 	}
 
 	if len(graph.Sessions) == 0 {

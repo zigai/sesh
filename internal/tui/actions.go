@@ -93,11 +93,15 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 	if m.mode == modePopup {
 		return func() tea.Msg {
 			return sessionActionResultMsg{
-				operation:      tuiOperationActivateAgentPane,
-				err:            nil,
-				sessionName:    sessionName,
-				target:         target,
-				exit:           Result{Action: ExitActionSwitchSession, Target: target, PaneID: agent.PaneID},
+				operation:   tuiOperationActivateAgentPane,
+				err:         nil,
+				sessionName: sessionName,
+				target:      target,
+				exit: Result{
+					Action: ExitActionSwitchSession,
+					Target: target,
+					PaneID: agent.PaneID,
+				},
 				quit:           true,
 				statePersisted: false,
 				agentView:      nil,

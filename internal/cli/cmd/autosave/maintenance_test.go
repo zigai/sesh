@@ -116,8 +116,8 @@ func commitMaintenanceObservation(t *testing.T, repo *store.Repository, finished
 	hash := sha256.Sum256(content)
 
 	manifest := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  finished.UnixNano() - 1,
 		FinishedUnixNano: finished.UnixNano(),
 		Source: model.Source{

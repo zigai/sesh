@@ -297,7 +297,7 @@ func TestTimedSnoozeEndsAtItsTime(t *testing.T) {
 	agent := inboxTestAgent("fresh", "%1", session.AgentStatusIdle, time.Now().Add(-time.Hour))
 	model := newInboxTestModel(t, nil, []session.AgentSession{agent})
 	snooze := inbox.Snooze{
-		Key:       conversationKey(agent),
+		Key:           conversationKey(agent),
 		UntilUnix:     time.Now().Add(time.Hour).Unix(),
 		SnoozedAtUnix: time.Now().UnixNano(),
 	}

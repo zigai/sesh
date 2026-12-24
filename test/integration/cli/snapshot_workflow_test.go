@@ -474,8 +474,8 @@ func TestSnapshotVerifyCompleteNativeFixture(t *testing.T) {
 	now := time.Now().UnixNano()
 
 	manifest := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  now,
 		FinishedUnixNano: now,
 		Source: model.Source{

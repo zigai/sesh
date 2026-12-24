@@ -39,19 +39,19 @@ var (
 )
 
 type FinalSaveStatus struct {
-	StartedAtUnix   int64  `json:"startedAt"`
-	CompletedAtUnix int64  `json:"completedAt"`
-	DurationMS      int64  `json:"durationMs"`
-	Result          string `json:"result"`
-	Reason          string `json:"reason,omitempty"`
-	Attempt         string `json:"attempt,omitempty"`
-	Generation      string `json:"generation,omitempty"`
-	SnapshotStatus  string `json:"snapshotStatus,omitempty"`
-	Recorded        bool   `json:"recorded"`
-	Bookkeeping     bool   `json:"bookkeepingComplete"`
-	Incomplete      bool   `json:"incomplete"`
-	ServerPID       int    `json:"serverPid,omitempty"`
-	ServerStartedUnix   int64  `json:"serverStartedAt,omitempty"`
+	StartedAtUnix     int64  `json:"startedAt"`
+	CompletedAtUnix   int64  `json:"completedAt"`
+	DurationMS        int64  `json:"durationMs"`
+	Result            string `json:"result"`
+	Reason            string `json:"reason,omitempty"`
+	Attempt           string `json:"attempt,omitempty"`
+	Generation        string `json:"generation,omitempty"`
+	SnapshotStatus    string `json:"snapshotStatus,omitempty"`
+	Recorded          bool   `json:"recorded"`
+	Bookkeeping       bool   `json:"bookkeepingComplete"`
+	Incomplete        bool   `json:"incomplete"`
+	ServerPID         int    `json:"serverPid,omitempty"`
+	ServerStartedUnix int64  `json:"serverStartedAt,omitempty"`
 	// Announcement is set by the lifecycle coordinator for a shutdown or sleep that logind
 	// announced and has not canceled since.
 	Announcement bool `json:"announcement,omitempty"`

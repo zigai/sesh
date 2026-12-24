@@ -34,7 +34,7 @@ type sessionRowFormats struct {
 	agentsAgent   display.Template
 	inboxGroup    display.Template
 	inboxAgent    display.Template
-	inboxMode         bool
+	inboxMode     bool
 }
 
 type sessionFormatValues struct {
@@ -156,7 +156,7 @@ func compileSessionRowFormats(
 		agentsAgent:   agentsAgent,
 		inboxGroup:    inboxGroup,
 		inboxAgent:    inboxAgent,
-		inboxMode:         slices.Contains(displayModesFrom(settings.DisplayModes), displayModeInbox),
+		inboxMode:     slices.Contains(displayModesFrom(settings.DisplayModes), displayModeInbox),
 	}, nil
 }
 

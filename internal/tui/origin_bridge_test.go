@@ -278,7 +278,8 @@ func TestRemoteEntryDefersSSHUntilPickerCloses(t *testing.T) {
 		t.Fatal("remote entry did not release the picker")
 	}
 
-	if result := model.Result(); result.Action != ExitActionAttachRemote || result.Target.ID != target.ID {
+	if result := model.Result(); result.Action != ExitActionAttachRemote ||
+		result.Target.ID != target.ID {
 		t.Fatalf("Result() = %+v, want a remote attach to %q", result, target.ID)
 	}
 }

@@ -28,8 +28,8 @@ func snapshotFixture() (model.Manifest, map[string]io.Reader) {
 	hash := sha256.Sum256(content)
 
 	m := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1,
 		FinishedUnixNano: 2,
 		Source: model.Source{

@@ -89,12 +89,12 @@ func TestInboxUpdatesDropLocalEntriesThatNoLongerAffectARow(t *testing.T) {
 			{Key: "/claude/conversation-working", UntilUnix: 0, SnoozedAtUnix: hourAgo},
 			{Key: "/claude/conversation-gone", UntilUnix: 0, SnoozedAtUnix: hourAgo},
 			{
-				Key:       "/claude/conversation-later",
+				Key:           "/claude/conversation-later",
 				UntilUnix:     now.Add(time.Hour).Unix(),
 				SnoozedAtUnix: hourAgo,
 			},
 			{
-				Key:       "/claude/conversation-elapsed",
+				Key:           "/claude/conversation-elapsed",
 				UntilUnix:     now.Add(-time.Minute).Unix(),
 				SnoozedAtUnix: hourAgo,
 			},
@@ -212,7 +212,11 @@ func TestInboxUpdatesKeepEntriesTheyHaveNotLoaded(t *testing.T) {
 
 	store := seedInboxState(model, inbox.State{Version: inbox.Version, Snoozes: nil, Unseen: nil})
 	store.state.PutSnooze(
-		inbox.Snooze{Key: "/claude/conversation-newer", UntilUnix: 0, SnoozedAtUnix: now.UnixNano()},
+		inbox.Snooze{
+			Key:           "/claude/conversation-newer",
+			UntilUnix:     0,
+			SnoozedAtUnix: now.UnixNano(),
+		},
 	)
 	store.state.MarkUnseen("/claude/conversation-newer", now)
 

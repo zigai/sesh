@@ -18,8 +18,8 @@ import (
 
 func newIntegrationManifest() model.Manifest {
 	return model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
+		Format:           "sesh",
+		Version:          model.Schema,
 		StartedUnixNano:  1000,
 		FinishedUnixNano: 1001,
 		Source: model.Source{
