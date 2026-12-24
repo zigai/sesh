@@ -63,7 +63,7 @@ Usage:
   sesh [flags]
   sesh [command]
 
-Available Commands:
+Commands:
   pick        Open the interactive session picker
   attach      Wait for startup restore if needed and exec tmux attach-session
   session     Manage live tmux sessions

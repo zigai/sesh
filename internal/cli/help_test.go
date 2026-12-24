@@ -62,11 +62,23 @@ func TestHelpFlagsKeepNonZeroDefaultsAndBooleanFlagsBare(t *testing.T) {
 	}
 
 	lines := make(map[string]string)
+	lastFlag := ""
 
 	for line := range strings.SplitSeq(stdout, "\n") {
-		flag, description, found := strings.Cut(strings.TrimSpace(line), "  ")
+		trimmed := strings.TrimSpace(line)
+		flag, description, found := strings.Cut(trimmed, "  ")
+
 		if found && strings.HasPrefix(flag, "-") {
+			lastFlag = flag
 			lines[flag] = strings.TrimSpace(description)
+
+			continue
+		}
+
+		if lastFlag != "" && trimmed != "" && strings.HasPrefix(line, "          ") {
+			lines[lastFlag] += " " + trimmed
+		} else {
+			lastFlag = ""
 		}
 	}
 
@@ -248,7 +260,9 @@ func TestHelpRendersLiteralDefaultsInDescriptionForm(t *testing.T) {
 		"setup agents":        "Tracker operation [choices: enable, disable, status] [default: enable]",
 	} {
 		stdout, _, err := executeCommand(t, append(strings.Fields(args), "--help")...)
-		if err != nil || !strings.Contains(stdout, want) {
+		normalized := strings.Join(strings.Fields(stdout), " ")
+
+		if err != nil || !strings.Contains(normalized, want) {
 			t.Fatalf("%s help lacks %q: %v\n%s", args, want, err, stdout)
 		}
 	}
@@ -306,14 +320,14 @@ func TestREADMECommandsMatchRootHelp(t *testing.T) {
 func extractAvailableCommandsBlock(t *testing.T, text string) []string {
 	t.Helper()
 
-	_, after, ok := strings.Cut(text, "Available Commands:\n")
+	_, after, ok := strings.Cut(text, "Commands:\n")
 	if !ok {
-		t.Fatalf("missing Available Commands section in:\n%s", text)
+		t.Fatalf("missing Commands section in:\n%s", text)
 	}
 
 	block, _, ok := strings.Cut(after, "\nFlags:")
 	if !ok {
-		t.Fatalf("missing Flags section after Available Commands in:\n%s", text)
+		t.Fatalf("missing Flags section after Commands in:\n%s", text)
 	}
 
 	var lines []string
@@ -321,6 +335,11 @@ func extractAvailableCommandsBlock(t *testing.T, text string) []string {
 	for line := range strings.SplitSeq(block, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
+			continue
+		}
+
+		if strings.HasPrefix(line, "   ") && len(lines) > 0 {
+			lines[len(lines)-1] += " " + strings.Join(fields, " ")
 			continue
 		}
 

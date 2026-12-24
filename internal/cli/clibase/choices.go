@@ -3,6 +3,7 @@ package clibase
 import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/zigai/naja"
 )
 
 const (
@@ -18,10 +19,7 @@ func SetFlagChoices(cmd *cobra.Command, name string, choices ...string) {
 	}
 
 	_ = flags.SetAnnotation(name, FlagChoicesAnnotation, choices)
-	_ = cmd.RegisterFlagCompletionFunc(
-		name,
-		cobra.FixedCompletions(choices, cobra.ShellCompDirectiveNoFileComp),
-	)
+	naja.SetFlagChoices(cmd, name, choices...)
 }
 
 func FlagChoices(flag *pflag.Flag) []string {
@@ -32,6 +30,7 @@ func FlagChoices(flag *pflag.Flag) []string {
 func SetFlagGroup(cmd *cobra.Command, group string, names ...string) {
 	for _, name := range names {
 		_ = cmd.Flags().SetAnnotation(name, FlagGroupAnnotation, []string{group})
+		naja.SetFlagGroup(cmd.Flags().Lookup(name), group+" Flags")
 	}
 }
 
