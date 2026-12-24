@@ -206,6 +206,24 @@ func TestPreparePreservesSafeMonitorLaunchOptions(t *testing.T) {
 			arguments:  []string{"btop", "-p=1", "-u=500"},
 			wantArgv:   []string{"btop", "-p", "1", "-u", "500"},
 		},
+		{
+			name:       "htop with space-separated highlight delay",
+			executable: usrBinHtop,
+			arguments:  []string{htopName, "-H", "10"},
+			wantArgv:   []string{htopName, "-H", "10"},
+		},
+		{
+			name:       "htop with long space-separated highlight delay",
+			executable: usrBinHtop,
+			arguments:  []string{htopName, "--highlight-changes", "10"},
+			wantArgv:   []string{htopName, "--highlight-changes", "10"},
+		},
+		{
+			name:       "htop keeps attached tree mode",
+			executable: usrBinHtop,
+			arguments:  []string{htopName, "-tclassic"},
+			wantArgv:   []string{htopName, "-tclassic"},
+		},
 	}
 
 	for _, test := range tests {
@@ -290,6 +308,16 @@ func TestPrepareRefusesUnsafeMonitorFlags(t *testing.T) {
 			name:       "htop pid filter",
 			executable: usrBinHtop,
 			arguments:  []string{htopName, "-p", "1234"},
+		},
+		{
+			name:       "htop short tree with equals",
+			executable: usrBinHtop,
+			arguments:  []string{htopName, "-t=classic"},
+		},
+		{
+			name:       "htop short highlight with equals",
+			executable: usrBinHtop,
+			arguments:  []string{htopName, "-H=10"},
 		},
 		{
 			name:       "htop iteration limit",

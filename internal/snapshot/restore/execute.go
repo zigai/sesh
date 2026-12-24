@@ -657,6 +657,9 @@ func (e *Executor) handleFailedEffect(
 	runErr error,
 ) (string, error) {
 	outcome := classifyMutation(runErr)
+	if outcome.RuntimeID != "" {
+		e.receipts[step.ID()] = outcome.RuntimeID
+	}
 
 	switch outcome.Effect {
 	case gotmux.EffectConfirmed:

@@ -3,11 +3,16 @@
 package agents
 
 import (
+	"context"
 	"errors"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/zigai/aht/v2/pkg/aht"
 	gotmux "github.com/zigai/gotmux/tmux"
+
+	"github.com/zigai/sesh/internal/integration/process"
 )
 
 func TestStopStepsForHarness(t *testing.T) {
@@ -77,5 +82,24 @@ func TestStopPaneRejectsMissingServerOrInvalidPane(t *testing.T) {
 		ErrPaneNotLive,
 	) {
 		t.Fatalf("StopPane with invalid pane = %v, want ErrPaneNotLive", err)
+	}
+}
+
+func TestWaitProcessExitedDoesNotTreatCancelAsExit(t *testing.T) {
+	t.Parallel()
+
+	pid := os.Getpid()
+
+	birth, err := process.ReadIdentity(t.Context(), pid)
+	if err != nil {
+		t.Fatalf("ReadIdentity: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	exited, waitErr := waitProcessExited(ctx, pid, birth, 50*time.Millisecond)
+	if exited || waitErr == nil {
+		t.Fatalf("waitProcessExited(canceled) = (%v, %v), want (false, err)", exited, waitErr)
 	}
 }

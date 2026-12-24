@@ -44,7 +44,8 @@ func TestGHScanSharesRepositoryBranchResultAndRetainsMinuteCache(t *testing.T) {
 	at := time.Now()
 
 	entries, rows, _ := scanGHWithQuery(t.Context(), targets, nil, nil, at, true, query)
-	if got := rows["%1"][display.FieldAgentPR]; got.State != layout.StatePresent || got.Text != "#12" {
+	if got := rows["%1"][display.FieldAgentPR]; got.State != layout.StatePresent ||
+		got.Text != "#12" {
 		t.Fatalf("PR cell = %+v", got)
 	}
 
@@ -299,7 +300,8 @@ func TestGHScanKeepsTheLastKnownResultWhenARefreshFails(t *testing.T) {
 		t.Fatal("refresh failure not reported")
 	}
 
-	if got := rows["%0"][display.FieldAgentPR]; got.Text != "#9" || got.State != layout.StatePresent {
+	if got := rows["%0"][display.FieldAgentPR]; got.Text != "#9" ||
+		got.State != layout.StatePresent {
 		t.Fatalf("PR after a failed refresh = %+v, want the last known result", got)
 	}
 }
@@ -318,6 +320,26 @@ func TestGHModelsShareFreshEntriesThroughTheDaemonCache(t *testing.T) {
 
 	if calls := gh.calls(t); calls != 1 {
 		t.Fatalf("gh invocations = %d, want one shared across scans", calls)
+	}
+}
+
+func TestGHScanUsesCacheTTLForPreviousEntries(t *testing.T) {
+	targets := ghTargetsForRepos(t, 1)
+	cache := NewGHMetadataCache(5*time.Second, 2*time.Second)
+	start := time.Unix(100, 0)
+
+	calls := 0
+	query := func(_ context.Context, _ ghTarget, at time.Time) (ghEntry, error) {
+		calls++
+
+		return presentGHEntry(at, "#1"), nil
+	}
+
+	entries, _, _ := scanGHWithQuery(t.Context(), targets, nil, cache, start, true, query)
+	scanGHWithQuery(t.Context(), targets, entries, cache, start.Add(10*time.Second), true, query)
+
+	if calls != 2 {
+		t.Fatalf("scan calls = %d, want 2 after configured 5s cache TTL expired", calls)
 	}
 }
 

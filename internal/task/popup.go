@@ -303,6 +303,8 @@ func (p PopupServer) OpenRunWindow(
 		return taskError("open_task_action", fmt.Errorf("list popup windows: %w", err))
 	}
 
+	var previous []gotmux.Window
+
 	for _, link := range windows {
 		info, err := link.Window().Info(ctx)
 		if err != nil {
@@ -310,9 +312,7 @@ func (p PopupServer) OpenRunWindow(
 		}
 
 		if info.Name == name {
-			if err := link.Window().Kill(ctx); err != nil && !errors.Is(err, gotmux.ErrNotFound) {
-				return taskError("open_task_action", fmt.Errorf("close previous run: %w", err))
-			}
+			previous = append(previous, link.Window())
 		}
 	}
 
@@ -333,6 +333,12 @@ func (p PopupServer) OpenRunWindow(
 		Select:  true,
 	}); err != nil {
 		return taskError("open_task_action", fmt.Errorf("open action window: %w", err))
+	}
+
+	for _, win := range previous {
+		if err := win.Kill(ctx); err != nil && !errors.Is(err, gotmux.ErrNotFound) {
+			return taskError("open_task_action", fmt.Errorf("close previous run: %w", err))
+		}
 	}
 
 	return nil

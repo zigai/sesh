@@ -427,14 +427,28 @@ func (c *argCursor) consumeHtopTree() (bool, int, bool) {
 		return true, c.pos + 1, true
 	}
 
-	if val, nextI, matched, ok := c.matchFlagValue("-t", "--tree"); matched {
-		if !ok || !validTreeMode(val) {
-			return true, nextI, false
+	if strings.HasPrefix(arg, "-t=") {
+		return true, c.pos, false
+	}
+
+	if val, ok := strings.CutPrefix(arg, "-t"); ok {
+		if !validTreeMode(val) {
+			return true, c.pos, false
 		}
 
-		c.appendHtopParam(nextI, "-t", val)
+		c.argv = append(c.argv, arg)
 
-		return true, nextI + 1, true
+		return true, c.pos + 1, true
+	}
+
+	if val, ok := strings.CutPrefix(arg, "--tree="); ok {
+		if !validTreeMode(val) {
+			return true, c.pos, false
+		}
+
+		c.argv = append(c.argv, arg)
+
+		return true, c.pos + 1, true
 	}
 
 	return false, c.pos, false
@@ -443,19 +457,41 @@ func (c *argCursor) consumeHtopTree() (bool, int, bool) {
 func (c *argCursor) consumeHtopHighlight() (bool, int, bool) {
 	arg := c.arg()
 	if arg == "-H" || arg == "--highlight-changes" {
+		if c.pos+1 < len(c.args) && isPositiveInt(c.args[c.pos+1]) {
+			c.argv = append(c.argv, arg, c.args[c.pos+1])
+
+			const flagAndValueOffset = 2
+
+			return true, c.pos + flagAndValueOffset, true
+		}
+
 		c.argv = append(c.argv, arg)
 
 		return true, c.pos + 1, true
 	}
 
-	if val, nextI, matched, ok := c.matchFlagValue("-H", "--highlight-changes"); matched {
-		if !ok || !isPositiveInt(val) {
-			return true, nextI, false
+	if strings.HasPrefix(arg, "-H=") {
+		return true, c.pos, false
+	}
+
+	if val, ok := strings.CutPrefix(arg, "-H"); ok {
+		if !isPositiveInt(val) {
+			return true, c.pos, false
 		}
 
-		c.appendHtopParam(nextI, "-H", val)
+		c.argv = append(c.argv, arg)
 
-		return true, nextI + 1, true
+		return true, c.pos + 1, true
+	}
+
+	if val, ok := strings.CutPrefix(arg, "--highlight-changes="); ok {
+		if !isPositiveInt(val) {
+			return true, c.pos, false
+		}
+
+		c.argv = append(c.argv, arg)
+
+		return true, c.pos + 1, true
 	}
 
 	return false, c.pos, false

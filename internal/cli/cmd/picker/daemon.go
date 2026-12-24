@@ -27,7 +27,6 @@ import (
 	"github.com/zigai/sesh/internal/agents"
 	"github.com/zigai/sesh/internal/app"
 	"github.com/zigai/sesh/internal/cli/clibase"
-	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/integration/tmuxserver"
 	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/pickeripc"
@@ -770,7 +769,7 @@ func (d *pickerDaemon) runPopupSession(
 		return 1, false
 	}
 
-	remote, err := d.resolveRemote(ctx, workspace.Config)
+	remote, err := d.resolveRemote(ctx)
 	if err != nil {
 		reads.finish()
 
@@ -962,7 +961,8 @@ func (d *pickerDaemon) finishDaemonPopup(
 	_ = inFile.Close()
 	_ = outFile.Close()
 
-	if completed && result.Action == tui.ExitActionSwitchSession && validPopupTarget(result.Target) {
+	if completed && result.Action == tui.ExitActionSwitchSession &&
+		validPopupTarget(result.Target) {
 		return d.finishDaemonSwitch(
 			ctx,
 			conn,
@@ -1320,9 +1320,8 @@ func (d *pickerDaemon) resolveServer(ctx context.Context, env []string) *gotmux.
 
 func (d *pickerDaemon) resolveRemote(
 	ctx context.Context,
-	cfg *config.Config,
 ) (RemoteServices, error) {
-	cfgGen := d.cache.configGen()
+	cfg, cfgGen := d.cache.configSnapshot()
 
 	d.remoteMu.Lock()
 	defer d.remoteMu.Unlock()

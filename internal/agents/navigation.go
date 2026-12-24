@@ -124,7 +124,10 @@ func beginFocus(
 	return pending
 }
 
-func (n *Navigator) NextAttention(ctx context.Context, scope NavigationScope) (PaneLocation, error) {
+func (n *Navigator) NextAttention(
+	ctx context.Context,
+	scope NavigationScope,
+) (PaneLocation, error) {
 	current, panes, err := n.currentAndLivePanes(ctx)
 	if err != nil {
 		return PaneLocation{}, err
@@ -183,13 +186,6 @@ func (n *Navigator) UnreadIdle(
 }
 
 func (n *Navigator) Back(ctx context.Context) (PaneLocation, error) {
-	current, panes, err := n.currentAndLivePanes(ctx)
-	if err != nil {
-		return emptyPaneLocation, err
-	}
-
-	clientKey := current.HistoryKey()
-
 	lockCtx, cancel := context.WithTimeout(ctx, defaultLockTimeout)
 	defer cancel()
 
@@ -200,7 +196,12 @@ func (n *Navigator) Back(ctx context.Context) (PaneLocation, error) {
 			Wrap(err)
 	}
 
-	target, backErr := n.backLocked(ctx, current, panes, clientKey)
+	current, panes, err := n.currentAndLivePanes(ctx)
+	if err != nil {
+		return emptyPaneLocation, errors.Join(err, n.unlockNavigation(ctx))
+	}
+
+	target, backErr := n.backLocked(ctx, current, panes, current.HistoryKey())
 
 	return target, errors.Join(backErr, n.unlockNavigation(ctx))
 }

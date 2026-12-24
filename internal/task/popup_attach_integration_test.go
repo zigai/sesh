@@ -291,3 +291,49 @@ func listParkingWindowNames(t *testing.T, server *gotmux.Server) string {
 
 	return strings.Join(names, ",")
 }
+
+func TestPopupServerOpenRunWindowReplacesSoleWindow(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	server := tmuxtest.NewServer(t)
+	dir := t.TempDir()
+
+	popupSession, err := server.NewSession(ctx, gotmux.NewSessionOptions{
+		Name: "pop",
+		Dir:  dir,
+		Size: gotmux.Size{Width: 80, Height: 24},
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	ps := task.NewPopupServer(server)
+	rec := task.Record{ID: "t1", Directory: dir}
+
+	if err := ps.OpenRunWindow(ctx, popupSession, rec, "check", []string{"true"}); err != nil {
+		t.Fatalf("first OpenRunWindow: %v", err)
+	}
+
+	wins, err := popupSession.Windows(ctx)
+	if err != nil {
+		t.Fatalf("Windows: %v", err)
+	}
+
+	for _, w := range wins {
+		info, err := w.Window().Info(ctx)
+		if err != nil {
+			t.Fatalf("Info: %v", err)
+		}
+
+		if info.Name != "check" {
+			if err := w.Window().Kill(ctx); err != nil {
+				t.Fatalf("Kill default window: %v", err)
+			}
+		}
+	}
+
+	if err := ps.OpenRunWindow(ctx, popupSession, rec, "check", []string{"true"}); err != nil {
+		t.Fatalf("second OpenRunWindow: %v", err)
+	}
+}

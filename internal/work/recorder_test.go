@@ -4,6 +4,7 @@ package work
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +12,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/samber/oops"
+	"github.com/zigai/aht/v2/pkg/aht"
 	"github.com/zigai/aht/v2/pkg/history"
+
+	"github.com/zigai/sesh/internal/task"
 )
 
 func TestRecorderWithHistoryDoesNotFlipFlopAcrossMixedSightings(t *testing.T) {
@@ -279,5 +284,59 @@ func TestHistoryRetryAfterPermissionFix(t *testing.T) {
 
 	if got[0].Title != "fixed" {
 		t.Fatalf("title after permission fix = %q, want %q", got[0].Title, "fixed")
+	}
+}
+
+func TestRecorderRefreshesServerSocketWhenSightingsMove(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	store := NewStore(filepath.Join(dir, "work.json"))
+
+	currentSocket := "/tmp/sock-a"
+	panes := func(context.Context) (task.PaneTasks, error) {
+		return task.PaneTasks{Socket: currentSocket, TaskByPane: map[string]string{"%1": "t1"}}, nil
+	}
+
+	recorder := NewRecorder(store, panes)
+	makeSession := func(id string, socket string, pid int, at time.Time) aht.Session {
+		return aht.Session{
+			ID:            id,
+			Harness:       "codex",
+			SessionID:     id,
+			ResumeCommand: []string{"codex", "resume", id},
+			CWD:           "/tmp",
+			Liveness:      aht.Live{Activity: aht.ActivityIdle},
+			Location: aht.Location{
+				Kind:     aht.MultiplexerTmux,
+				ServerID: socket,
+				PaneID:   "%1",
+				PanePID:  pid,
+			},
+			ActivityChangedAt: at,
+		}
+	}
+
+	if err := recorder.Record(
+		t.Context(),
+		[]aht.Session{makeSession("conv-1", "/tmp/sock-a", 101, time.Unix(10, 0))},
+	); err != nil {
+		t.Fatalf("first Record: %v", err)
+	}
+
+	currentSocket = "/tmp/sock-b"
+
+	if err := recorder.Record(
+		t.Context(),
+		[]aht.Session{makeSession("conv-2", "/tmp/sock-b", 202, time.Unix(20, 0))},
+	); err != nil {
+		t.Fatalf("second Record: %v", err)
+	}
+
+	loaded, err := store.Load(t.Context())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	if len(loaded.Items) != 2 {
+		t.Fatalf("got %d work items after socket change, want 2", len(loaded.Items))
 	}
 }

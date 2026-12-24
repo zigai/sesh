@@ -282,7 +282,9 @@ func observeStopForeground(ctx context.Context, panePID int) (*process.Observati
 func processHasExited(ctx context.Context, pid int, birth process.Identity) bool {
 	current, err := process.ReadIdentity(ctx, pid)
 
-	return err != nil || current != birth
+	return errors.Is(err, process.ErrProcessVanished) ||
+		errors.Is(err, process.ErrProcessZombie) ||
+		(err == nil && current != birth)
 }
 
 func waitProcessExited(

@@ -4,6 +4,7 @@ package picker
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -107,5 +108,42 @@ func TestSubscribeAgentsNoDeadlockOnConcurrentBroadcast(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("subscribeAgents blocked with a full channel")
+	}
+}
+
+func TestResolveRemoteUsesMatchingConfigSnapshot(t *testing.T) {
+	cfgV2 := config.DefaultConfig()
+	cfgV3 := config.DefaultConfig()
+	cfgV2.Remote.Connections = []config.RemoteConnectionConfig{{ID: "v2", Host: "h2"}}
+	cfgV3.Remote.Connections = []config.RemoteConnectionConfig{{ID: "v3", Host: "h3"}}
+
+	cache := newDaemonCache(app.Workspace{Config: cfgV2}, "", true, nil)
+	built := make([]string, 0, 2)
+	daemon := &pickerDaemon{
+		cache: cache,
+		remoteFactory: func(_ context.Context, cfg *config.Config, _ string) (RemoteServices, error) {
+			if len(cfg.Remote.Connections) > 0 {
+				built = append(built, cfg.Remote.Connections[0].ID)
+			}
+
+			return RemoteServices{}, nil
+		},
+	}
+
+	cache.cfgMu.Lock()
+	cache.cfg = cfgV3
+	cache.cfgGen = 2
+	cache.cfgMu.Unlock()
+
+	if _, err := daemon.resolveRemote(t.Context()); err != nil {
+		t.Fatalf("resolveRemote(1): %v", err)
+	}
+
+	if _, err := daemon.resolveRemote(t.Context()); err != nil {
+		t.Fatalf("resolveRemote(2): %v", err)
+	}
+
+	if len(built) != 1 || built[0] != "v3" {
+		t.Fatalf("resolveRemote built %v, want [v3]", built)
 	}
 }

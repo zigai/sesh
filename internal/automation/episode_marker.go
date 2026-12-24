@@ -93,6 +93,13 @@ func RecordEpisodeReported(path string, stampUnix int64) (returnErr error) {
 		)
 	}
 
+	if err := dir.Sync(); err != nil {
+		return oops.In("automation").
+			Code("episode_marker_failed").
+			With("operation", "sync_episode_marker_dir").
+			Wrap(err)
+	}
+
 	return nil
 }
 

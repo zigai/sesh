@@ -430,7 +430,12 @@ func (s ghScanner) queryable(target ghTarget) bool {
 }
 
 func (s ghScanner) freshEntry(key ghKey) (ghEntry, bool) {
-	if entry, ok := s.previous[key]; ok && ghEntryFresh(entry, s.now, ghEntryTTL, ghFailureTTL) {
+	ttl, failureTTL := ghEntryTTL, ghFailureTTL
+	if s.cache != nil {
+		ttl, failureTTL = s.cache.ttl, s.cache.failureTTL
+	}
+
+	if entry, ok := s.previous[key]; ok && ghEntryFresh(entry, s.now, ttl, failureTTL) {
 		return entry, true
 	}
 

@@ -172,6 +172,13 @@ func (local *Local) openTask(
 	caller action.Caller,
 	input action.OpenTask,
 ) (action.OpenedTask, error) {
+	if local.taskLedger == "" {
+		return action.OpenedTask{ID: input.Task}, action.Wrap(
+			action.CodeUnavailable,
+			ErrLedgerRequired,
+		)
+	}
+
 	tasks, err := task.Inventory(ctx, local.server, task.NewStore(local.taskLedger))
 	if err != nil {
 		return action.OpenedTask{
@@ -462,10 +469,10 @@ func ActionTaskOffer(offer task.Offer) action.TaskOffered {
 
 	for name, ref := range offer.Refs {
 		offered.Refs[name] = action.OfferedRef{
-			TimeUnix:    ref.TimeUnix,
-			Subject: ref.Subject,
-			Ahead:   ref.Ahead,
-			Behind:  ref.Behind,
+			TimeUnix: ref.TimeUnix,
+			Subject:  ref.Subject,
+			Ahead:    ref.Ahead,
+			Behind:   ref.Behind,
 		}
 	}
 

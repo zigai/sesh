@@ -665,6 +665,7 @@ func (r *restoreRun) reinspectVerified(
 		verification.RuntimePanes,
 		r.cfg.LaunchProcesses,
 	)
+	result.Advisories = verification.Advisories
 
 	finished, err := r.finish(ctx, result)
 
@@ -1288,13 +1289,23 @@ func runScopedImport(
 		return missing, true, scopedImportFailure(importErr, journalErr)
 	}
 
-	return missing, true, ledger.transition(
-		ctx,
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalCleanupTimeout)
+	defer cancel()
+
+	if err := ledger.transition(
+		recordCtx,
 		restore.ImportStateActionID,
 		"issued",
 		"confirmed",
 		nil,
-	)
+	); err != nil {
+		return missing, true, oops.In("snapshot.restore").
+			Code("operation_uncertain").
+			With("operation", "import_scoped_state", "reason", "confirm_failed_uncertain").
+			Wrap(errors.Join(restore.ErrExecutionUncertain, err))
+	}
+
+	return missing, true, nil
 }
 
 func scopedImportFailure(importErr error, journalErr error) error {

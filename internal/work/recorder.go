@@ -26,7 +26,7 @@ import (
 const maxIssueMessageBytes = 256
 
 type transcriptStamp struct {
-	size    int64
+	size            int64
 	modTimeUnixNano int64
 }
 
@@ -62,8 +62,8 @@ func (r *Recorder) Record(ctx context.Context, sessions []aht.Session) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	sightings := r.sightings(sessions)
-	if !r.known.changedBy(sightings, time.Now()) {
+	sightings, otherServer := r.sightingsForServer(sessions, r.server)
+	if !otherServer && !r.known.changedBy(sightings, time.Now()) {
 		return nil
 	}
 
@@ -72,16 +72,24 @@ func (r *Recorder) Record(ctx context.Context, sessions []aht.Session) error {
 		return err
 	}
 
-	r.server = agents.NormalizeServerSocket(panes.Socket)
+	server := agents.NormalizeServerSocket(panes.Socket)
+	if otherServer {
+		sightings, _ = r.sightingsForServer(sessions, server)
+		if !r.known.changedBy(sightings, time.Now()) {
+			r.server = server
+
+			return nil
+		}
+	}
+
 	kept := sightings[:0]
 
 	for _, seen := range sightings {
-		if !agents.SameServerSocket(seen.Server, r.server) {
+		if !agents.SameServerSocket(seen.Server, server) {
 			continue
 		}
 
 		seen.Task = panes.TaskByPane[seen.Pane]
-		r.taskByConversation[seen.Conversation] = seen.Task
 		kept = append(kept, seen)
 	}
 
@@ -100,16 +108,26 @@ func (r *Recorder) Record(ctx context.Context, sessions []aht.Session) error {
 		return err
 	}
 
+	r.server = server
+	for _, seen := range kept {
+		r.taskByConversation[seen.Conversation] = seen.Task
+	}
+
 	r.known = state
 
 	return nil
 }
 
-func (r *Recorder) sightings(sessions []aht.Session) []Sighting {
-	var sightings []Sighting
+func (r *Recorder) sightingsForServer(sessions []aht.Session, server string) ([]Sighting, bool) {
+	var (
+		sightings   []Sighting
+		otherServer bool
+	)
 
 	for _, agent := range agents.ObservedAgentSessions(sessions) {
-		if r.server != "" && !agents.SameServerSocket(agent.ServerSocket, r.server) {
+		if server != "" && !agents.SameServerSocket(agent.ServerSocket, server) {
+			otherServer = true
+
 			continue
 		}
 
@@ -130,7 +148,7 @@ func (r *Recorder) sightings(sessions []aht.Session) []Sighting {
 		})
 	}
 
-	return sightings
+	return sightings, otherServer
 }
 
 func (r *Recorder) withHistory(ctx context.Context, sightings []Sighting, known State) []Sighting {

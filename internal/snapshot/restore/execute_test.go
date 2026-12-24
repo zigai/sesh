@@ -2,6 +2,7 @@ package restore
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -277,5 +278,46 @@ func TestResolveWorkingDirPreservesAbsoluteSymlink(t *testing.T) {
 			fallback,
 			link,
 		)
+	}
+}
+
+type noopRestoreJournal struct{}
+
+func (noopRestoreJournal) Steps(context.Context, []Step) (map[string]StepState, error) {
+	return nil, nil
+}
+func (noopRestoreJournal) Intent(context.Context, Step) error            { return nil }
+func (noopRestoreJournal) Confirmed(context.Context, Step, string) error { return nil }
+func (noopRestoreJournal) NotSent(context.Context, Step) error           { return nil }
+func (noopRestoreJournal) Unknown(context.Context, Step) error           { return nil }
+
+func TestDispatchRetainsAppliedErrorRuntimeID(t *testing.T) {
+	t.Parallel()
+
+	step := &CreateWindowStep{WindowID: "w1", OwnerSessionID: "s1", Index: 0}
+	plan := Plan{
+		SourceGraph: model.Manifest{Windows: []model.Window{{ID: "w1"}}},
+		Steps:       []Step{step},
+	}
+	executor := &Executor{receipts: map[string]string{}}
+
+	_, err := executor.dispatch(t.Context(), step, stepEffect{
+		run: func(context.Context) (string, error) {
+			return "@99", &appliedError{runtimeID: "@99", err: errors.New("rename failed")}
+		},
+	}, noopRestoreJournal{})
+	if err == nil {
+		t.Fatal("expected dispatch error")
+	}
+
+	var report ExecutionReport
+
+	aborted, _ := executor.abort(t.Context(), plan, &report, err)
+	if got := aborted.Receipts[step.ID()]; got != "@99" {
+		t.Fatalf("abort().Receipts[%s] = %q, want @99", step.ID(), got)
+	}
+
+	if len(aborted.WindowsCreated) != 1 || aborted.WindowsCreated[0] != "@99" {
+		t.Fatalf("abort().WindowsCreated = %v, want [@99]", aborted.WindowsCreated)
 	}
 }

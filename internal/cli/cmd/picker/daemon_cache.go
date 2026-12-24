@@ -469,6 +469,13 @@ func (c *daemonCache) configGen() uint64 {
 	return c.cfgGen
 }
 
+func (c *daemonCache) configSnapshot() (*config.Config, uint64) {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
+
+	return c.cfg.Clone(), c.cfgGen
+}
+
 func (c *daemonCache) clearAgentsLoaded() {
 	c.agentsMu.Lock()
 	c.agentsLoaded = false
