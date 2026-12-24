@@ -11,14 +11,14 @@ import (
 	"github.com/zigai/sesh/internal/snapshot/store"
 )
 
-func reportRestorableSessions(ctx context.Context, env Env, repo *store.Repository) int {
-	if env.workspace.History == "" || env.lastSavedUnix <= 0 {
+func (e Env) reportRestorableSessions(ctx context.Context, repo *store.Repository) int {
+	if e.workspace.History == "" || e.lastSavedUnix <= 0 {
 		return 0
 	}
 
-	markerPath := automation.ServerLossMarkerPath(env.workspace.History)
+	markerPath := automation.ServerLossMarkerPath(e.workspace.History)
 
-	unreported, err := automation.EpisodeUnreported(markerPath, env.lastSavedUnix)
+	unreported, err := automation.EpisodeUnreported(markerPath, e.lastSavedUnix)
 	if err != nil {
 		logLossMarkerFailure(ctx, err)
 
@@ -35,7 +35,7 @@ func reportRestorableSessions(ctx context.Context, env Env, repo *store.Reposito
 	}
 
 	// An unrecorded episode is reported again by the next run instead of being hidden now.
-	if err := automation.RecordEpisodeReported(markerPath, env.lastSavedUnix); err != nil {
+	if err := automation.RecordEpisodeReported(markerPath, e.lastSavedUnix); err != nil {
 		logLossMarkerFailure(ctx, err)
 	}
 

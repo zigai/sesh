@@ -83,10 +83,10 @@ func Locate(dir string) (Location, bool) {
 	}
 }
 
-// HeadBranch reads the checked-out branch name from <gitDir>/HEAD.
+// HeadBranch reads the checked-out branch name from l.GitDir/HEAD.
 // It returns ok=false when the ref backend is non-files (e.g. reftable) or unreadable.
-func HeadBranch(gitDir string) (string, bool, bool) {
-	data, err := readSmallFile(filepath.Join(gitDir, "HEAD"), maxGitMetaBytes)
+func (l Location) HeadBranch() (string, bool, bool) {
+	data, err := readSmallFile(filepath.Join(l.GitDir, "HEAD"), maxGitMetaBytes)
 	if err != nil {
 		return "", false, false
 	}
@@ -112,10 +112,10 @@ func HeadBranch(gitDir string) (string, bool, bool) {
 	return "", false, false
 }
 
-// HasRemote reports whether <commonDir>/config defines at least one remote.
+// HasRemote reports whether l.CommonDir/config defines at least one remote.
 // It returns ok=false if config includes are present and no local remote block was seen.
-func HasRemote(commonDir string) (bool, bool) {
-	data, err := readSmallFile(filepath.Join(commonDir, "config"), maxGitConfigBytes)
+func (l Location) HasRemote() (bool, bool) {
+	data, err := readSmallFile(filepath.Join(l.CommonDir, "config"), maxGitConfigBytes)
 	if err != nil {
 		return false, false
 	}
@@ -146,13 +146,13 @@ func HasRemote(commonDir string) (bool, bool) {
 
 // DefaultOriginBranch reads refs/remotes/origin/HEAD for a files-backend repository.
 // It returns ("", true) when origin/HEAD is definitively absent and ok=false when fallback is needed.
-func DefaultOriginBranch(gitDir string, commonDir string) (string, bool) {
-	if _, _, ok := HeadBranch(gitDir); !ok {
+func (l Location) DefaultOriginBranch() (string, bool) {
+	if _, _, ok := l.HeadBranch(); !ok {
 		return "", false
 	}
 
 	data, err := readSmallFile(
-		filepath.Join(commonDir, "refs", "remotes", "origin", "HEAD"),
+		filepath.Join(l.CommonDir, "refs", "remotes", "origin", "HEAD"),
 		maxGitMetaBytes,
 	)
 	if err != nil {
@@ -175,8 +175,8 @@ func DefaultOriginBranch(gitDir string, commonDir string) (string, bool) {
 }
 
 // ResolveRefOID resolves a git ref (including symrefs like refs/remotes/origin/HEAD) to its hex OID.
-func ResolveRefOID(gitDir string, commonDir string, ref string) (string, bool) {
-	if _, _, ok := HeadBranch(gitDir); !ok {
+func (l Location) ResolveRefOID(ref string) (string, bool) {
+	if _, _, ok := l.HeadBranch(); !ok {
 		return "", false
 	}
 
@@ -186,7 +186,7 @@ func ResolveRefOID(gitDir string, commonDir string, ref string) (string, bool) {
 			return "", false
 		}
 
-		refPath := filepath.Join(commonDir, filepath.FromSlash(current))
+		refPath := filepath.Join(l.CommonDir, filepath.FromSlash(current))
 
 		data, err := readSmallFile(refPath, maxGitMetaBytes)
 		if err == nil {
@@ -208,7 +208,7 @@ func ResolveRefOID(gitDir string, commonDir string, ref string) (string, bool) {
 			return "", false
 		}
 
-		return lookupPackedRef(commonDir, current)
+		return lookupPackedRef(l.CommonDir, current)
 	}
 
 	return "", false

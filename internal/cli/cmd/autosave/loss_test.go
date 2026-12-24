@@ -52,7 +52,7 @@ func (f *lossFixture) report(t *testing.T) int {
 
 	ctx := zerolog.New(f.buffer).WithContext(t.Context())
 
-	return reportRestorableSessions(ctx, f.env, f.repo)
+	return f.env.reportRestorableSessions(ctx, f.repo)
 }
 
 func (f *lossFixture) records(t *testing.T) []map[string]any {

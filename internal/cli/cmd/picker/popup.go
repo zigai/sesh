@@ -144,7 +144,7 @@ func closeBorrowedTaskPopup(
 		return ""
 	}
 
-	if err := task.CloseModalPopup(ctx, server, client.Handle()); err != nil {
+	if err := task.NewParkedPopups(server).CloseModal(ctx, client.Handle()); err != nil {
 		return ""
 	}
 

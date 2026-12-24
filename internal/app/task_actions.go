@@ -214,7 +214,7 @@ func (local *Local) taskRecord(ctx context.Context, id string) (task.Record, err
 
 func (local *Local) closeTaskPopup(ctx context.Context, id string) error {
 	var parkedErr error
-	if err := task.CloseParkedTaskPopup(ctx, local.server, id); err != nil {
+	if err := task.NewParkedPopups(local.server).CloseTaskPopup(ctx, id); err != nil {
 		parkedErr = oops.In("app").With("operation", "close_task_popup").Wrap(err)
 	}
 

@@ -923,7 +923,7 @@ func projectSessionPlace(t *testing.T, f *finishFixture) task.Place {
 func projectPlaceSession(t *testing.T, f *finishFixture) gotmux.SessionID {
 	t.Helper()
 
-	sessions, err := project.LiveSessions(t.Context(), f.server)
+	sessions, err := project.NewSessions(f.server).LiveSessions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

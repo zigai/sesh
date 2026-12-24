@@ -679,7 +679,7 @@ func resolveOriginBridgeClient(
 		return nil, cliError("open_origin_picker_capability", err)
 	}
 
-	record, readErr := remote.ReadCapability(capabilities, id, time.Now())
+	record, readErr := remote.NewCapabilityStore(capabilities).Read(id, time.Now())
 	if err := errors.Join(readErr, capabilities.Close()); err != nil {
 		return nil, cliError("read_origin_picker_capability", err)
 	}

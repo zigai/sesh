@@ -25,5 +25,5 @@ func BeginFocusWithController(
 
 // RemoveFocusHooks lets external tests run the focus hook cleanup against a fake tmux.
 func RemoveFocusHooks(ctx context.Context, server *gotmux.Server) {
-	removeFocusHooks(ctx, server)
+	(&focusWatcher{server: server}).removeHooks(ctx)
 }

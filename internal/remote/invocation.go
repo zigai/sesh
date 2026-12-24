@@ -159,9 +159,16 @@ func InvocationPath(stateHome string) (string, error) {
 	return joinComponents(dir, invocationDirName), nil
 }
 
-func AdmitInvocation(
+type InvocationStore struct {
+	dir *privatefs.Dir
+}
+
+func NewInvocationStore(dir *privatefs.Dir) InvocationStore {
+	return InvocationStore{dir: dir}
+}
+
+func (s InvocationStore) Admit(
 	ctx context.Context,
-	dir *privatefs.Dir,
 	request ActionRequest,
 	now time.Time,
 ) (Invocation, bool, error) {
@@ -172,14 +179,14 @@ func AdmitInvocation(
 			Wrap(ErrInvalidFrame)
 	}
 
-	lock, err := dir.Lock(ctx, invocationLockName)
+	lock, err := s.dir.Lock(ctx, invocationLockName)
 	if err != nil {
 		return Invocation{}, false, oops.In("remote").
 			With("operation", "admit_invocation").
 			Wrap(err)
 	}
 
-	invocation, admitted, admitErr := admitInvocationLocked(dir, request, now)
+	invocation, admitted, admitErr := s.admitLocked(request, now)
 
 	closeErr := lock.Close()
 	if closeErr != nil {
@@ -193,9 +200,8 @@ func AdmitInvocation(
 	return invocation, admitted, closeErr
 }
 
-func ResolveInvocation(
+func (s InvocationStore) Resolve(
 	ctx context.Context,
-	dir *privatefs.Dir,
 	id string, outcome string,
 	output jsontext.Value,
 	now time.Time,
@@ -204,12 +210,12 @@ func ResolveInvocation(
 		return oops.In("remote").With("operation", "resolve_invocation").Wrap(ErrInvalidFrame)
 	}
 
-	lock, err := dir.Lock(ctx, invocationLockName)
+	lock, err := s.dir.Lock(ctx, invocationLockName)
 	if err != nil {
 		return oops.In("remote").With("operation", "resolve_invocation").Wrap(err)
 	}
 
-	resolveErr := resolveInvocationLocked(dir, id, outcome, output, now)
+	resolveErr := s.resolveLocked(id, outcome, output, now)
 
 	closeErr := lock.Close()
 	if closeErr != nil {
@@ -219,14 +225,14 @@ func ResolveInvocation(
 	return errors.Join(resolveErr, closeErr)
 }
 
-func LookupInvocation(dir *privatefs.Dir, id string) (Invocation, error) {
+func (s InvocationStore) Lookup(id string) (Invocation, error) {
 	if !ValidInvocationID(id) {
 		return Invocation{}, oops.In("remote").
 			With("operation", "lookup_invocation").
 			Wrap(ErrInvalidFrame)
 	}
 
-	inv, err := readInvocation(dir, id)
+	inv, err := s.read(id)
 	if err == nil {
 		return inv, nil
 	}
@@ -235,7 +241,7 @@ func LookupInvocation(dir *privatefs.Dir, id string) (Invocation, error) {
 		return Invocation{}, err
 	}
 
-	fence, fenceErr := readReplayFence(dir)
+	fence, fenceErr := s.readReplayFence()
 	if fenceErr != nil {
 		return Invocation{}, fenceErr
 	}
@@ -246,6 +252,19 @@ func LookupInvocation(dir *privatefs.Dir, id string) (Invocation, error) {
 	}
 
 	return tombstone.invocation(id), nil
+}
+
+func (s InvocationStore) LookupPeer(invocationID string) (ActionResult, error) {
+	invocation, err := s.Lookup(invocationID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ActionResult{}, ErrInvocationNotFound
+	}
+
+	if err != nil {
+		return ActionResult{}, err
+	}
+
+	return invocation.Result(), nil
 }
 
 func (tombstone Tombstone) invocation(id string) Invocation {
@@ -261,12 +280,11 @@ func (tombstone Tombstone) invocation(id string) Invocation {
 	}
 }
 
-func admitInvocationLocked(
-	dir *privatefs.Dir,
+func (s InvocationStore) admitLocked(
 	request ActionRequest,
 	now time.Time,
 ) (Invocation, bool, error) {
-	existing, err := readInvocation(dir, request.InvocationID)
+	existing, err := s.read(request.InvocationID)
 
 	switch {
 	case err == nil:
@@ -279,7 +297,7 @@ func admitInvocationLocked(
 		return Invocation{}, false, err
 	}
 
-	fence, fenceErr := readReplayFence(dir)
+	fence, fenceErr := s.readReplayFence()
 	if fenceErr != nil && !errors.Is(fenceErr, fs.ErrNotExist) {
 		return Invocation{}, false, fenceErr
 	}
@@ -292,7 +310,7 @@ func admitInvocationLocked(
 		return tombstone.invocation(request.InvocationID), false, nil
 	}
 
-	if err := pruneInvocations(dir, maxInvocationRecords, now); err != nil {
+	if err := s.prune(maxInvocationRecords, now); err != nil {
 		return Invocation{}, false, err
 	}
 
@@ -307,20 +325,19 @@ func admitInvocationLocked(
 		Output:       nil,
 	}
 
-	if err := writeInvocation(dir, invocation); err != nil {
+	if err := s.write(invocation); err != nil {
 		return Invocation{}, false, err
 	}
 
 	return invocation, true, nil
 }
 
-func resolveInvocationLocked(
-	dir *privatefs.Dir,
+func (s InvocationStore) resolveLocked(
 	id string, outcome string,
 	output jsontext.Value,
 	now time.Time,
 ) error {
-	invocation, err := readInvocation(dir, id)
+	invocation, err := s.read(id)
 	if err != nil {
 		return err
 	}
@@ -340,23 +357,23 @@ func resolveInvocationLocked(
 	invocation.ResolvedAt = now.UTC()
 	invocation.Output = output
 
-	err = writeInvocation(dir, invocation)
+	err = s.write(invocation)
 	if errors.Is(err, ErrFrameTooLarge) {
 		invocation.Output = nil
 
-		return writeInvocation(dir, invocation)
+		return s.write(invocation)
 	}
 
 	return err
 }
 
-func readInvocation(dir *privatefs.Dir, id string) (Invocation, error) {
+func (s InvocationStore) read(id string) (Invocation, error) {
 	name, err := invocationName(id)
 	if err != nil {
 		return Invocation{}, oops.In("remote").With("operation", "read_invocation").Wrap(err)
 	}
 
-	content, err := dir.Read(name, int64(maxInvocationBytes))
+	content, err := s.dir.Read(name, int64(maxInvocationBytes))
 	if err != nil {
 		return Invocation{}, oops.In("remote").With("operation", "read_invocation").Wrap(err)
 	}
@@ -379,7 +396,7 @@ func readInvocation(dir *privatefs.Dir, id string) (Invocation, error) {
 	return invocation, nil
 }
 
-func writeInvocation(dir *privatefs.Dir, invocation Invocation) error {
+func (s InvocationStore) write(invocation Invocation) error {
 	if err := invocation.Validate(); err != nil {
 		return oops.In("remote").With("operation", "write_invocation").Wrap(err)
 	}
@@ -398,15 +415,15 @@ func writeInvocation(dir *privatefs.Dir, invocation Invocation) error {
 		return oops.In("remote").With("operation", "write_invocation").Wrap(ErrFrameTooLarge)
 	}
 
-	if err := writeFileAtomic(dir, name, encoded); err != nil {
+	if err := writeFileAtomic(s.dir, name, encoded); err != nil {
 		return oops.In("remote").With("operation", "write_invocation").Wrap(err)
 	}
 
 	return nil
 }
 
-func pruneInvocations(dir *privatefs.Dir, limit int, now time.Time) error {
-	names, err := dir.Names()
+func (s InvocationStore) prune(limit int, now time.Time) error {
+	names, err := s.dir.Names()
 	if err != nil {
 		return oops.In("remote").With("operation", "prune_invocations").Wrap(err)
 	}
@@ -420,9 +437,9 @@ func pruneInvocations(dir *privatefs.Dir, limit int, now time.Time) error {
 			continue
 		}
 
-		invocation, readErr := readInvocation(dir, id)
+		invocation, readErr := s.read(id)
 		if readErr != nil {
-			removed, err := removeOtherProtocolRecord(dir, name)
+			removed, err := s.removeOtherProtocolRecord(name)
 			if err != nil {
 				return err
 			}
@@ -452,11 +469,10 @@ func pruneInvocations(dir *privatefs.Dir, limit int, now time.Time) error {
 		return oops.In("remote").With("operation", "prune_invocations").Wrap(ErrInvocationCapacity)
 	}
 
-	return retireOldestResolvedInvocations(dir, resolved, recordCount, target, now)
+	return s.retireOldestResolved(resolved, recordCount, target, now)
 }
 
-func retireOldestResolvedInvocations(
-	dir *privatefs.Dir,
+func (s InvocationStore) retireOldestResolved(
 	resolved []Invocation,
 	totalCount int, target int,
 	now time.Time,
@@ -469,7 +485,7 @@ func retireOldestResolvedInvocations(
 		return strings.Compare(left.ID, right.ID)
 	})
 
-	fence, err := readReplayFence(dir)
+	fence, err := s.readReplayFence()
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -496,7 +512,7 @@ func retireOldestResolvedInvocations(
 		}
 	}
 
-	if err := writeReplayFence(dir, fence); err != nil {
+	if err := s.writeReplayFence(fence); err != nil {
 		return err
 	}
 
@@ -506,7 +522,7 @@ func retireOldestResolvedInvocations(
 			return nameErr
 		}
 
-		if err := removeFile(dir, name); err != nil {
+		if err := removeFile(s.dir, name); err != nil {
 			return err
 		}
 	}
@@ -514,8 +530,8 @@ func retireOldestResolvedInvocations(
 	return nil
 }
 
-func readReplayFence(dir *privatefs.Dir) (ReplayFence, error) {
-	content, err := dir.Read(replayFenceName, int64(maxFenceBytes))
+func (s InvocationStore) readReplayFence() (ReplayFence, error) {
+	content, err := s.dir.Read(replayFenceName, int64(maxFenceBytes))
 	if errors.Is(err, fs.ErrNotExist) {
 		return ReplayFence{Version: ProtocolVersion, Tombstones: make(map[string]Tombstone)}, nil
 	}
@@ -550,7 +566,7 @@ func readReplayFence(dir *privatefs.Dir) (ReplayFence, error) {
 	return fence, nil
 }
 
-func writeReplayFence(dir *privatefs.Dir, fence ReplayFence) error {
+func (s InvocationStore) writeReplayFence(fence ReplayFence) error {
 	fence.Version = ProtocolVersion
 	if fence.Tombstones == nil {
 		fence.Tombstones = make(map[string]Tombstone)
@@ -565,11 +581,25 @@ func writeReplayFence(dir *privatefs.Dir, fence ReplayFence) error {
 		return oops.In("remote").With("operation", "write_replay_fence").Wrap(ErrFrameTooLarge)
 	}
 
-	if err := writeFileAtomic(dir, replayFenceName, encoded); err != nil {
+	if err := writeFileAtomic(s.dir, replayFenceName, encoded); err != nil {
 		return oops.In("remote").With("operation", "write_replay_fence").Wrap(err)
 	}
 
 	return nil
+}
+
+func (s InvocationStore) removeOtherProtocolRecord(name string) (bool, error) {
+	content, err := s.dir.Read(name, int64(maxInvocationBytes))
+	if err != nil {
+		return false, oops.In("remote").With("operation", "prune_invocations").Wrap(err)
+	}
+
+	if version, ok := contentVersion(content); !ok || version == ProtocolVersion {
+		return false, nil
+	}
+
+	// Another protocol version's invocation cannot be retried with this one.
+	return true, removeFile(s.dir, name)
 }
 
 func invocationName(id string) (string, error) {
@@ -595,20 +625,6 @@ func validOutcome(outcome string) bool {
 	}
 
 	return action.Code(outcome).Valid()
-}
-
-func removeOtherProtocolRecord(dir *privatefs.Dir, name string) (bool, error) {
-	content, err := dir.Read(name, int64(maxInvocationBytes))
-	if err != nil {
-		return false, oops.In("remote").With("operation", "prune_invocations").Wrap(err)
-	}
-
-	if version, ok := contentVersion(content); !ok || version == ProtocolVersion {
-		return false, nil
-	}
-
-	// Another protocol version's invocation cannot be retried with this one.
-	return true, removeFile(dir, name)
 }
 
 func contentVersion(content []byte) (int, bool) {

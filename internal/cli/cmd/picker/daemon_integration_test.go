@@ -617,8 +617,8 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if err := task.PruneOrphanedPopups(ctx, server, popupSrv); err != nil {
-			t.Fatalf("PruneOrphanedPopups: %v", err)
+		if err := task.NewPopupServer(popupSrv).PruneOrphaned(ctx, server); err != nil {
+			t.Fatalf("PruneOrphaned: %v", err)
 		}
 
 		sessions, err := popupSrv.Sessions(ctx)

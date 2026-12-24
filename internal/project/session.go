@@ -43,12 +43,19 @@ type LiveSession struct {
 	Root string
 }
 
-func SessionOf(
+type Sessions struct {
+	server *gotmux.Server
+}
+
+func NewSessions(server *gotmux.Server) Sessions {
+	return Sessions{server: server}
+}
+
+func (s Sessions) SessionOf(
 	ctx context.Context,
-	server *gotmux.Server,
 	root string,
 ) (gotmux.SessionInfo, bool, error) {
-	sessions, err := taggedSessions(ctx, server)
+	sessions, err := s.taggedSessions(ctx)
 	if err != nil {
 		return emptySessionInfo(), false, err
 	}
@@ -62,12 +69,11 @@ func SessionOf(
 	return emptySessionInfo(), false, nil
 }
 
-func RootOfSession(
+func (s Sessions) RootOfSession(
 	ctx context.Context,
-	server *gotmux.Server,
 	id gotmux.SessionID,
 ) (string, error) {
-	sessions, err := taggedSessions(ctx, server)
+	sessions, err := s.taggedSessions(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -81,12 +87,11 @@ func RootOfSession(
 	return "", ErrSessionNotFound
 }
 
-func NameConflict(
+func (s Sessions) NameConflict(
 	ctx context.Context,
-	server *gotmux.Server,
 	p Project,
 ) (gotmux.SessionInfo, bool, error) {
-	sessions, err := taggedSessions(ctx, server)
+	sessions, err := s.taggedSessions(ctx)
 	if err != nil {
 		return emptySessionInfo(), false, err
 	}
@@ -102,8 +107,8 @@ func NameConflict(
 
 // CreateSession adds a numeric suffix when another project's session holds the name. An untagged
 // session with the name is never renamed or replaced; the caller gets ErrNameTaken.
-func CreateSession(ctx context.Context, server *gotmux.Server, p Project) (gotmux.Session, error) {
-	sessions, err := taggedSessions(ctx, server)
+func (s Sessions) CreateSession(ctx context.Context, p Project) (gotmux.Session, error) {
+	sessions, err := s.taggedSessions(ctx)
 	if err != nil {
 		return gotmux.Session{}, err
 	}
@@ -113,7 +118,7 @@ func CreateSession(ctx context.Context, server *gotmux.Server, p Project) (gotmu
 		return gotmux.Session{}, sessionError("create_project_session", err)
 	}
 
-	created, err := server.NewSession(ctx, gotmux.NewSessionOptions{
+	created, err := s.server.NewSession(ctx, gotmux.NewSessionOptions{
 		Name:    name,
 		Dir:     p.Root,
 		Window:  MainWindowName,
@@ -140,13 +145,12 @@ func CreateSession(ctx context.Context, server *gotmux.Server, p Project) (gotmu
 	return created, tagMainWindow(ctx, windows[0].Window())
 }
 
-func AdoptSession(
+func (s Sessions) AdoptSession(
 	ctx context.Context,
-	server *gotmux.Server,
 	id gotmux.SessionID,
 	p Project,
 ) (gotmux.Session, error) {
-	current, err := RootOfSession(ctx, server, id)
+	current, err := s.RootOfSession(ctx, id)
 	if err != nil {
 		return gotmux.Session{}, sessionError("adopt_project_session", err)
 	}
@@ -155,7 +159,7 @@ func AdoptSession(
 		return gotmux.Session{}, sessionError("adopt_project_session", ErrNotAdoptable)
 	}
 
-	adopted, err := server.Session(ctx, id)
+	adopted, err := s.server.Session(ctx, id)
 	if err != nil {
 		return gotmux.Session{}, sessionError("adopt_project_session", err)
 	}
@@ -179,12 +183,8 @@ func AdoptSession(
 	return adopted, nil
 }
 
-func SessionName(p Project) string {
-	return strings.NewReplacer(".", "_", ":", "_").Replace(p.Name)
-}
-
-func Open(ctx context.Context, server *gotmux.Server, p Project, adopt bool) (Opened, error) {
-	existing, found, err := SessionOf(ctx, server, p.Root)
+func (s Sessions) Open(ctx context.Context, p Project, adopt bool) (Opened, error) {
+	existing, found, err := s.SessionOf(ctx, p.Root)
 	if err != nil {
 		return Opened{}, err
 	}
@@ -193,12 +193,12 @@ func Open(ctx context.Context, server *gotmux.Server, p Project, adopt bool) (Op
 		return Opened{Session: existing, How: OpenedExisting}, nil
 	}
 
-	open, how := CreateSession, OpenedCreated
+	open, how := s.CreateSession, OpenedCreated
 	if adopt {
-		open, how = adoptNamesake, OpenedAdopted
+		open, how = s.adoptNamesake, OpenedAdopted
 	}
 
-	opened, err := open(ctx, server, p)
+	opened, err := open(ctx, p)
 	if err != nil {
 		return Opened{}, err
 	}
@@ -211,8 +211,8 @@ func Open(ctx context.Context, server *gotmux.Server, p Project, adopt bool) (Op
 	return Opened{Session: info, How: how}, nil
 }
 
-func LiveSessions(ctx context.Context, server *gotmux.Server) ([]LiveSession, error) {
-	sessions, err := taggedSessions(ctx, server)
+func (s Sessions) LiveSessions(ctx context.Context) ([]LiveSession, error) {
+	sessions, err := s.taggedSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -223,6 +223,35 @@ func LiveSessions(ctx context.Context, server *gotmux.Server) ([]LiveSession, er
 	}
 
 	return live, nil
+}
+
+func (s Sessions) taggedSessions(ctx context.Context) ([]gotmux.SessionInfo, error) {
+	sessions, err := s.server.SessionsWith(
+		ctx,
+		gotmux.QueryOptions{Filter: "", ExtraFields: []string{OptionProject}},
+	)
+	if err != nil {
+		return nil, sessionError("list_project_sessions", err)
+	}
+
+	return sessions, nil
+}
+
+func (s Sessions) adoptNamesake(ctx context.Context, p Project) (gotmux.Session, error) {
+	conflict, conflicting, err := s.NameConflict(ctx, p)
+	if err != nil {
+		return gotmux.Session{}, err
+	}
+
+	if !conflicting {
+		return gotmux.Session{}, sessionError("adopt_project_session", ErrSessionNotFound)
+	}
+
+	return s.AdoptSession(ctx, conflict.ID, p)
+}
+
+func SessionName(p Project) string {
+	return strings.NewReplacer(".", "_", ":", "_").Replace(p.Name)
 }
 
 func freeName(sessions []gotmux.SessionInfo, p Project) (string, error) {
@@ -260,18 +289,6 @@ func tagMainWindow(ctx context.Context, window gotmux.Window) error {
 	return nil
 }
 
-func taggedSessions(ctx context.Context, server *gotmux.Server) ([]gotmux.SessionInfo, error) {
-	sessions, err := server.SessionsWith(
-		ctx,
-		gotmux.QueryOptions{Filter: "", ExtraFields: []string{OptionProject}},
-	)
-	if err != nil {
-		return nil, sessionError("list_project_sessions", err)
-	}
-
-	return sessions, nil
-}
-
 func tag(info gotmux.SessionInfo) string {
 	value, _ := info.Raw(OptionProject)
 
@@ -280,19 +297,6 @@ func tag(info gotmux.SessionInfo) string {
 
 func sessionError(operation string, err error) error {
 	return oops.In("project").Code("project_session_failed").With("operation", operation).Wrap(err)
-}
-
-func adoptNamesake(ctx context.Context, server *gotmux.Server, p Project) (gotmux.Session, error) {
-	conflict, conflicting, err := NameConflict(ctx, server, p)
-	if err != nil {
-		return gotmux.Session{}, err
-	}
-
-	if !conflicting {
-		return gotmux.Session{}, sessionError("adopt_project_session", ErrSessionNotFound)
-	}
-
-	return AdoptSession(ctx, server, conflict.ID, p)
 }
 
 func emptySessionInfo() gotmux.SessionInfo {

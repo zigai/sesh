@@ -32,6 +32,13 @@ type focusWatchHealth struct {
 	reconcile logging.Episode
 }
 
+type focusWatcher struct {
+	server    *gotmux.Server
+	reconcile func(context.Context) error
+	opts      WatchOptions
+	health    focusWatchHealth
+}
+
 func RunFocusWatch(
 	ctx context.Context,
 	server *gotmux.Server,
@@ -42,27 +49,35 @@ func RunFocusWatch(
 		return
 	}
 
+	watcher := &focusWatcher{
+		server:    server,
+		reconcile: reconcile,
+		opts:      opts.normalized(),
+		health: focusWatchHealth{
+			watch:     logging.Episode{},
+			reconcile: logging.Episode{},
+		},
+	}
+	watcher.run(ctx)
+}
+
+func (w *focusWatcher) run(ctx context.Context) {
 	hookSeq, err := focusHookCommands()
 	if err != nil {
 		return
 	}
 
-	defer removeFocusHooks(ctx, server)
+	defer w.removeHooks(ctx)
 
-	opts = opts.normalized()
-	backoff := opts.InitialBackoff
-	health := focusWatchHealth{
-		watch:     logging.Episode{},
-		reconcile: logging.Episode{},
-	}
+	backoff := w.opts.InitialBackoff
 
 	for ctx.Err() == nil {
-		err := installFocusHooks(ctx, server, hookSeq)
+		err := w.installHooks(ctx, hookSeq)
 		if err == nil {
-			backoff = opts.InitialBackoff
+			backoff = w.opts.InitialBackoff
 
-			health.observeWatch(ctx, nil, 0)
-			err = awaitFocusChanges(ctx, server, reconcile, &health)
+			w.health.observeWatch(ctx, nil, 0)
+			err = w.awaitChanges(ctx)
 		}
 
 		if ctx.Err() != nil {
@@ -74,18 +89,18 @@ func RunFocusWatch(
 		}
 
 		if errors.Is(err, gotmux.ErrTransportUnsupported) {
-			health.observeWatch(ctx, err, 0)
+			w.health.observeWatch(ctx, err, 0)
 
 			return
 		}
 
-		health.observeWatch(ctx, err, backoff)
+		w.health.observeWatch(ctx, err, backoff)
 
 		if !waitFocusBackoff(ctx, backoff) {
 			return
 		}
 
-		backoff = nextBackoff(backoff, opts.BackoffFactor, opts.MaxBackoff)
+		backoff = nextBackoff(backoff, w.opts.BackoffFactor, w.opts.MaxBackoff)
 	}
 }
 
@@ -109,12 +124,11 @@ func focusHookCommands() (gotmux.CommandSequence, error) {
 	return seq, nil
 }
 
-func installFocusHooks(
+func (w *focusWatcher) installHooks(
 	ctx context.Context,
-	server *gotmux.Server,
 	hookSeq gotmux.CommandSequence,
 ) error {
-	hooks := server.GlobalHooks()
+	hooks := w.server.GlobalHooks()
 
 	for _, name := range focusHookNames {
 		if err := hooks.Set(ctx, name, focusHookIndex, hookSeq); err != nil {
@@ -129,11 +143,11 @@ func installFocusHooks(
 	return nil
 }
 
-func removeFocusHooks(ctx context.Context, server *gotmux.Server) {
+func (w *focusWatcher) removeHooks(ctx context.Context) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), focusCleanupTimeout)
 	defer cancel()
 
-	hooks := server.GlobalHooks()
+	hooks := w.server.GlobalHooks()
 
 	for _, name := range focusHookNames {
 		err := hooks.Unset(cleanupCtx, name, focusHookIndex)
@@ -143,7 +157,7 @@ func removeFocusHooks(ctx context.Context, server *gotmux.Server) {
 
 		// A server that is stopping fails each remaining unset the same way, so one report covers
 		// them, and hooks die with the server.
-		if _, probeErr := server.Probe(cleanupCtx); errors.Is(probeErr, gotmux.ErrNoServer) {
+		if _, probeErr := w.server.Probe(cleanupCtx); errors.Is(probeErr, gotmux.ErrNoServer) {
 			return
 		}
 
@@ -159,17 +173,12 @@ func removeFocusHooks(ctx context.Context, server *gotmux.Server) {
 	}
 }
 
-func awaitFocusChanges(
-	ctx context.Context,
-	server *gotmux.Server,
-	reconcile func(context.Context) error,
-	health *focusWatchHealth,
-) error {
+func (w *focusWatcher) awaitChanges(ctx context.Context) error {
 	waitCtx, cancel := context.WithTimeout(ctx, focusWatchRefresh)
 	defer cancel()
 
 	for {
-		err := stepFocusWatch(waitCtx, server, reconcile, health)
+		err := w.step(waitCtx)
 		if waitCtx.Err() != nil {
 			return nil
 		}
@@ -180,12 +189,7 @@ func awaitFocusChanges(
 	}
 }
 
-func stepFocusWatch(
-	ctx context.Context,
-	server *gotmux.Server,
-	reconcile func(context.Context) error,
-	health *focusWatchHealth,
-) error {
+func (w *focusWatcher) step(ctx context.Context) error {
 	stepCtx, cancel := context.WithCancel(ctx)
 	wakeup := make(chan struct{})
 
@@ -200,12 +204,12 @@ func stepFocusWatch(
 	go func() {
 		defer close(wakeup)
 
-		waitErr = server.WaitFor(stepCtx, focusWatchChannel)
+		waitErr = w.server.WaitFor(stepCtx, focusWatchChannel)
 	}()
 
-	recErr := reconcile(stepCtx)
+	recErr := w.reconcile(stepCtx)
 	if stepCtx.Err() == nil {
-		health.observeReconcile(ctx, recErr)
+		w.health.observeReconcile(ctx, recErr)
 	}
 
 	<-wakeup

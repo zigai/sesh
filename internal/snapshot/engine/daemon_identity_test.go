@@ -122,15 +122,7 @@ func TestRestoreTargetRejectsMalformedKernelBirth(t *testing.T) {
 }
 
 func TestApplyAndVerifyRejectsZeroDaemonIdentity(t *testing.T) {
-	_, _, err := applyAndVerify(
-		t.Context(),
-		nil,
-		restoreDaemonIdentity{},
-		restore.Plan{},
-		nil,
-		nil,
-		false,
-	)
+	_, _, err := (&restoreRun{}).applyAndVerify(t.Context(), nil, false)
 	if !errors.Is(err, tmuxserver.ErrDaemonIdentityUnavailable) {
 		t.Fatalf("zero daemon identity error = %v, want daemon identity unavailable", err)
 	}

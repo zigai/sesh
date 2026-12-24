@@ -25,19 +25,20 @@ const (
 var errProcLinkChanged = errors.New("process link target changed during observation")
 
 func observePlatform(ctx context.Context, req Request) (*Observation, error) {
-	return observeLinux(ctx, defaultProcRoot, defaultBootIDPath, req)
+	source := procForegroundSource{procRoot: defaultProcRoot, bootIDPath: defaultBootIDPath}
+
+	return source.observe(ctx, req)
 }
 
-func observeLinux(
+func (s procForegroundSource) observe(
 	ctx context.Context,
-	procRoot string, bootIDPath string,
 	req Request,
 ) (*Observation, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("observe canceled: %w", err)
 	}
 
-	initialIdentity, err := readIdentity(ctx, procRoot, bootIDPath, req.PID)
+	initialIdentity, err := s.readIdentity(ctx, req.PID)
 	if err != nil {
 		return nil, err
 	}
@@ -46,27 +47,27 @@ func observeLinux(
 		return nil, ErrIdentityMismatch
 	}
 
-	exeBytes, exeDeleted, err := readExecutable(ctx, procRoot, bootIDPath, req.PID)
+	exeBytes, exeDeleted, err := s.readExecutable(ctx, req.PID)
 	if err != nil {
 		return nil, err
 	}
 
-	args, err := readArguments(ctx, procRoot, req.PID)
+	args, err := s.readArguments(ctx, req.PID)
 	if err != nil {
 		return nil, err
 	}
 
-	dirBytes, dirDeleted, err := readDirectory(ctx, procRoot, bootIDPath, req.PID)
+	dirBytes, dirDeleted, err := s.readDirectory(ctx, req.PID)
 	if err != nil {
 		return nil, err
 	}
 
-	envVars, err := readEnvironment(ctx, procRoot, req.PID, req.EnvironmentKeys)
+	envVars, err := s.readEnvironment(ctx, req.PID, req.EnvironmentKeys)
 	if err != nil {
 		return nil, err
 	}
 
-	finalIdentity, err := readIdentity(ctx, procRoot, bootIDPath, req.PID)
+	finalIdentity, err := s.readIdentity(ctx, req.PID)
 	if err != nil {
 		return nil, err
 	}
@@ -91,38 +92,36 @@ func observeLinux(
 	}, nil
 }
 
-func readExecutable(
+func (s procForegroundSource) readExecutable(
 	ctx context.Context,
-	procRoot string, bootIDPath string,
 	pid int,
 ) ([]byte, bool, error) {
-	exePath := filepath.Join(procRoot, strconv.Itoa(pid), "exe")
+	exePath := filepath.Join(s.procRoot, strconv.Itoa(pid), "exe")
 
 	exeBytes, exeDeleted, err := readProcLink(ctx, exePath)
 	if err != nil {
-		return nil, false, checkLinkError(ctx, procRoot, bootIDPath, pid, err)
+		return nil, false, s.checkLinkError(ctx, pid, err)
 	}
 
 	return exeBytes, exeDeleted, nil
 }
 
-func readDirectory(
+func (s procForegroundSource) readDirectory(
 	ctx context.Context,
-	procRoot string, bootIDPath string,
 	pid int,
 ) ([]byte, bool, error) {
-	cwdPath := filepath.Join(procRoot, strconv.Itoa(pid), "cwd")
+	cwdPath := filepath.Join(s.procRoot, strconv.Itoa(pid), "cwd")
 
 	dirBytes, dirDeleted, err := readProcLink(ctx, cwdPath)
 	if err != nil {
-		return nil, false, checkLinkError(ctx, procRoot, bootIDPath, pid, err)
+		return nil, false, s.checkLinkError(ctx, pid, err)
 	}
 
 	return dirBytes, dirDeleted, nil
 }
 
-func readArguments(ctx context.Context, procRoot string, pid int) ([][]byte, error) {
-	cmdlinePath := filepath.Join(procRoot, strconv.Itoa(pid), "cmdline")
+func (s procForegroundSource) readArguments(ctx context.Context, pid int) ([][]byte, error) {
+	cmdlinePath := filepath.Join(s.procRoot, strconv.Itoa(pid), "cmdline")
 
 	data, err := readBoundedFile(ctx, cmdlinePath, maxCmdlineBytes)
 	if err != nil {
@@ -151,9 +150,8 @@ func readArguments(ctx context.Context, procRoot string, pid int) ([][]byte, err
 	return args, nil
 }
 
-func readEnvironment(
+func (s procForegroundSource) readEnvironment(
 	ctx context.Context,
-	procRoot string,
 	pid int,
 	keys []string,
 ) ([]model.Variable, error) {
@@ -161,7 +159,7 @@ func readEnvironment(
 		return nil, nil
 	}
 
-	environPath := filepath.Join(procRoot, strconv.Itoa(pid), "environ")
+	environPath := filepath.Join(s.procRoot, strconv.Itoa(pid), "environ")
 
 	data, err := readBoundedFile(ctx, environPath, maxEnvironBytes)
 	if err != nil {
@@ -240,15 +238,13 @@ func classifyProcLink[T ~uint32 | ~uint64](
 	return bytes.Clone(targetBytes), false, nil
 }
 
-func checkLinkError(
+func (s procForegroundSource) checkLinkError(
 	ctx context.Context,
-	procRoot string,
-	bootIDPath string,
 	pid int,
 	err error,
 ) error {
 	if isProcessGone(err) {
-		_, statErr := readIdentity(ctx, procRoot, bootIDPath, pid)
+		_, statErr := s.readIdentity(ctx, pid)
 		if statErr != nil {
 			return statErr
 		}

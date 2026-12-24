@@ -550,15 +550,15 @@ func TestRotateLogFailsWhenNewActiveCannotBeCreated(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "active.log")
 
-	parentFile, baseName, err := openPinnedParentDir(path, true)
+	logDir, err := openLogDir(path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_ = parentFile.Close()
+		_ = logDir.close()
 	}()
 
-	file, err := openOrCreateActiveLog(parentFile, path, baseName)
+	file, err := logDir.openOrCreateActiveFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,8 +572,7 @@ func TestRotateLogFailsWhenNewActiveCannotBeCreated(t *testing.T) {
 	}
 
 	state := &rotationState{
-		path:     path,
-		baseName: baseName,
+		path: path,
 		policy: RotationPolicy{
 			MaxBytes:    50,
 			BackupCount: 2,
@@ -583,7 +582,7 @@ func TestRotateLogFailsWhenNewActiveCannotBeCreated(t *testing.T) {
 		},
 	}
 
-	newFile, rotErr := rotateLog(file, state, parentFile)
+	newFile, rotErr := logDir.rotateLog(file, state)
 	if rotErr == nil {
 		if newFile != nil {
 			_ = newFile.Close()

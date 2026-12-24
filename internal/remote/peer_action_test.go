@@ -257,7 +257,7 @@ func TestExecutePeerActionReportsTheActionsFailure(t *testing.T) {
 		t.Fatalf("result = %#v, want the action's code and output", result)
 	}
 
-	recorded, err := LookupPeerInvocation(options.Receipts, request.InvocationID)
+	recorded, err := NewInvocationStore(options.Receipts).LookupPeer(request.InvocationID)
 	if err != nil || recorded.Code != action.CodeAttached {
 		t.Fatalf("receipt = %#v, %v; want the failure recorded", recorded, err)
 	}

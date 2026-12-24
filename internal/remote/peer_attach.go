@@ -128,7 +128,9 @@ func RunPeerAttachPrepare(
 	}
 	defer func() { _ = dir.Close() }()
 
-	if err := CheckSocketAbsent(dir, bootstrap.Capability.AttachmentID); err != nil {
+	store := NewCapabilityStore(dir)
+
+	if err := store.CheckSocketAbsent(bootstrap.Capability.AttachmentID); err != nil {
 		return AttachPrepareResult{}, err
 	}
 
@@ -143,7 +145,7 @@ func RunPeerAttachPrepare(
 		BridgeSocket: socketPath,
 		WrittenAt:    now().UTC(),
 	}
-	if err := WriteCapability(dir, record); err != nil {
+	if err := store.Write(record); err != nil {
 		return AttachPrepareResult{}, err
 	}
 
@@ -189,7 +191,9 @@ func RunPeerAttach(
 		resultErr = errors.Join(resultErr, dir.Close())
 	}()
 
-	record, err := ReadCapability(dir, attachmentID, now())
+	store := NewCapabilityStore(dir)
+
+	record, err := store.Read(attachmentID, now())
 	if err != nil {
 		return oops.In("remote").With("operation", "run_peer_attach").Wrap(err)
 	}
@@ -206,7 +210,7 @@ func RunPeerAttach(
 	}
 
 	defer func() {
-		resultErr = errors.Join(resultErr, RemoveCapability(dir, attachmentID))
+		resultErr = errors.Join(resultErr, store.Remove(attachmentID))
 	}()
 
 	if attachErr := attachPeerTerminal(ctx, opts.Live, record, streams); attachErr != nil {

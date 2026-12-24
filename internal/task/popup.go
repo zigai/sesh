@@ -127,8 +127,16 @@ func PopupClientHandoffOption(popupClient string) string {
 	return "@sesh_popup_handoff_" + hex.EncodeToString(sum[:popupDirHashBytes])
 }
 
-func PruneOrphanedPopups(ctx context.Context, outer *gotmux.Server, popup *gotmux.Server) error {
-	if outer == nil || popup == nil {
+type PopupServer struct {
+	server *gotmux.Server
+}
+
+func NewPopupServer(server *gotmux.Server) PopupServer {
+	return PopupServer{server: server}
+}
+
+func (p PopupServer) PruneOrphaned(ctx context.Context, outer *gotmux.Server) error {
+	if outer == nil || p.server == nil {
 		return nil
 	}
 
@@ -148,7 +156,7 @@ func PruneOrphanedPopups(ctx context.Context, outer *gotmux.Server, popup *gotmu
 		return taskError("prune_task_popups", err)
 	}
 
-	popupRes, err := popup.Read(ctx, gotmux.ReadRequest{
+	popupRes, err := p.server.Read(ctx, gotmux.ReadRequest{
 		Sessions: gotmux.PresentValue(
 			gotmux.QueryOptions{Filter: "", ExtraFields: nil},
 		),
@@ -181,45 +189,14 @@ func PruneOrphanedPopups(ctx context.Context, outer *gotmux.Server, popup *gotmu
 	return nil
 }
 
-func CanonicalPopupDir(dir string) string {
-	if dir == "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			dir = home
-		} else {
-			dir = "."
-		}
-	}
-
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != "" {
-		return filepath.Clean(resolved)
-	}
-
-	if abs, err := filepath.Abs(dir); err == nil && abs != "" {
-		return filepath.Clean(abs)
-	}
-
-	return filepath.Clean(dir)
-}
-
-func ResolvePopupTerm(clientTerm string) string {
-	term := strings.TrimSpace(clientTerm)
-	if term == "" || strings.HasPrefix(term, "tmux") || strings.HasPrefix(term, "screen") {
-		return popupDefaultTerm
-	}
-
-	return term
-}
-
-func EnsurePopupSession(
+func (p PopupServer) EnsureSession(
 	ctx context.Context,
-	popup *gotmux.Server,
 	cfg config.TasksConfig,
 	record Record,
 	size gotmux.Size,
 ) (gotmux.Session, error) {
-	return EnsurePopupSessionTarget(
+	return p.EnsureSessionTarget(
 		ctx,
-		popup,
 		cfg,
 		PopupTarget{
 			SessionName: PopupSessionName(record.ID),
@@ -240,9 +217,8 @@ func EnsurePopupSession(
 	)
 }
 
-func EnsurePopupSessionTarget(
+func (p PopupServer) EnsureSessionTarget(
 	ctx context.Context,
-	popup *gotmux.Server,
 	cfg config.TasksConfig,
 	target PopupTarget,
 	size gotmux.Size,
@@ -263,7 +239,7 @@ func EnsurePopupSessionTarget(
 		serverOpts = append(serverOpts, handoffClientOpt)
 	}
 
-	readRes, readErr := popup.Read(ctx, gotmux.ReadRequest{
+	readRes, readErr := p.server.Read(ctx, gotmux.ReadRequest{
 		Sessions: gotmux.PresentValue(gotmux.QueryOptions{
 			Filter:      gotmux.Format("#{==:#{session_name}," + target.SessionName + "}"),
 			ExtraFields: nil,
@@ -280,9 +256,8 @@ func EnsurePopupSessionTarget(
 		GlobalSessionOptions: nil,
 	})
 
-	existing, inMode, err := resolveOrCreatePopupSession(
+	existing, inMode, err := p.resolveOrCreateSession(
 		ctx,
-		popup,
 		target,
 		size,
 		clientTerm,
@@ -293,9 +268,8 @@ func EnsurePopupSessionTarget(
 		return gotmux.Session{}, err
 	}
 
-	if err := ensurePopupConfiguration(
+	if err := p.ensureConfiguration(
 		ctx,
-		popup,
 		cfg,
 		handoff,
 		readRes.ServerUserOptions,
@@ -306,20 +280,19 @@ func EnsurePopupSessionTarget(
 
 	if handoffClientOpt != "" &&
 		(readErr != nil || !popupServerOptionEquals(readRes.ServerUserOptions, handoffClientOpt, handoffClientVal)) {
-		_ = popup.Options().SetUser(ctx, handoffClientOpt, handoffClientVal)
+		_ = p.server.Options().SetUser(ctx, handoffClientOpt, handoffClientVal)
 	}
 
 	// Clear copy-mode only when the active popup pane is actually in copy-mode.
 	if inMode {
-		cancelPopupCopyMode(ctx, popup, target.SessionName)
+		p.cancelCopyMode(ctx, target.SessionName)
 	}
 
 	return existing, nil
 }
 
-func OpenRunWindow(
+func (p PopupServer) OpenRunWindow(
 	ctx context.Context,
-	popup *gotmux.Server,
 	popupSession gotmux.Session,
 	record Record,
 	name string,
@@ -343,7 +316,7 @@ func OpenRunWindow(
 		}
 	}
 
-	shell, err := defaultShell(ctx, popup)
+	shell, err := defaultShell(ctx, p.server)
 	if err != nil {
 		return taskError("open_task_action", err)
 	}
@@ -365,41 +338,8 @@ func OpenRunWindow(
 	return nil
 }
 
-func liveOuterTargets(outerRes gotmux.ReadResult) (map[string]bool, map[string]bool) {
-	liveWindows := make(map[string]bool, len(outerRes.Windows))
-	for _, win := range outerRes.Windows {
-		liveWindows[string(win.ID)] = true
-	}
-
-	liveSessions := make(map[string]bool, len(outerRes.Sessions))
-	for _, sess := range outerRes.Sessions {
-		liveSessions[string(sess.ID)] = true
-	}
-
-	return liveWindows, liveSessions
-}
-
-func isOrphanedPopupSession(
-	name string,
-	winPrefix string,
-	sesPrefix string,
-	liveWindows map[string]bool,
-	liveSessions map[string]bool,
-) bool {
-	if suffix, ok := strings.CutPrefix(name, winPrefix); ok {
-		return !liveWindows["@"+suffix]
-	}
-
-	if suffix, ok := strings.CutPrefix(name, sesPrefix); ok {
-		return !liveSessions["$"+suffix]
-	}
-
-	return false
-}
-
-func resolveOrCreatePopupSession(
+func (p PopupServer) resolveOrCreateSession(
 	ctx context.Context,
-	popup *gotmux.Server,
 	target PopupTarget,
 	size gotmux.Size,
 	clientTerm string,
@@ -414,14 +354,13 @@ func resolveOrCreatePopupSession(
 		return readRes.Sessions[0].Handle(), popupPaneInMode(readRes.Panes), nil
 	}
 
-	created, err := createPopupSession(ctx, popup, target, size, clientTerm)
+	created, err := p.createSession(ctx, target, size, clientTerm)
 
 	return created, false, err
 }
 
-func ensurePopupConfiguration(
+func (p PopupServer) ensureConfiguration(
 	ctx context.Context,
-	popup *gotmux.Server,
 	cfg config.TasksConfig,
 	handoff PopupHandoff,
 	serverOpts map[string]gotmux.Value[string],
@@ -432,7 +371,7 @@ func ensurePopupConfiguration(
 	}
 
 	if !haveRead || !popupServerOptionEquals(serverOpts, popupConfiguredOpt, "1") {
-		if err := applyPopupDefaults(ctx, popup); err != nil {
+		if err := p.applyDefaults(ctx); err != nil {
 			return err
 		}
 	}
@@ -446,20 +385,19 @@ func ensurePopupConfiguration(
 		return nil
 	}
 
-	return applyPopupHandoff(ctx, popup, handoff, sig)
+	return p.applyHandoff(ctx, handoff, sig)
 }
 
-func cancelPopupCopyMode(ctx context.Context, popup *gotmux.Server, sessionName string) {
+func (p PopupServer) cancelCopyMode(ctx context.Context, sessionName string) {
 	if cancelCmd, cmdErr := gotmux.NewCommand(
 		"send-keys", "-t", sessionName, "-X", "cancel",
 	); cmdErr == nil {
-		_, _ = popup.Run(ctx, cancelCmd)
+		_, _ = p.server.Run(ctx, cancelCmd)
 	}
 }
 
-func createPopupSession(
+func (p PopupServer) createSession(
 	ctx context.Context,
-	popup *gotmux.Server,
 	target PopupTarget,
 	size gotmux.Size,
 	clientTerm string,
@@ -486,7 +424,7 @@ func createPopupSession(
 		startPolicy = gotmux.StartPolicyExistingOnly
 	}
 
-	created, err := popup.NewSession(ctx, gotmux.NewSessionOptions{
+	created, err := p.server.NewSession(ctx, gotmux.NewSessionOptions{
 		Name:    target.SessionName,
 		Dir:     target.Directory,
 		Window:  "",
@@ -510,34 +448,34 @@ func createPopupSession(
 	return created, nil
 }
 
-func applyPopupDefaults(ctx context.Context, popup *gotmux.Server) error {
-	if configured, err := popup.Options().Get(ctx, popupConfiguredOpt); err == nil {
+func (p PopupServer) applyDefaults(ctx context.Context) error {
+	if configured, err := p.server.Options().Get(ctx, popupConfiguredOpt); err == nil {
 		if value, ok := configured.Effective.Get(); ok && value == "1" {
 			return nil
 		}
 	}
 
-	if err := applyPopupServerOptions(ctx, popup); err != nil {
+	if err := p.applyServerOptions(ctx); err != nil {
 		return err
 	}
 
-	if err := applyPopupSessionOptions(ctx, popup); err != nil {
+	if err := p.applySessionOptions(ctx); err != nil {
 		return err
 	}
 
-	if err := applyPopupWindowAndCopyMode(ctx, popup); err != nil {
+	if err := p.applyWindowAndCopyMode(ctx); err != nil {
 		return err
 	}
 
-	if err := popup.Options().SetUser(ctx, popupConfiguredOpt, "1"); err != nil {
+	if err := p.server.Options().SetUser(ctx, popupConfiguredOpt, "1"); err != nil {
 		return fmt.Errorf("mark popup defaults applied: %w", err)
 	}
 
 	return nil
 }
 
-func applyPopupServerOptions(ctx context.Context, popup *gotmux.Server) error {
-	serverOpts := popup.Options()
+func (p PopupServer) applyServerOptions(ctx context.Context) error {
+	serverOpts := p.server.Options()
 
 	for _, setting := range []struct {
 		name  string
@@ -580,8 +518,8 @@ func applyPopupServerOptions(ctx context.Context, popup *gotmux.Server) error {
 	return nil
 }
 
-func applyPopupSessionOptions(ctx context.Context, popup *gotmux.Server) error {
-	options := popup.GlobalSessionOptions()
+func (p PopupServer) applySessionOptions(ctx context.Context) error {
+	options := p.server.GlobalSessionOptions()
 
 	if err := options.SetStatus(ctx, gotmux.StatusOff); err != nil {
 		return fmt.Errorf("hide popup status: %w", err)
@@ -615,8 +553,8 @@ func applyPopupSessionOptions(ctx context.Context, popup *gotmux.Server) error {
 	return nil
 }
 
-func applyPopupWindowAndCopyMode(ctx context.Context, popup *gotmux.Server) error {
-	winOpts := popup.GlobalWindowOptions()
+func (p PopupServer) applyWindowAndCopyMode(ctx context.Context) error {
+	winOpts := p.server.GlobalWindowOptions()
 	for _, setting := range []struct {
 		name  string
 		value string
@@ -637,7 +575,7 @@ func applyPopupWindowAndCopyMode(ctx context.Context, popup *gotmux.Server) erro
 		return fmt.Errorf("build popup focus-out hook: %w", err)
 	}
 
-	if _, err := popup.Run(ctx, focusOutCmd); err != nil {
+	if _, err := p.server.Run(ctx, focusOutCmd); err != nil {
 		return fmt.Errorf("set popup focus-out hook: %w", err)
 	}
 
@@ -679,7 +617,7 @@ func applyPopupWindowAndCopyMode(ctx context.Context, popup *gotmux.Server) erro
 		{copyModeViTable, "MouseDown1Pane", cancelSeq},
 		{copyModeTable, "MouseDown1Pane", cancelSeq},
 	} {
-		if err := popup.Bind(
+		if err := p.server.Bind(
 			ctx,
 			binding.table,
 			gotmux.Key(binding.key),
@@ -693,9 +631,8 @@ func applyPopupWindowAndCopyMode(ctx context.Context, popup *gotmux.Server) erro
 	return nil
 }
 
-func applyPopupHandoff(
+func (p PopupServer) applyHandoff(
 	ctx context.Context,
-	popup *gotmux.Server,
 	handoff PopupHandoff,
 	signature string,
 ) error {
@@ -709,7 +646,7 @@ func applyPopupHandoff(
 		return fmt.Errorf("build popup detach: %w", err)
 	}
 
-	if err := popup.Bind(
+	if err := p.server.Bind(
 		ctx,
 		rootKeyTable,
 		gotmux.Key(popupDetachKey),
@@ -723,18 +660,19 @@ func applyPopupHandoff(
 		return nil
 	}
 
-	if err := bindPopupHandoffKey(ctx, popup, handoff, popupPickerKey, false); err != nil {
+	if err := p.bindHandoffKey(ctx, handoff, popupPickerKey, false); err != nil {
 		return err
 	}
 
 	for _, key := range popupWindowSwitchKeys {
-		if err := bindPopupHandoffKey(ctx, popup, handoff, key, true); err != nil {
+		if err := p.bindHandoffKey(ctx, handoff, key, true); err != nil {
 			return err
 		}
 	}
 
 	if signature != "" {
-		if err := popup.Options().SetUser(ctx, popupHandoffConfiguredOpt, signature); err != nil {
+		if err := p.server.Options().
+			SetUser(ctx, popupHandoffConfiguredOpt, signature); err != nil {
 			return fmt.Errorf("mark popup handoff applied: %w", err)
 		}
 	}
@@ -742,44 +680,8 @@ func applyPopupHandoff(
 	return nil
 }
 
-func popupServerKey(outerSocket string) string {
-	sum := sha256.Sum256([]byte(filepath.Clean(outerSocket)))
-
-	return hex.EncodeToString(sum[:popupDirHashBytes])
-}
-
-func popupHandoffSignature(handoff PopupHandoff) string {
-	return handoff.Executable + "\t" + handoff.PopupSocket + "\t" + handoff.OuterSocket
-}
-
-func popupServerOptionEquals(
-	opts map[string]gotmux.Value[string],
-	name string,
-	want string,
-) bool {
-	val, ok := opts[name]
-	if !ok {
-		return false
-	}
-
-	got, present := val.Get()
-
-	return present && got == want
-}
-
-func popupPaneInMode(panes []gotmux.PaneInfo) bool {
-	for _, pane := range panes {
-		if raw, ok := pane.Raw("pane_in_mode"); ok && strings.TrimSpace(string(raw)) == "1" {
-			return true
-		}
-	}
-
-	return false
-}
-
-func bindPopupHandoffKey(
+func (p PopupServer) bindHandoffKey(
 	ctx context.Context,
-	popup *gotmux.Server,
 	handoff PopupHandoff,
 	key string,
 	reopen bool,
@@ -815,7 +717,7 @@ func bindPopupHandoffKey(
 		return fmt.Errorf("build popup handoff sequence %s: %w", key, err)
 	}
 
-	if err := popup.Bind(
+	if err := p.server.Bind(
 		ctx,
 		rootKeyTable,
 		gotmux.Key(key),
@@ -826,6 +728,102 @@ func bindPopupHandoffKey(
 	}
 
 	return nil
+}
+
+func CanonicalPopupDir(dir string) string {
+	if dir == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dir = home
+		} else {
+			dir = "."
+		}
+	}
+
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != "" {
+		return filepath.Clean(resolved)
+	}
+
+	if abs, err := filepath.Abs(dir); err == nil && abs != "" {
+		return filepath.Clean(abs)
+	}
+
+	return filepath.Clean(dir)
+}
+
+func ResolvePopupTerm(clientTerm string) string {
+	term := strings.TrimSpace(clientTerm)
+	if term == "" || strings.HasPrefix(term, "tmux") || strings.HasPrefix(term, "screen") {
+		return popupDefaultTerm
+	}
+
+	return term
+}
+
+func liveOuterTargets(outerRes gotmux.ReadResult) (map[string]bool, map[string]bool) {
+	liveWindows := make(map[string]bool, len(outerRes.Windows))
+	for _, win := range outerRes.Windows {
+		liveWindows[string(win.ID)] = true
+	}
+
+	liveSessions := make(map[string]bool, len(outerRes.Sessions))
+	for _, sess := range outerRes.Sessions {
+		liveSessions[string(sess.ID)] = true
+	}
+
+	return liveWindows, liveSessions
+}
+
+func isOrphanedPopupSession(
+	name string,
+	winPrefix string,
+	sesPrefix string,
+	liveWindows map[string]bool,
+	liveSessions map[string]bool,
+) bool {
+	if suffix, ok := strings.CutPrefix(name, winPrefix); ok {
+		return !liveWindows["@"+suffix]
+	}
+
+	if suffix, ok := strings.CutPrefix(name, sesPrefix); ok {
+		return !liveSessions["$"+suffix]
+	}
+
+	return false
+}
+
+func popupServerKey(outerSocket string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(outerSocket)))
+
+	return hex.EncodeToString(sum[:popupDirHashBytes])
+}
+
+func popupHandoffSignature(handoff PopupHandoff) string {
+	return handoff.Executable + "\t" + handoff.PopupSocket + "\t" + handoff.OuterSocket
+}
+
+func popupServerOptionEquals(
+	opts map[string]gotmux.Value[string],
+	name string,
+	want string,
+) bool {
+	val, ok := opts[name]
+	if !ok {
+		return false
+	}
+
+	got, present := val.Get()
+
+	return present && got == want
+}
+
+func popupPaneInMode(panes []gotmux.PaneInfo) bool {
+	for _, pane := range panes {
+		if raw, ok := pane.Raw("pane_in_mode"); ok && strings.TrimSpace(string(raw)) == "1" {
+			return true
+		}
+	}
+
+	return false
 }
 
 func shellQuote(value string) string {

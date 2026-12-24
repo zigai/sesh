@@ -82,7 +82,7 @@ func TestDefinitionsRequireResolvedInputs(t *testing.T) {
 			inputs := linuxInputs(t)
 			testCase.mutate(&inputs)
 
-			if _, err := setup.Definitions(inputs); err == nil {
+			if _, err := inputs.Definitions(); err == nil {
 				t.Fatal("Definitions accepted incomplete inputs")
 			}
 		})
@@ -94,7 +94,7 @@ func TestSystemdDefinitionsRenderOwnedUnits(t *testing.T) {
 
 	inputs := linuxInputs(t)
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -148,12 +148,12 @@ func TestSystemdUnitsForUserTmuxServerDoNotReferenceManagedServer(t *testing.T) 
 	inputs.SocketPath = "/tmp/tmux-1000/default"
 	inputs.WithCoordinator = true
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
 
-	remote, err := setup.RemoteMonitorDefinition(inputs, true)
+	remote, err := inputs.RemoteMonitorDefinition(true)
 	if err != nil {
 		t.Fatalf("RemoteMonitorDefinition failed: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestSystemdUnitsForManagedTmuxServerFollowIt(t *testing.T) {
 	inputs.WithTmuxService = true
 	inputs.WithCoordinator = true
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestSystemdTmuxServiceRunsBoundedFinalSave(t *testing.T) {
 	inputs.RequiresTmuxForeground = true
 	inputs.TmuxForegroundVerified = true
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestSystemdRestoreServiceRunsStartupRestoreAfterTmuxWithoutBlockingIt(t *te
 	inputs.RequiresTmuxForeground = true
 	inputs.TmuxForegroundVerified = true
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestSystemdRestoreServiceRunsStartupRestoreAfterTmuxWithoutBlockingIt(t *te
 func TestSystemdUnitsForUserTmuxServerRenderNoRestoreService(t *testing.T) {
 	t.Parallel()
 
-	definitions, err := setup.Definitions(linuxInputs(t))
+	definitions, err := linuxInputs(t).Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestUnverifiedForegroundSupportBlocksTmuxService(t *testing.T) {
 	inputs.WithTmuxService = true
 	inputs.RequiresTmuxForeground = true
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -436,7 +436,7 @@ func TestSystemdEscapeQuotesUnsafeArguments(t *testing.T) {
 	inputs.SocketPath = "/run/user/1000/space dir/tmux.sock"
 	inputs.HistoryPath = "/home/user/100%/history.json"
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -457,7 +457,7 @@ func TestSystemdEscapeEncodesControlCharacters(t *testing.T) {
 	inputs := linuxInputs(t)
 	inputs.HistoryPath = "/home/user/history\nExecStartPost=/bin/touch /tmp/pwned"
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -489,7 +489,7 @@ func TestSystemdTimerKeepsSubSecondIntervals(t *testing.T) {
 		inputs := linuxInputs(t)
 		inputs.Interval = interval
 
-		definitions, err := setup.Definitions(inputs)
+		definitions, err := inputs.Definitions()
 		if err != nil {
 			t.Fatalf("Definitions(%s) failed: %v", interval, err)
 		}
@@ -515,7 +515,7 @@ func TestLaunchdDefinitionsRenderOwnedAgents(t *testing.T) {
 	inputs.Platform = setup.PlatformDarwin
 	inputs.SocketPath = "/tmp/sesh/tmux.sock"
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -553,12 +553,12 @@ func TestLaunchdAgentActivation(t *testing.T) {
 	inputs.Platform = setup.PlatformDarwin
 	inputs.Interval = 75 * time.Second
 
-	status, err := setup.AgentStatusDefinition(inputs)
+	status, err := inputs.AgentStatusDefinition()
 	if err != nil {
 		t.Fatalf("AgentStatusDefinition failed: %v", err)
 	}
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -672,7 +672,7 @@ func TestRemoteMonitorDefinitionIsGatedOnTheEntryPoint(t *testing.T) {
 
 	inputs := linuxInputs(t)
 
-	blocked, err := setup.RemoteMonitorDefinition(inputs, false)
+	blocked, err := inputs.RemoteMonitorDefinition(false)
 	if err != nil {
 		t.Fatalf("RemoteMonitorDefinition failed: %v", err)
 	}
@@ -688,7 +688,7 @@ func TestRemoteMonitorDefinitionIsGatedOnTheEntryPoint(t *testing.T) {
 		t.Fatalf("remote monitor ExecStart is not the native command:\n%s", blocked.Content)
 	}
 
-	available, err := setup.RemoteMonitorDefinition(inputs, true)
+	available, err := inputs.RemoteMonitorDefinition(true)
 	if err != nil {
 		t.Fatalf("RemoteMonitorDefinition failed: %v", err)
 	}
@@ -704,7 +704,7 @@ func TestUnsupportedPlatformIsReported(t *testing.T) {
 	inputs := linuxInputs(t)
 	inputs.Platform = "windows"
 
-	if _, err := setup.Definitions(inputs); !errors.Is(err, setup.ErrUnsupportedPlatform) {
+	if _, err := inputs.Definitions(); !errors.Is(err, setup.ErrUnsupportedPlatform) {
 		t.Fatalf("Definitions error = %v, want ErrUnsupportedPlatform", err)
 	}
 }
@@ -728,7 +728,7 @@ func TestCoordinatorDefinitionRendersDaemonCoordinator(t *testing.T) {
 
 	inputs := linuxInputs(t)
 
-	definition, err := setup.CoordinatorDefinition(inputs)
+	definition, err := inputs.CoordinatorDefinition()
 	if err != nil {
 		t.Fatalf("CoordinatorDefinition failed: %v", err)
 	}
@@ -768,7 +768,7 @@ func TestCoordinatorDefinitionRendersDaemonCoordinator(t *testing.T) {
 
 	inputs.WithCoordinator = true
 
-	defs, err := setup.Definitions(inputs)
+	defs, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions with coordinator failed: %v", err)
 	}
@@ -784,7 +784,7 @@ func TestCoordinatorDefinitionDarwinPrerequisite(t *testing.T) {
 	inputs := linuxInputs(t)
 	inputs.Platform = setup.PlatformDarwin
 
-	darwinDef, err := setup.CoordinatorDefinition(inputs)
+	darwinDef, err := inputs.CoordinatorDefinition()
 	if err != nil {
 		t.Fatalf("CoordinatorDefinition on Darwin failed: %v", err)
 	}
@@ -815,13 +815,13 @@ func TestSystemdLongRunningServicesTreatAStopAsSuccess(t *testing.T) {
 
 	render := map[string]func() (setup.ServiceDefinition, error){
 		setup.CoordinatorServiceName: func() (setup.ServiceDefinition, error) {
-			return setup.CoordinatorDefinition(inputs)
+			return inputs.CoordinatorDefinition()
 		},
 		setup.RemoteServiceName: func() (setup.ServiceDefinition, error) {
-			return setup.RemoteMonitorDefinition(inputs, true)
+			return inputs.RemoteMonitorDefinition(true)
 		},
 		setup.AgentStatusServiceName: func() (setup.ServiceDefinition, error) {
-			return setup.AgentStatusDefinition(inputs)
+			return inputs.AgentStatusDefinition()
 		},
 	}
 
@@ -869,22 +869,22 @@ func TestDocumentedServicesMatchRenderedDefinitions(t *testing.T) {
 	inputs := linuxInputs(t)
 	inputs.WithCoordinator = true
 
-	defs, err := setup.Definitions(inputs)
+	defs, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
 
-	remoteDef, err := setup.RemoteMonitorDefinition(inputs, true)
+	remoteDef, err := inputs.RemoteMonitorDefinition(true)
 	if err != nil {
 		t.Fatalf("RemoteMonitorDefinition failed: %v", err)
 	}
 
-	agentDef, err := setup.AgentStatusDefinition(inputs)
+	agentDef, err := inputs.AgentStatusDefinition()
 	if err != nil {
 		t.Fatalf("AgentStatusDefinition failed: %v", err)
 	}
 
-	pickerDef, err := setup.PickerDefinition(inputs)
+	pickerDef, err := inputs.PickerDefinition()
 	if err != nil {
 		t.Fatalf("PickerDefinition failed: %v", err)
 	}

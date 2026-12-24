@@ -38,7 +38,7 @@ func TestUserManagerEnvironmentReadsTheManagersAssignments(t *testing.T) {
 
 	claimNamed(t, service, systemdBusName)
 
-	got, err := userManagerEnvironment(t.Context(), connectPrivateBus(t, address))
+	got, err := sessionBus{conn: connectPrivateBus(t, address)}.userManagerEnvironment(t.Context())
 	if err != nil {
 		t.Fatalf("userManagerEnvironment failed: %v", err)
 	}

@@ -117,9 +117,9 @@ func assertStoredCapabilityRecord(
 	}
 	defer func() { _ = dir.Close() }()
 
-	record, err := ReadCapability(dir, bootstrap.Capability.AttachmentID, now)
+	record, err := NewCapabilityStore(dir).Read(bootstrap.Capability.AttachmentID, now)
 	if err != nil {
-		t.Fatalf("ReadCapability() error = %v", err)
+		t.Fatalf("Read() error = %v", err)
 	}
 
 	if record.Grant.Token != bootstrap.Capability.Token || record.Target.SessionID != "$1" {
@@ -303,8 +303,7 @@ func TestRunPeerAttachConsumesAndRevokesCapability(t *testing.T) {
 
 	defer func() { _ = dir.Close() }()
 
-	if _, err := ReadCapability(
-		dir,
+	if _, err := NewCapabilityStore(dir).Read(
 		bootstrap.Capability.AttachmentID,
 		options.Now(),
 	); !errors.Is(
@@ -352,8 +351,7 @@ func TestRunPeerAttachFailureRevokesCapability(t *testing.T) {
 
 	defer func() { _ = dir.Close() }()
 
-	if _, err := ReadCapability(
-		dir,
+	if _, err := NewCapabilityStore(dir).Read(
 		bootstrap.Capability.AttachmentID,
 		options.Now(),
 	); !errors.Is(err, os.ErrNotExist) {

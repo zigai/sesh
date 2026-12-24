@@ -109,7 +109,7 @@ func TestWaitForSecretServiceReturnsWhenNameIsAlreadyOwnedAndUnlocked(t *testing
 	exportSecretCollection(t, keyring, false)
 	claimNamed(t, keyring, SecretServiceBusName)
 
-	state, err := waitForSecretService(t.Context(), connectPrivateBus(t, address))
+	state, err := sessionBus{conn: connectPrivateBus(t, address)}.waitForSecretService(t.Context())
 	if err != nil || state != SecretServiceOwned {
 		t.Fatalf("waitForSecretService = %q, %v; want %q", state, err, SecretServiceOwned)
 	}
@@ -139,7 +139,7 @@ func TestWaitForSecretServiceWaitsForUnlockBeforeReturning(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	state, err := waitForSecretService(ctx, client)
+	state, err := sessionBus{conn: client}.waitForSecretService(ctx)
 	if err != nil || state != SecretServiceOwned {
 		t.Fatalf("waitForSecretService = %q, %v; want %q", state, err, SecretServiceOwned)
 	}
@@ -165,7 +165,7 @@ func TestWaitForSecretServiceReturnsWhenNameIsClaimedAndUnlockedLater(t *testing
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	state, err := waitForSecretService(ctx, client)
+	state, err := sessionBus{conn: client}.waitForSecretService(ctx)
 	if err != nil || state != SecretServiceOwned {
 		t.Fatalf("waitForSecretService = %q, %v; want %q", state, err, SecretServiceOwned)
 	}
@@ -180,7 +180,7 @@ func TestWaitForSecretServiceTimesOutWhileCollectionStaysLocked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 
-	state, err := waitForSecretService(ctx, connectPrivateBus(t, address))
+	state, err := sessionBus{conn: connectPrivateBus(t, address)}.waitForSecretService(ctx)
 	if err != nil || state != SecretServiceTimedOut {
 		t.Fatalf("waitForSecretService = %q, %v; want %q", state, err, SecretServiceTimedOut)
 	}
@@ -213,12 +213,12 @@ func TestWaitForSecretServiceWaitsForLoginDisplayVariable(t *testing.T) {
 
 	client := connectPrivateBus(t, address)
 
-	state, err := waitForSecretService(ctx, client)
+	state, err := sessionBus{conn: client}.waitForSecretService(ctx)
 	if err != nil || state != SecretServiceOwned {
 		t.Fatalf("waitForSecretService = %q, %v; want %q", state, err, SecretServiceOwned)
 	}
 
-	env, err := userManagerEnvironment(ctx, client)
+	env, err := sessionBus{conn: client}.userManagerEnvironment(ctx)
 	if err != nil || env["WAYLAND_DISPLAY"] != "wayland-0" {
 		t.Fatalf(
 			"userManagerEnvironment after wait = %+v, %v; want WAYLAND_DISPLAY=wayland-0",
@@ -234,7 +234,7 @@ func TestWaitForSecretServiceTimesOutWhenNameNeverAppears(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 
-	state, err := waitForSecretService(ctx, connectPrivateBus(t, address))
+	state, err := sessionBus{conn: connectPrivateBus(t, address)}.waitForSecretService(ctx)
 	if err != nil || state != SecretServiceTimedOut {
 		t.Fatalf("waitForSecretService = %q, %v; want %q", state, err, SecretServiceTimedOut)
 	}
@@ -247,7 +247,7 @@ func TestWaitForSecretServiceReportsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(100*time.Millisecond, cancel)
 
-	_, err := waitForSecretService(ctx, client)
+	_, err := sessionBus{conn: client}.waitForSecretService(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("waitForSecretService error = %v, want context.Canceled", err)
 	}
@@ -438,7 +438,10 @@ func TestClassifyDesktopLoginDistinguishesGraphicalLingeringAndHeadless(t *testi
 				claimNamed(t, service, systemdBusName)
 			}
 
-			got, err := classifyDesktopLogin(t.Context(), connectPrivateBus(t, address), uid)
+			got, err := systemBus{conn: connectPrivateBus(t, address)}.classifyDesktopLogin(
+				t.Context(),
+				uid,
+			)
 			if err != nil || got != tc.want {
 				t.Fatalf("classifyDesktopLogin = %v, %v; want %v", got, err, tc.want)
 			}
@@ -485,11 +488,15 @@ func TestWatchUserLoginsFiresOnlyForTargetUsersInteractiveSessions(t *testing.T)
 	watchDone := make(chan error, 1)
 
 	go func() {
-		watchDone <- watchUserLogins(ctx, connectPrivateBus(t, address), uid, func(context.Context) {
-			logins.Add(1)
+		watchDone <- systemBus{conn: connectPrivateBus(t, address)}.watchUserLogins(
+			ctx,
+			uid,
+			func(context.Context) {
+				logins.Add(1)
 
-			loggedIn <- struct{}{}
-		})
+				loggedIn <- struct{}{}
+			},
+		)
 	}()
 
 	time.Sleep(100 * time.Millisecond)

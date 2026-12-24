@@ -544,22 +544,22 @@ func runSetupServicesWithManager(cmd *cobra.Command, manager setup.ServiceManage
 		}
 	}
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		return clibase.NewExitError(clibase.ExitCodeUsage, err)
 	}
 
-	remoteDefinition, err := setup.RemoteMonitorDefinition(inputs, remoteMonitorAvailable(cmd))
+	remoteDefinition, err := inputs.RemoteMonitorDefinition(remoteMonitorAvailable(cmd))
 	if err != nil {
 		return clibase.NewExitError(clibase.ExitCodeUsage, err)
 	}
 
-	agentStatusDefinition, err := setup.AgentStatusDefinition(inputs)
+	agentStatusDefinition, err := inputs.AgentStatusDefinition()
 	if err != nil {
 		return clibase.NewExitError(clibase.ExitCodeUsage, err)
 	}
 
-	pickerDefinition, err := setup.PickerDefinition(inputs)
+	pickerDefinition, err := inputs.PickerDefinition()
 	if err != nil {
 		return clibase.NewExitError(clibase.ExitCodeUsage, err)
 	}

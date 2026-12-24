@@ -115,11 +115,11 @@ func runAutosaveStatus(cmd *cobra.Command, _ []string) error {
 	ctx := clibase.CommandContext(cmd)
 
 	outcome := newOutcome(decisionStatus(env.decision), env.decision.Reason)
-	outcome.history = historyState(env)
-	outcome.repository = repositoryState(ctx, env)
+	outcome.history = env.historyState()
+	outcome.repository = env.repositoryState(ctx)
 	outcome.daemonState, outcome.daemonStatus = DaemonRuntimeState(ctx, env.workspace.Socket)
 
-	outcome.finalSave, outcome.finalSaveAt = finalSaveState(ctx, env)
+	outcome.finalSave, outcome.finalSaveAt = env.finalSaveState(ctx)
 	if outcome.finalSaveAt > 0 {
 		outcome.finalSaveAge = time.Since(time.Unix(outcome.finalSaveAt, 0))
 	}
@@ -152,20 +152,20 @@ func logStateUnavailable(ctx context.Context, state string, err error) {
 		Msg("automatic snapshot state could not be read")
 }
 
-func historyState(env Env) string {
-	if !env.historyKnown {
+func (e Env) historyState() string {
+	if !e.historyKnown {
 		return historyUnavailable
 	}
 
-	if env.decision.Reason == automation.ReasonNeverRun {
+	if e.decision.Reason == automation.ReasonNeverRun {
 		return historyNeverRun
 	}
 
 	return historyRecorded
 }
 
-func repositoryState(ctx context.Context, env Env) string {
-	repository, err := env.workspace.OpenExistingRepository(ctx)
+func (e Env) repositoryState(ctx context.Context) string {
+	repository, err := e.workspace.OpenExistingRepository(ctx)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return repositoryMissing
@@ -196,8 +196,8 @@ func repositoryState(ctx context.Context, env Env) string {
 	}
 }
 
-func finalSaveState(ctx context.Context, env Env) (string, int64) {
-	status, err := automation.ReadFinalSaveStatus(env.workspace.FinalSaveStatus)
+func (e Env) finalSaveState(ctx context.Context) (string, int64) {
+	status, err := automation.ReadFinalSaveStatus(e.workspace.FinalSaveStatus)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			logStateUnavailable(ctx, "final_save_state", err)

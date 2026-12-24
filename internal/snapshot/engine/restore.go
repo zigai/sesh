@@ -244,7 +244,19 @@ func Restore(
 		return result, restoreFailure(ctx, "lease", err)
 	}
 
-	return executeRestore(ctx, repository, server, lease, cfg)
+	run := &restoreRun{
+		repository: repository,
+		server:     server,
+		lease:      lease,
+		cfg:        cfg,
+		daemon:     restoreDaemonIdentity{},
+		generation: "",
+		plan:       restore.Plan{},
+		ledger:     nil,
+		operation:  "",
+	}
+
+	return run.execute(ctx)
 }
 
 func ReconcileRestore(
@@ -402,15 +414,21 @@ func buildRestoreActions(specs []restore.ActionSpec) []store.Action {
 	return actions
 }
 
-func executeRestore(
-	ctx context.Context,
-	repository *store.Repository,
-	server *gotmux.Server,
-	lease *tmuxserver.Lease,
-	cfg RestoreConfig,
-) (RestoreResult, error) {
+type restoreRun struct {
+	repository *store.Repository
+	server     *gotmux.Server
+	lease      *tmuxserver.Lease
+	cfg        RestoreConfig
+	daemon     restoreDaemonIdentity
+	generation string
+	plan       restore.Plan
+	ledger     *actionLedger
+	operation  string
+}
+
+func (r *restoreRun) execute(ctx context.Context) (RestoreResult, error) {
 	result := RestoreResult{
-		OperationID:         cfg.OperationID,
+		OperationID:         r.cfg.OperationID,
 		Generation:          "",
 		Status:              RestoreStatusFailed,
 		Reason:              "execution_failed",
@@ -423,10 +441,10 @@ func executeRestore(
 		Mismatches:          nil,
 	}
 
-	plan, override, generation, skipped, err := prepareRestorePlan(ctx, repository, server, cfg)
-	result.Generation = generation
+	override, skipped, err := r.preparePlan(ctx)
+	result.Generation = r.generation
 	result.SessionsSkipped = skipped
-	ctx = zerolog.Ctx(ctx).With().Str("generation", generation).Logger().WithContext(ctx)
+	ctx = zerolog.Ctx(ctx).With().Str("generation", r.generation).Logger().WithContext(ctx)
 
 	if err != nil {
 		result.Reason = planFailureReason(result.Reason, err)
@@ -439,46 +457,27 @@ func executeRestore(
 				WithContext(ctx)
 		}
 
-		return result, closeWith(ctx, lease, "plan", err)
+		return result, r.closeWith(ctx, "plan", err)
 	}
 
-	daemon, op, ledger, admissionPhase, err := establishRestoreIntent(
-		ctx,
-		repository,
-		server,
-		cfg,
-		generation,
-		plan,
-		override,
-	)
-	if op.ID != "" {
-		result.OperationID = op.ID
-		ctx = zerolog.Ctx(ctx).With().Str("restore_id", op.ID).Logger().WithContext(ctx)
+	admissionPhase, err := r.establishIntent(ctx, override)
+	if r.operation != "" {
+		result.OperationID = r.operation
+		ctx = zerolog.Ctx(ctx).With().Str("restore_id", r.operation).Logger().WithContext(ctx)
 	}
 
 	if err != nil {
-		return result, closeWith(ctx, lease, admissionPhase, err)
+		return result, r.closeWith(ctx, admissionPhase, err)
 	}
 
-	if inspected, done, inspectErr := reinspectVerifiedRestore(
-		ctx,
-		repository,
-		server,
-		lease,
-		daemon,
-		op.ID,
-		cfg,
-		plan,
-		ledger,
-		&result,
-	); done {
+	if inspected, done, inspectErr := r.reinspectVerified(ctx, &result); done {
 		return inspected, inspectErr
 	}
 
-	report, err := executeRestorePlan(ctx, server, daemon, cfg, plan, ledger)
+	report, err := r.executePlan(ctx)
 	// Verification compares the saved window sizes, so the windows stay pinned until it ends. A
 	// failed restore releases them too, or they would stay at the saved size.
-	defer releaseWindowSizes(ctx, server, report.WindowsCreated)
+	defer r.releaseWindowSizes(ctx, report.WindowsCreated)
 
 	result.SessionsRestored = report.SessionsCreated
 	result.Panes = slices.Clone(report.Panes)
@@ -489,15 +488,15 @@ func executeRestore(
 			result.Reason = "effect_outcome_uncertain"
 		}
 
-		result.MissingRequirements = mergeRequirements(plan.MissingRequirements, report.Missing)
+		result.MissingRequirements = mergeRequirements(r.plan.MissingRequirements, report.Missing)
 
-		return result, closeWith(ctx, lease, "execute", err)
+		return result, r.closeWith(ctx, "execute", err)
 	}
 
-	result.MissingRequirements = mergeRequirements(plan.MissingRequirements, report.Missing)
+	result.MissingRequirements = mergeRequirements(r.plan.MissingRequirements, report.Missing)
 
-	verification, scopedMissing, err := applyAndVerify(
-		ctx, server, daemon, plan, report.Receipts, ledger, len(report.Dispatched) > 0,
+	verification, scopedMissing, err := r.applyAndVerify(
+		ctx, report.Receipts, len(report.Dispatched) > 0,
 	)
 
 	result.MissingRequirements = mergeRequirements(result.MissingRequirements, scopedMissing)
@@ -509,104 +508,83 @@ func executeRestore(
 			result.Reason = "effect_outcome_uncertain"
 		}
 
-		return result, closeWith(ctx, lease, "import", err)
+		return result, r.closeWith(ctx, "import", err)
 	}
 
 	if !verification.Verified {
 		result.Mismatches = verification.Mismatches
 
-		return result, closeWith(
+		return result, r.closeWith(
 			ctx,
-			lease,
 			"verify",
-			settleFailedVerification(ctx, repository, op.ID, verification),
+			r.settleFailedVerification(ctx, verification),
 		)
 	}
 
-	if err := markVerified(ctx, ledger, plan, verification); err != nil {
-		return result, closeWith(ctx, lease, "finalize", err)
+	if err := markVerified(ctx, r.ledger, r.plan, verification); err != nil {
+		return result, r.closeWith(ctx, "finalize", err)
 	}
 
-	return finishRestore(ctx, repository, lease, op.ID, &result)
+	return r.finish(ctx, &result)
 }
 
-func establishRestoreIntent(
+func (r *restoreRun) establishIntent(
 	ctx context.Context,
-	repository *store.Repository,
-	server *gotmux.Server,
-	cfg RestoreConfig,
-	generation string,
-	plan restore.Plan,
 	override launchOverride,
-) (restoreDaemonIdentity, store.Operation, *actionLedger, string, error) {
-	daemon, err := observeRestoreDaemonIdentity(ctx, server)
+) (string, error) {
+	daemon, err := observeRestoreDaemonIdentity(ctx, r.server)
 	if err != nil {
-		return restoreDaemonIdentity{}, store.Operation{}, nil, "identity", err
+		return "identity", err
 	}
 
-	op, ledger, err := admitRestore(
-		ctx,
-		repository,
-		server,
-		daemon,
-		cfg,
-		generation,
-		plan,
-		override.digest,
-	)
-	if err != nil {
-		return daemon, op, nil, "pin", err
+	r.daemon = daemon
+
+	if err := r.admit(ctx, override.digest); err != nil {
+		return "pin", err
 	}
 
-	if err := requireRestoreDaemonIdentity(ctx, server, daemon, false); err != nil {
-		return daemon, op, ledger, "admission", err
+	if err := r.requireDaemonIdentity(ctx, false); err != nil {
+		return "admission", err
 	}
 
-	if cfg.Launches != nil && len(plan.SourceGraph.Panes) > 0 {
-		panes := make([]string, len(plan.SourceGraph.Panes))
-		for index, pane := range plan.SourceGraph.Panes {
+	if r.cfg.Launches != nil && len(r.plan.SourceGraph.Panes) > 0 {
+		panes := make([]string, len(r.plan.SourceGraph.Panes))
+		for index, pane := range r.plan.SourceGraph.Panes {
 			panes[index] = pane.ID
 		}
 
 		slices.Sort(panes)
 
-		if err := cfg.Launches.Commit(ctx, panes); err != nil {
-			return daemon, op, ledger, "admission", fmt.Errorf("commit launch overrides: %w", err)
+		if err := r.cfg.Launches.Commit(ctx, panes); err != nil {
+			return "admission", fmt.Errorf("commit launch overrides: %w", err)
 		}
 	}
 
-	return daemon, op, ledger, "", nil
+	return "", nil
 }
 
-func executeRestorePlan(
-	ctx context.Context,
-	server *gotmux.Server,
-	daemon restoreDaemonIdentity,
-	cfg RestoreConfig,
-	plan restore.Plan,
-	ledger *actionLedger,
-) (restore.ExecutionReport, error) {
-	if err := requireRestoreDaemonIdentity(ctx, server, daemon, false); err != nil {
+func (r *restoreRun) executePlan(ctx context.Context) (restore.ExecutionReport, error) {
+	if err := r.requireDaemonIdentity(ctx, false); err != nil {
 		return restore.ExecutionReport{}, err
 	}
 
-	dispatchCandidates := restoreDispatchCandidates(plan, ledger)
+	dispatchCandidates := restoreDispatchCandidates(r.plan, r.ledger)
 
-	executor := restore.NewExecutor(server, readManifest(plan), restore.ExecuteConfig{
-		LaunchProcesses:   cfg.LaunchProcesses,
-		MissingWorkingDir: cfg.MissingWorkingDir,
+	executor := restore.NewExecutor(r.server, readManifest(r.plan), restore.ExecuteConfig{
+		LaunchProcesses:   r.cfg.LaunchProcesses,
+		MissingWorkingDir: r.cfg.MissingWorkingDir,
 	})
 
-	report, err := executor.Execute(ctx, plan, &stepJournal{ledger: ledger})
+	report, err := executor.Execute(ctx, r.plan, &stepJournal{ledger: r.ledger})
 	if err != nil {
 		executeErr := fmt.Errorf("execute restore plan: %w", err)
 		effectsPossible := executionMayHaveDispatched(report, dispatchCandidates) ||
 			isUncertain(err)
 
-		return report, postRestoreDaemonIdentity(ctx, server, daemon, executeErr, effectsPossible)
+		return report, r.postDaemonIdentity(ctx, executeErr, effectsPossible)
 	}
 
-	if err := requireRestoreDaemonIdentity(ctx, server, daemon, true); err != nil {
+	if err := r.requireDaemonIdentity(ctx, true); err != nil {
 		return report, err
 	}
 
@@ -640,42 +618,26 @@ func executionMayHaveDispatched(report restore.ExecutionReport, candidates map[s
 	return false
 }
 
-func reinspectVerifiedRestore(
+func (r *restoreRun) reinspectVerified(
 	ctx context.Context,
-	repository *store.Repository,
-	server *gotmux.Server,
-	lease *tmuxserver.Lease,
-	daemon restoreDaemonIdentity,
-	operation string,
-	cfg RestoreConfig,
-	plan restore.Plan,
-	ledger *actionLedger,
 	result *RestoreResult,
 ) (RestoreResult, bool, error) {
-	receipts, verified, err := verifiedOperationReceipts(plan, ledger)
+	receipts, verified, err := verifiedOperationReceipts(r.plan, r.ledger)
 	if err != nil {
-		return *result, true, closeWith(ctx, lease, "reinspect", err)
+		return *result, true, r.closeWith(ctx, "reinspect", err)
 	}
 
 	if !verified {
 		return *result, false, nil
 	}
 
-	result.SessionsRestored = restoredSessionReceipts(plan, receipts)
+	result.SessionsRestored = restoredSessionReceipts(r.plan, receipts)
 	result.MissingRequirements = mergeRequirements(
-		plan.MissingRequirements,
-		restore.ScopedStateRequirements(plan),
+		r.plan.MissingRequirements,
+		restore.ScopedStateRequirements(r.plan),
 	)
 
-	verification, scopedMissing, err := applyAndVerify(
-		ctx,
-		server,
-		daemon,
-		plan,
-		receipts,
-		ledger,
-		false,
-	)
+	verification, scopedMissing, err := r.applyAndVerify(ctx, receipts, false)
 
 	result.MissingRequirements = mergeRequirements(result.MissingRequirements, scopedMissing)
 
@@ -685,27 +647,26 @@ func reinspectVerifiedRestore(
 			result.Reason = "effect_outcome_uncertain"
 		}
 
-		return *result, true, closeWith(ctx, lease, "reinspect", err)
+		return *result, true, r.closeWith(ctx, "reinspect", err)
 	}
 
 	if !verification.Verified {
 		result.Mismatches = verification.Mismatches
 
-		return *result, true, closeWith(
+		return *result, true, r.closeWith(
 			ctx,
-			lease,
 			"reinspect",
-			settleFailedVerification(ctx, repository, operation, verification),
+			r.settleFailedVerification(ctx, verification),
 		)
 	}
 
 	result.Panes = restore.PanesFromVerifiedRuntime(
-		plan,
+		r.plan,
 		verification.RuntimePanes,
-		cfg.LaunchProcesses,
+		r.cfg.LaunchProcesses,
 	)
 
-	finished, err := finishRestore(ctx, repository, lease, operation, result)
+	finished, err := r.finish(ctx, result)
 
 	return finished, true, err
 }
@@ -760,34 +721,36 @@ func restoredSessionReceipts(plan restore.Plan, receipts map[string]string) []st
 	return ids
 }
 
-func prepareRestorePlan(
-	ctx context.Context,
-	repository *store.Repository,
-	server *gotmux.Server,
-	cfg RestoreConfig,
-) (restore.Plan, launchOverride, string, []SkippedSession, error) {
+func (r *restoreRun) preparePlan(ctx context.Context) (launchOverride, []SkippedSession, error) {
 	none := launchOverride{digest: ""}
 
-	genID, manifest, err := readGeneration(ctx, repository, cfg.Generation)
+	genID, manifest, err := readGeneration(ctx, r.repository, r.cfg.Generation)
+	r.generation = genID
+
 	if err != nil {
-		return restore.Plan{}, none, genID, nil, err
+		return none, nil, err
 	}
 
 	if err := manifest.Validate(); err != nil {
-		return restore.Plan{}, none, genID, nil, fmt.Errorf("validate manifest: %w", err)
+		return none, nil, fmt.Errorf("validate manifest: %w", err)
 	}
 
-	manifest, override, err := overrideLaunches(ctx, cfg.Launches, manifest)
+	manifest, override, err := overrideLaunches(ctx, r.cfg.Launches, manifest)
 	if err != nil {
-		return restore.Plan{}, none, genID, nil, err
+		return none, nil, err
 	}
 
-	manifest, unsupportedOptions, err := adaptToTarget(ctx, server, manifest, cfg.LoginEnvironment)
+	manifest, unsupportedOptions, err := adaptToTarget(
+		ctx,
+		r.server,
+		manifest,
+		r.cfg.LoginEnvironment,
+	)
 	if err != nil {
-		return restore.Plan{}, none, genID, nil, err
+		return none, nil, err
 	}
 
-	selected := cfg.Sessions
+	selected := r.cfg.Sessions
 	if len(selected) == 0 {
 		selected = make([]string, 0, len(manifest.Sessions))
 		for _, session := range manifest.Sessions {
@@ -795,9 +758,9 @@ func prepareRestorePlan(
 		}
 	}
 
-	resumed, err := restoreOperationExists(ctx, repository, cfg.OperationID)
+	resumed, err := restoreOperationExists(ctx, r.repository, r.cfg.OperationID)
 	if err != nil {
-		return restore.Plan{}, none, genID, nil, err
+		return none, nil, err
 	}
 
 	var (
@@ -810,28 +773,29 @@ func prepareRestorePlan(
 		// tells them apart from collisions.
 		plan, err = restore.BuildPlan(manifest, selected)
 		if err != nil {
-			return restore.Plan{}, none, genID, nil, fmt.Errorf("build restore plan: %w", err)
+			return none, nil, fmt.Errorf("build restore plan: %w", err)
 		}
 	} else {
 		plan, skipped, err = planAroundCollisions(
 			ctx,
-			server,
+			r.server,
 			manifest,
 			selected,
-			effectiveCollisionPolicy(cfg),
+			effectiveCollisionPolicy(r.cfg),
 		)
 		if err != nil {
-			return restore.Plan{}, none, genID, skipped, err
+			return none, skipped, err
 		}
 	}
 
 	if _, err := restore.PlanActions(plan); err != nil {
-		return restore.Plan{}, none, genID, nil, fmt.Errorf("build restore actions: %w", err)
+		return none, nil, fmt.Errorf("build restore actions: %w", err)
 	}
 
 	plan.UnsupportedOptions = unsupportedOptions
+	r.plan = plan
 
-	return plan, override, genID, skipped, nil
+	return override, skipped, nil
 }
 
 func adaptToTarget(
@@ -859,115 +823,103 @@ func readManifest(plan restore.Plan) model.Manifest {
 	return plan.SourceGraph
 }
 
-func admitRestore(
-	ctx context.Context,
-	repository *store.Repository,
-	server *gotmux.Server,
-	daemon restoreDaemonIdentity,
-	cfg RestoreConfig,
-	generation string,
-	plan restore.Plan,
-	launches string,
-) (store.Operation, *actionLedger, error) {
-	target, err := restoreTarget(server.Endpoint().SocketPath, daemon, cfg, launches)
+func (r *restoreRun) admit(ctx context.Context, launches string) error {
+	target, err := restoreTarget(r.server.Endpoint().SocketPath, r.daemon, r.cfg, launches)
 	if err != nil {
-		return store.Operation{}, nil, err
+		return err
 	}
 
-	specs, err := restore.PlanActions(plan)
+	specs, err := restore.PlanActions(r.plan)
 	if err != nil {
-		return store.Operation{}, nil, fmt.Errorf("build restore actions: %w", err)
+		return fmt.Errorf("build restore actions: %w", err)
 	}
 
-	operationID := cfg.OperationID
+	operationID := r.cfg.OperationID
 	if operationID == "" {
 		operationID = store.NewOperationID()
 	}
 
-	op, err := repository.RegisterOperation(
+	op, err := r.repository.RegisterOperation(
 		ctx,
 		operationID,
-		generation,
+		r.generation,
 		target,
 		buildRestoreActions(specs),
 	)
-	if err != nil {
-		return op, nil, fmt.Errorf("register restore operation: %w", err)
+	if op.ID != "" {
+		r.operation = op.ID
 	}
 
-	ledger, err := loadActionLedger(ctx, repository, op.ID)
 	if err != nil {
-		return op, nil, fmt.Errorf("load restore ledger: %w", err)
+		return fmt.Errorf("register restore operation: %w", err)
 	}
 
-	return op, ledger, nil
+	ledger, err := loadActionLedger(ctx, r.repository, op.ID)
+	if err != nil {
+		return fmt.Errorf("load restore ledger: %w", err)
+	}
+
+	r.ledger = ledger
+
+	return nil
 }
 
-func applyAndVerify(
+func (r *restoreRun) applyAndVerify(
 	ctx context.Context,
-	server *gotmux.Server,
-	daemon restoreDaemonIdentity,
-	plan restore.Plan,
 	receipts map[string]string,
-	ledger *actionLedger,
 	priorEffects bool,
 ) (restore.VerificationReport, []restore.MissingRequirement, error) {
-	if err := requireRestoreDaemonIdentity(ctx, server, daemon, priorEffects); err != nil {
+	if err := r.requireDaemonIdentity(ctx, priorEffects); err != nil {
 		return restore.VerificationReport{}, nil, err
 	}
 
-	missing, importDispatched, err := runScopedImport(ctx, server, plan, receipts, ledger)
+	missing, importDispatched, err := runScopedImport(ctx, r.server, r.plan, receipts, r.ledger)
 	if err != nil {
 		return restore.VerificationReport{}, missing,
-			postRestoreDaemonIdentity(ctx, server, daemon, err, priorEffects || importDispatched)
+			r.postDaemonIdentity(ctx, err, priorEffects || importDispatched)
 	}
 
 	effectsPossible := priorEffects || importDispatched
-	if err := requireRestoreDaemonIdentity(ctx, server, daemon, effectsPossible); err != nil {
+	if err := r.requireDaemonIdentity(ctx, effectsPossible); err != nil {
 		return restore.VerificationReport{}, missing, err
 	}
 
-	verification, err := restore.Verify(ctx, server, plan, receipts, agentStyleOwnership())
+	verification, err := restore.Verify(ctx, r.server, r.plan, receipts, agentStyleOwnership())
 	if err != nil {
 		verifyErr := fmt.Errorf("verify restored target: %w", err)
 
 		return restore.VerificationReport{}, missing,
-			postRestoreDaemonIdentity(ctx, server, daemon, verifyErr, effectsPossible)
+			r.postDaemonIdentity(ctx, verifyErr, effectsPossible)
 	}
 
-	if err := requireRestoreDaemonIdentity(ctx, server, daemon, effectsPossible); err != nil {
+	if err := r.requireDaemonIdentity(ctx, effectsPossible); err != nil {
 		return restore.VerificationReport{}, missing, err
 	}
 
 	return verification, missing, nil
 }
 
-func settleFailedVerification(
+func (r *restoreRun) settleFailedVerification(
 	ctx context.Context,
-	repository *store.Repository,
-	operation string,
 	verification restore.VerificationReport,
 ) error {
 	// Every effect is confirmed, so resuming could only repeat the comparison, and an active
 	// operation would hold its source pinned until tmux exits.
 	return errors.Join(
 		&verificationError{report: verification},
-		repository.Finish(ctx, operation, true),
+		r.repository.Finish(ctx, r.operation, true),
 	)
 }
 
-func finishRestore(
+func (r *restoreRun) finish(
 	ctx context.Context,
-	repository *store.Repository,
-	lease *tmuxserver.Lease,
-	operation string,
 	result *RestoreResult,
 ) (RestoreResult, error) {
 	result.Verified = true
 
 	if len(result.MissingRequirements) > 0 {
-		finishErr := repository.Finish(ctx, operation, false)
-		if err := errors.Join(finishErr, lease.Close()); err != nil {
+		finishErr := r.repository.Finish(ctx, r.operation, false)
+		if err := errors.Join(finishErr, r.lease.Close()); err != nil {
 			result.Reason = "finalize_failed"
 
 			return *result, restoreFailure(ctx, "finalize", err)
@@ -981,8 +933,8 @@ func finishRestore(
 		return *result, nil
 	}
 
-	finishErr := repository.Finish(ctx, operation, false)
-	if err := errors.Join(finishErr, lease.Close()); err != nil {
+	finishErr := r.repository.Finish(ctx, r.operation, false)
+	if err := errors.Join(finishErr, r.lease.Close()); err != nil {
 		result.Reason = "finalize_failed"
 
 		return *result, restoreFailure(ctx, "finalize", err)
@@ -1066,14 +1018,12 @@ func restoreTargetInstance(endpoint string, server gotmux.ServerIdentity) string
 	)
 }
 
-func requireRestoreDaemonIdentity(
+func (r *restoreRun) requireDaemonIdentity(
 	ctx context.Context,
-	server *gotmux.Server,
-	expected restoreDaemonIdentity,
 	effectsPossible bool,
 ) error {
-	observed, err := observeRestoreDaemonIdentity(ctx, server)
-	if err == nil && !expected.Equal(observed) {
+	observed, err := observeRestoreDaemonIdentity(ctx, r.server)
+	if err == nil && !r.daemon.Equal(observed) {
 		err = tmuxserver.ErrDaemonIdentityChanged
 	}
 
@@ -1088,17 +1038,15 @@ func requireRestoreDaemonIdentity(
 	return err
 }
 
-func postRestoreDaemonIdentity(
+func (r *restoreRun) postDaemonIdentity(
 	ctx context.Context,
-	server *gotmux.Server,
-	expected restoreDaemonIdentity,
 	phaseErr error,
 	effectsPossible bool,
 ) error {
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalCleanupTimeout)
 	defer cancel()
 
-	identityErr := requireRestoreDaemonIdentity(checkCtx, server, expected, false)
+	identityErr := r.requireDaemonIdentity(checkCtx, false)
 
 	return joinPhaseIdentityFailure(phaseErr, identityErr, effectsPossible)
 }
@@ -1111,11 +1059,11 @@ func joinPhaseIdentityFailure(phaseErr error, identityErr error, effectsPossible
 	return errors.Join(phaseErr, identityErr)
 }
 
-func releaseWindowSizes(ctx context.Context, server *gotmux.Server, windowIDs []string) {
+func (r *restoreRun) releaseWindowSizes(ctx context.Context, windowIDs []string) {
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalCleanupTimeout)
 	defer cancel()
 
-	if err := restore.ReleaseWindowSizes(releaseCtx, server, windowIDs); err != nil {
+	if err := restore.ReleaseWindowSizes(releaseCtx, r.server, windowIDs); err != nil {
 		zerolog.Ctx(ctx).Warn().
 			Str("component", "snapshot").
 			Str("operation", "restore").
@@ -1125,8 +1073,8 @@ func releaseWindowSizes(ctx context.Context, server *gotmux.Server, windowIDs []
 	}
 }
 
-func closeWith(ctx context.Context, lease *tmuxserver.Lease, phase string, err error) error {
-	return restoreFailure(ctx, phase, errors.Join(err, lease.Close()))
+func (r *restoreRun) closeWith(ctx context.Context, phase string, err error) error {
+	return restoreFailure(ctx, phase, errors.Join(err, r.lease.Close()))
 }
 
 func isUncertain(err error) bool {

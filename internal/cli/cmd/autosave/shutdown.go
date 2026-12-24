@@ -20,8 +20,8 @@ func previousShutdownUnsaved(lastSavedUnix int64, finalSaveUnix int64, bootUnix 
 	return lastSavedUnix > 0 && lastSavedUnix < bootUnix && finalSaveUnix < lastSavedUnix
 }
 
-func reportUnsavedShutdownSinceBoot(ctx context.Context, env Env) {
-	if env.workspace.History == "" || env.lastSavedUnix <= 0 {
+func (e Env) reportUnsavedShutdownSinceBoot(ctx context.Context) {
+	if e.workspace.History == "" || e.lastSavedUnix <= 0 {
 		return
 	}
 
@@ -34,9 +34,9 @@ func reportUnsavedShutdownSinceBoot(ctx context.Context, env Env) {
 
 	reportUnsavedShutdown(
 		ctx,
-		env.workspace.FinalSaveStatus,
-		automation.UnsavedShutdownMarkerPath(env.workspace.History),
-		env.lastSavedUnix,
+		e.workspace.FinalSaveStatus,
+		automation.UnsavedShutdownMarkerPath(e.workspace.History),
+		e.lastSavedUnix,
 		bootUnix,
 	)
 }

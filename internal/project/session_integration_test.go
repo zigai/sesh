@@ -18,7 +18,7 @@ func TestOpenCreatesATaggedSessionWithAMainWindowInTheRoot(t *testing.T) {
 	p := gitProjectAt(t, filepath.Join(realTempDir(t), "shop"))
 	before := len(sessions(t, server))
 
-	opened, err := project.Open(t.Context(), server, p, false)
+	opened, err := project.NewSessions(server).Open(t.Context(), p, false)
 	if err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
@@ -29,7 +29,7 @@ func TestOpenCreatesATaggedSessionWithAMainWindowInTheRoot(t *testing.T) {
 
 	assertProjectSession(t, server, opened.Session.ID, p.Root)
 
-	again, err := project.Open(t.Context(), server, p, false)
+	again, err := project.NewSessions(server).Open(t.Context(), p, false)
 	if err != nil {
 		t.Fatalf("second Open() error = %v", err)
 	}
@@ -47,9 +47,8 @@ func TestOpenLeavesASessionWithTheProjectNameAloneUnlessAdopting(t *testing.T) {
 	existing := newPlainSession(t, server, "shop", base)
 	before := len(sessions(t, server))
 
-	if _, err := project.Open(
+	if _, err := project.NewSessions(server).Open(
 		t.Context(),
-		server,
 		p,
 		false,
 	); !errors.Is(
@@ -59,9 +58,8 @@ func TestOpenLeavesASessionWithTheProjectNameAloneUnlessAdopting(t *testing.T) {
 		t.Fatalf("Open() error = %v, want ErrNameTaken", err)
 	}
 
-	if root, err := project.RootOfSession(
+	if root, err := project.NewSessions(server).RootOfSession(
 		t.Context(),
-		server,
 		existing.ID(),
 	); err != nil ||
 		root != "" {
@@ -76,7 +74,7 @@ func TestOpenLeavesASessionWithTheProjectNameAloneUnlessAdopting(t *testing.T) {
 		)
 	}
 
-	opened, err := project.Open(t.Context(), server, p, true)
+	opened, err := project.NewSessions(server).Open(t.Context(), p, true)
 	if err != nil {
 		t.Fatalf("adopting Open() error = %v", err)
 	}
@@ -98,12 +96,12 @@ func TestOpenSeparatesProjectsThatShareAName(t *testing.T) {
 	first := gitProjectAt(t, filepath.Join(base, "work", "api.v2"))
 	second := gitProjectAt(t, filepath.Join(base, "personal", "api.v2"))
 
-	openedFirst, err := project.Open(t.Context(), server, first, false)
+	openedFirst, err := project.NewSessions(server).Open(t.Context(), first, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	openedSecond, err := project.Open(t.Context(), server, second, false)
+	openedSecond, err := project.NewSessions(server).Open(t.Context(), second, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +120,8 @@ func TestOpenSeparatesProjectsThatShareAName(t *testing.T) {
 func assertProjectSession(t *testing.T, server *gotmux.Server, id gotmux.SessionID, root string) {
 	t.Helper()
 
-	if tagged, err := project.RootOfSession(t.Context(), server, id); err != nil || tagged != root {
+	if tagged, err := project.NewSessions(server).RootOfSession(t.Context(), id); err != nil ||
+		tagged != root {
 		t.Fatalf("session is tagged with %q (err %v), want %q", tagged, err, root)
 	}
 
@@ -190,7 +189,7 @@ func newPlainSession(t *testing.T, server *gotmux.Server, name string, dir strin
 func sessions(t *testing.T, server *gotmux.Server) []project.LiveSession {
 	t.Helper()
 
-	live, err := project.LiveSessions(t.Context(), server)
+	live, err := project.NewSessions(server).LiveSessions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

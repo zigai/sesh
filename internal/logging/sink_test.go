@@ -580,18 +580,18 @@ func TestOpenExistingRejectsChangedFile(t *testing.T) {
 		t.Fatalf("write original file: %v", err)
 	}
 
-	parentFile, baseName, err := openPinnedParentDir(path, false)
+	dir, err := openLogDir(path, false)
 	if err != nil {
-		t.Fatalf("openPinnedParentDir() error = %v", err)
+		t.Fatalf("openLogDir() error = %v", err)
 	}
 	defer func() {
-		_ = parentFile.Close()
+		_ = dir.close()
 	}()
 
 	var origStat unix.Stat_t
 	if err := unix.Fstatat(
-		int(parentFile.Fd()),
-		baseName,
+		dir.fd(),
+		dir.baseName,
 		&origStat,
 		unix.AT_SYMLINK_NOFOLLOW,
 	); err != nil {
@@ -606,7 +606,7 @@ func TestOpenExistingRejectsChangedFile(t *testing.T) {
 		t.Fatalf("write replacement file: %v", err)
 	}
 
-	file, err := openExisting(parentFile, path, baseName, &origStat)
+	file, err := dir.openExisting(path, &origStat)
 	if !errors.Is(err, ErrLogPathChanged) || file != nil {
 		t.Fatalf(
 			"openExisting(changed path) = (%v, %v), want nil file and changed-path error",

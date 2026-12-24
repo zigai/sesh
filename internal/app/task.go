@@ -365,7 +365,7 @@ func (local *Local) validatedProjectPlace(
 		return service, from, oops.In("app").With("operation", "start_task").Wrap(err)
 	}
 
-	opened, err := project.Open(ctx, local.server, p, false)
+	opened, err := project.NewSessions(local.server).Open(ctx, p, false)
 	if err != nil {
 		return service, from, oops.In("app").With("operation", "open_project").Wrap(err)
 	}
@@ -505,7 +505,7 @@ func (local *Local) projectPlace(
 		return from, oops.In("app").With("operation", "resolve_project").Wrap(err)
 	}
 
-	opened, err := project.Open(ctx, local.server, p, false)
+	opened, err := project.NewSessions(local.server).Open(ctx, p, false)
 	if err != nil {
 		return from, oops.In("app").With("operation", "open_project").Wrap(err)
 	}
@@ -672,9 +672,8 @@ func (local *Local) PrepareTaskPopupExec(
 		OuterSession: req.OuterSession,
 		PopupClient:  req.PopupTTY,
 	}
-	if _, err := task.EnsurePopupSessionTarget(
+	if _, err := task.NewPopupServer(popup).EnsureSessionTarget(
 		ctx,
-		popup,
 		local.cfg.Tasks,
 		target,
 		gotmux.Size{Width: width, Height: height},
@@ -713,7 +712,7 @@ func (local *Local) PrepareTaskPopupExec(
 
 func (local *Local) PruneOrphanedPopups(ctx context.Context, tmuxEnv string) error {
 	var parkedErr error
-	if err := task.PruneOrphanedParkedPopups(ctx, local.server); err != nil {
+	if err := task.NewParkedPopups(local.server).PruneOrphaned(ctx); err != nil {
 		parkedErr = oops.In("app").With("operation", "prune_task_popups").Wrap(err)
 	}
 
@@ -722,7 +721,7 @@ func (local *Local) PruneOrphanedPopups(ctx context.Context, tmuxEnv string) err
 		return errors.Join(parkedErr, err)
 	}
 
-	if err := task.PruneOrphanedPopups(ctx, local.server, popup); err != nil {
+	if err := task.NewPopupServer(popup).PruneOrphaned(ctx, local.server); err != nil {
 		return errors.Join(
 			parkedErr,
 			oops.In("app").With("operation", "prune_task_popups").Wrap(err),
@@ -921,9 +920,11 @@ func (local *Local) openNativeTaskPopup(
 ) error {
 	local.saveNativeTaskPopupCommand(ctx, executable)
 
-	modalPane, _ := task.WindowModalPane(ctx, local.server, place.Window)
+	parked := task.NewParkedPopups(local.server)
+
+	modalPane, _ := parked.WindowModalPane(ctx, place.Window)
 	if modalPane != "" && modalPane == place.Pane {
-		if err := task.CloseModalPopup(ctx, local.server, client); err != nil {
+		if err := parked.CloseModal(ctx, client); err != nil {
 			return oops.In("app").With("operation", "close_task_popup").Wrap(err)
 		}
 
@@ -937,7 +938,7 @@ func (local *Local) openNativeTaskPopup(
 
 	size := popupInteriorSize(caller.Width, caller.Height)
 
-	paneID, isPlaceholder, err := task.EnsureParkedPopupPane(ctx, local.server, target, size)
+	paneID, isPlaceholder, err := parked.EnsurePane(ctx, target, size)
 	if err != nil {
 		return oops.In("app").With("operation", "open_task_popup").Wrap(err)
 	}
@@ -953,7 +954,7 @@ func (local *Local) openNativeTaskPopup(
 		return err
 	}
 
-	_ = task.PruneOrphanedParkedPopups(ctx, local.server)
+	_ = parked.PruneOrphaned(ctx)
 
 	return nil
 }
@@ -966,10 +967,11 @@ func (local *Local) attachAndBindNativePopup(
 	paneID gotmux.PaneID,
 	isPlaceholder bool,
 ) error {
+	parked := task.NewParkedPopups(local.server)
+
 	if !isPlaceholder {
-		if err := task.BindPopupOption(
+		if err := parked.BindOption(
 			ctx,
-			local.server,
 			local.cfg.Tasks.PopupScope,
 			place.Window,
 			place.Session,
@@ -981,9 +983,8 @@ func (local *Local) attachAndBindNativePopup(
 		}
 	}
 
-	if err := task.AttachParkedPopup(
+	if err := parked.Attach(
 		ctx,
-		local.server,
 		client,
 		paneID,
 		popupWidthShare,
@@ -997,11 +998,10 @@ func (local *Local) attachAndBindNativePopup(
 	}
 
 	if isPlaceholder {
-		attachedPane, modalErr := task.WindowModalPane(ctx, local.server, place.Window)
+		attachedPane, modalErr := parked.WindowModalPane(ctx, place.Window)
 		if modalErr == nil && attachedPane != "" {
-			_ = task.BindPopupOption(
+			_ = parked.BindOption(
 				ctx,
-				local.server,
 				local.cfg.Tasks.PopupScope,
 				place.Window,
 				place.Session,

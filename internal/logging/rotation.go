@@ -31,7 +31,6 @@ type RotationPolicy struct {
 
 type rotationState struct {
 	path        string
-	baseName    string
 	policy      RotationPolicy
 	preOpenHook func(parentDir *os.File, baseName string)
 }
@@ -52,18 +51,16 @@ func DefaultRotationPolicy() RotationPolicy {
 
 func newRotatingSink(
 	file *os.File,
-	path string, baseName string,
-	parentDir *os.File,
+	path string,
+	dir logDir,
 	policy RotationPolicy,
 ) *Sink {
 	sink := newSink(file)
 	if policy.MaxBytes > 0 {
 		sink.path = path
-		sink.baseName = baseName
-		sink.parentDir = parentDir
+		sink.dir = dir
 		sink.rotation = &rotationState{
 			path:        path,
-			baseName:    baseName,
 			policy:      policy,
 			preOpenHook: nil,
 		}
@@ -190,13 +187,13 @@ func (s *Sink) syncActiveFileLocked(currentFile *os.File) (*os.File, int64, erro
 		return currentFile, 0, wrapErr(statErr, "log_open_failed", "inspect current log file")
 	}
 
-	if s.parentDir == nil || s.baseName == "" {
+	if s.dir.parent == nil || s.dir.baseName == "" {
 		return currentFile, currentInfo.Size(), nil
 	}
 
 	var pathStat unix.Stat_t
 
-	statErr = unix.Fstatat(int(s.parentDir.Fd()), s.baseName, &pathStat, unix.AT_SYMLINK_NOFOLLOW)
+	statErr = unix.Fstatat(s.dir.fd(), s.dir.baseName, &pathStat, unix.AT_SYMLINK_NOFOLLOW)
 	if statErr != nil {
 		if errors.Is(statErr, unix.ENOENT) {
 			return activeFileSize(s.recreateActiveLog(currentFile))
@@ -243,7 +240,7 @@ func sameInode(fi fs.FileInfo, stat *unix.Stat_t) bool {
 }
 
 func (s *Sink) recreateActiveLog(currentFile *os.File) (*os.File, error) {
-	newFile, err := openOrCreateActiveLog(s.parentDir, s.path, s.baseName)
+	newFile, err := s.dir.openOrCreateActiveFile(s.path)
 	if err != nil {
 		return currentFile, err
 	}
@@ -259,7 +256,7 @@ func (s *Sink) recreateActiveLog(currentFile *os.File) (*os.File, error) {
 }
 
 func (s *Sink) reopenActiveLog(currentFile *os.File, expectedStat *unix.Stat_t) (*os.File, error) {
-	newFile, err := openExisting(s.parentDir, s.path, s.baseName, expectedStat)
+	newFile, err := s.dir.openExisting(s.path, expectedStat)
 	if err != nil {
 		return currentFile, err
 	}
@@ -272,10 +269,6 @@ func (s *Sink) reopenActiveLog(currentFile *os.File, expectedStat *unix.Stat_t) 
 	}
 
 	return newFile, nil
-}
-
-func openOrCreateActiveLog(parentFile *os.File, path string, baseName string) (*os.File, error) {
-	return openOrCreateActiveFile(parentFile, path, baseName)
 }
 
 func recoverLogTail(file *os.File) error {
@@ -540,11 +533,10 @@ func (s *Sink) writeEvent(event []byte) (bool, error) {
 
 	file = activeFile
 
-	newFile, size, rotationErr := rotateLogIfNeeded(
+	newFile, size, rotationErr := s.dir.rotateLogIfNeeded(
 		file,
 		size,
 		s.rotation,
-		s.parentDir,
 		int64(len(event)),
 	)
 	if rotationErr != nil {
@@ -609,11 +601,10 @@ func eventWritten(event []byte, n int, writeErr error) (bool, error) {
 	return true, nil
 }
 
-func rotateLogIfNeeded(
+func (d logDir) rotateLogIfNeeded(
 	file *os.File,
 	size int64,
 	state *rotationState,
-	parentDir *os.File,
 	eventBytes int64,
 ) (*os.File, int64, error) {
 	if size == 0 ||
@@ -621,7 +612,7 @@ func rotateLogIfNeeded(
 		return file, size, nil
 	}
 
-	rotated, err := rotateLog(file, state, parentDir)
+	rotated, err := d.rotateLog(file, state)
 	if err != nil {
 		return rotated, 0, err
 	}
@@ -629,9 +620,9 @@ func rotateLogIfNeeded(
 	return activeFileSize(rotated, nil)
 }
 
-func cleanStaleRotationTemp(parentFile *os.File, baseName string) error {
-	parentFd := int(parentFile.Fd())
-	tempName := baseName + ".rotate.tmp"
+func (d logDir) cleanStaleRotationTemp() error {
+	parentFd := d.fd()
+	tempName := d.baseName + ".rotate.tmp"
 
 	var stat unix.Stat_t
 
@@ -655,25 +646,21 @@ func cleanStaleRotationTemp(parentFile *os.File, baseName string) error {
 	return unlinkRotationTemp(parentFd, tempName)
 }
 
-func rotateLog(file *os.File, state *rotationState, parentDir *os.File) (*os.File, error) {
-	if err := cleanStaleRotationTemp(parentDir, state.baseName); err != nil {
+func (d logDir) rotateLog(file *os.File, state *rotationState) (*os.File, error) {
+	if err := d.cleanStaleRotationTemp(); err != nil {
 		return file, err
 	}
 
 	if state.policy.BackupCount <= 0 {
-		return replaceActiveLog(file, state, parentDir)
+		return d.replaceActiveLog(file, state)
 	}
 
-	if err := shiftRotationBackups(
-		parentDir,
-		state.baseName,
-		state.policy.BackupCount,
-	); err != nil {
+	if err := d.shiftRotationBackups(state.policy.BackupCount); err != nil {
 		return file, err
 	}
 
-	parentFd := int(parentDir.Fd())
-	destName := rotationBackupName(state.baseName, 1)
+	parentFd := d.fd()
+	destName := rotationBackupName(d.baseName, 1)
 
 	var stat unix.Stat_t
 
@@ -686,15 +673,15 @@ func rotateLog(file *os.File, state *rotationState, parentDir *os.File) (*os.Fil
 		)
 	}
 
-	if err := unix.Renameat(parentFd, state.baseName, parentFd, destName); err != nil {
+	if err := unix.Renameat(parentFd, d.baseName, parentFd, destName); err != nil {
 		return file, wrapErr(err, "log_rotation_failed", "rename active log to backup")
 	}
 
 	if state.preOpenHook != nil {
-		state.preOpenHook(parentDir, state.baseName)
+		state.preOpenHook(d.parent, d.baseName)
 	}
 
-	newFile, err := openOrCreateActiveLog(parentDir, state.path, state.baseName)
+	newFile, err := d.openOrCreateActiveFile(state.path)
 	if err != nil {
 		return nil, err
 	}
@@ -713,9 +700,9 @@ func rotateLog(file *os.File, state *rotationState, parentDir *os.File) (*os.Fil
 
 // replaceActiveLog swaps a fresh empty file in at the active log path, so followers holding the old
 // file see a new inode instead of an in-place truncation they could miss.
-func replaceActiveLog(file *os.File, state *rotationState, parentDir *os.File) (*os.File, error) {
-	parentFd := int(parentDir.Fd())
-	tempName := state.baseName + ".rotate.tmp"
+func (d logDir) replaceActiveLog(file *os.File, state *rotationState) (*os.File, error) {
+	parentFd := d.fd()
+	tempName := d.baseName + ".rotate.tmp"
 
 	fd, err := unix.Openat(
 		parentFd,
@@ -740,7 +727,7 @@ func replaceActiveLog(file *os.File, state *rotationState, parentDir *os.File) (
 		return file, errors.Join(err, unlinkRotationTemp(parentFd, tempName))
 	}
 
-	if err := unix.Renameat(parentFd, tempName, parentFd, state.baseName); err != nil {
+	if err := unix.Renameat(parentFd, tempName, parentFd, d.baseName); err != nil {
 		return file, errors.Join(
 			wrapErr(err, "log_rotation_failed", "replace active log"),
 			newFile.Close(),
@@ -763,16 +750,16 @@ func unlinkRotationTemp(parentFd int, tempName string) error {
 	return nil
 }
 
-func shiftRotationBackups(parentDir *os.File, baseName string, backupCount int) error {
-	parentFd := int(parentDir.Fd())
-	oldestBackup := rotationBackupName(baseName, backupCount)
+func (d logDir) shiftRotationBackups(backupCount int) error {
+	parentFd := d.fd()
+	oldestBackup := rotationBackupName(d.baseName, backupCount)
 
-	if err := removeRegularRotationFile(parentDir, oldestBackup); err != nil {
+	if err := d.removeRegularRotationFile(oldestBackup); err != nil {
 		return err
 	}
 
 	for index := backupCount - 1; index >= 1; index-- {
-		sourceName := rotationBackupName(baseName, index)
+		sourceName := rotationBackupName(d.baseName, index)
 
 		var stat unix.Stat_t
 
@@ -793,7 +780,7 @@ func shiftRotationBackups(parentDir *os.File, baseName string, backupCount int) 
 			)
 		}
 
-		destName := rotationBackupName(baseName, index+1)
+		destName := rotationBackupName(d.baseName, index+1)
 
 		var destStat unix.Stat_t
 
@@ -815,8 +802,8 @@ func shiftRotationBackups(parentDir *os.File, baseName string, backupCount int) 
 }
 
 // removeRegularRotationFile removes name when it exists.
-func removeRegularRotationFile(parentDir *os.File, name string) error {
-	parentFd := int(parentDir.Fd())
+func (d logDir) removeRegularRotationFile(name string) error {
+	parentFd := d.fd()
 
 	var stat unix.Stat_t
 

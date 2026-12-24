@@ -24,12 +24,12 @@ func reportPendingRestoreRecords(
 ) []map[string]any {
 	t.Helper()
 
-	return reportRecords(t, reportPendingRestore, env, pending, runs)
+	return reportRecords(t, Env.reportPendingRestore, env, pending, runs)
 }
 
 func reportRecords(
 	t *testing.T,
-	report func(context.Context, Env, pendingRestore),
+	report func(Env, context.Context, pendingRestore),
 	env Env,
 	pending pendingRestore,
 	runs int,
@@ -40,7 +40,7 @@ func reportRecords(
 
 	ctx := zerolog.New(&buffer).WithContext(t.Context())
 	for range runs {
-		report(ctx, env, pending)
+		report(env, ctx, pending)
 	}
 
 	var records []map[string]any
@@ -126,7 +126,7 @@ func TestRestoreIncompleteIsReportedOncePerServerStart(t *testing.T) {
 	env := Env{workspace: app.Workspace{History: historyPath}}
 	pending := pendingRestore{sessions: 3, serverStarted: time.Unix(2_000, 0)}
 
-	records := reportRecords(t, reportRestoreIncomplete, env, pending, 3)
+	records := reportRecords(t, Env.reportRestoreIncomplete, env, pending, 3)
 	if len(records) != 1 {
 		t.Fatalf(
 			"expected exactly one record across repeated intervals, got %d: %+v",
@@ -138,7 +138,15 @@ func TestRestoreIncompleteIsReportedOncePerServerStart(t *testing.T) {
 	assertRestoreIncompleteRecord(t, records[0], historyPath)
 
 	restarted := pendingRestore{sessions: 3, serverStarted: time.Unix(3_000, 0)}
-	if records := reportRecords(t, reportRestoreIncomplete, env, restarted, 2); len(records) != 1 {
+	if records := reportRecords(
+		t,
+		Env.reportRestoreIncomplete,
+		env,
+		restarted,
+		2,
+	); len(
+		records,
+	) != 1 {
 		t.Fatalf(
 			"a later server start is a new episode reported once, got %d records",
 			len(records),
@@ -175,7 +183,15 @@ func assertRestoreIncompleteRecord(t *testing.T, record map[string]any, historyP
 func TestRestoreIncompleteStaysSilentWithoutHistoryPath(t *testing.T) {
 	pending := pendingRestore{sessions: 1, serverStarted: time.Unix(2_000, 0)}
 
-	if records := reportRecords(t, reportRestoreIncomplete, Env{}, pending, 2); len(records) != 0 {
+	if records := reportRecords(
+		t,
+		Env.reportRestoreIncomplete,
+		Env{},
+		pending,
+		2,
+	); len(
+		records,
+	) != 0 {
 		t.Fatalf("without a marker location the report must stay silent, got %+v", records)
 	}
 }

@@ -185,6 +185,16 @@ type linkSlotKey struct {
 	index   int
 }
 
+type stepPlanner struct {
+	graph     model.Manifest
+	idx       entityIndexes
+	roles     groupRoles
+	own       windowOwnership
+	initPanes map[string]string
+	splitsOf  map[string][]splitPlan
+	reg       *stepRegistry
+}
+
 func (s *stepBase) ID() string {
 	return s.id
 }
@@ -554,82 +564,60 @@ func newStepRegistry(
 	}
 }
 
-func placeInitialWindow(session string, window string, index int, reg *stepRegistry) Step {
+func newStepPlanner(g model.Manifest) *stepPlanner {
+	idx := buildEntityIndexes(g)
+	roles := buildGroupRoles(g)
+	own := assignWindowOwnership(g, roles, idx)
+
+	initPanes := make(map[string]string, len(g.Windows))
+	splitsOf := make(map[string][]splitPlan, len(g.Windows))
+
+	for _, w := range g.Windows {
+		initPane, splits := decomposeLayout(w.Layout)
+		initPanes[w.ID] = initPane
+		splitsOf[w.ID] = splits
+	}
+
+	return &stepPlanner{
+		graph:     g,
+		idx:       idx,
+		roles:     roles,
+		own:       own,
+		initPanes: initPanes,
+		splitsOf:  splitsOf,
+		reg:       newStepRegistry(len(g.Sessions), len(g.Windows), len(g.Panes), len(g.Links)),
+	}
+}
+
+func (p *stepPlanner) placeInitialWindow(session string, window string, index int) Step {
 	id := "place-initial-window:" + session
 	step := &PlaceInitialWindowStep{
-		stepBase:  newStep(id, []string{reg.sessionStepID[session]}),
+		stepBase:  newStep(id, []string{p.reg.sessionStepID[session]}),
 		SessionID: session,
 		WindowID:  window,
 		Index:     index,
 	}
-	reg.sessionReadyStepID[session] = id
+	p.reg.sessionReadyStepID[session] = id
 
 	return step
 }
 
-func freeBootstrapIndex(links []model.Link) int {
-	used := make(map[int]bool, len(links))
-	for _, link := range links {
-		used[link.Index] = true
-	}
-
-	for index := 0; ; index++ {
-		if !used[index] {
-			return index
-		}
-	}
-}
-
-func planNonFollowerInitialWindow(
-	s model.Session,
-	wInit model.Window,
-	wIdx int,
-	pInitID string,
+func (p *stepPlanner) planSplits(
+	windowID string,
 	splits []splitPlan,
-	idx entityIndexes,
-	roles groupRoles,
-	reg *stepRegistry,
+	previousSplit string,
 ) []Step {
-	stepID := "create-session:" + s.ID
-	steps := make([]Step, 0, 1+len(splits))
-
-	step := &CreateSessionStep{
-		stepBase:             newStep(stepID, nil),
-		SessionID:            s.ID,
-		Name:                 cloneBytes(s.Name),
-		Directory:            cloneBytes(s.Directory),
-		Group:                roles.groupOf[s.ID],
-		GroupName:            cloneBytes(roles.nameOf[roles.groupOf[s.ID]]),
-		GroupLeaderSessionID: "",
-		InitialWindowID:      wInit.ID,
-		InitialWindowIndex:   wIdx,
-		InitialPaneID:        pInitID,
-		Width:                wInit.Width,
-		Height:               wInit.Height,
-		BootstrapWindow:      false,
-		InitialWindowName:    cloneBytes(wInit.Name),
-		Options:              cloneOptions(s.Options),
-		Environment:          cloneVariables(s.Environment),
-	}
-	steps = append(steps, step)
-	reg.sessionStepID[s.ID] = stepID
-	placement := placeInitialWindow(s.ID, wInit.ID, wIdx, reg)
-	steps = append(steps, placement)
-	reg.windowStepID[wInit.ID] = stepID
-	reg.paneStepID[pInitID] = stepID
-	reg.handledLinks[linkSlotKey{session: s.ID, window: wInit.ID, index: wIdx}] = true
-
-	previousSplit := placement.ID()
+	steps := make([]Step, 0, len(splits))
 
 	for _, split := range splits {
-		pane := idx.panesByID[split.newPaneID]
+		pane := p.idx.panesByID[split.newPaneID]
 		splitID := "split-pane:" + split.newPaneID
-		targetStep := reg.paneStepID[split.targetPaneID]
+		targetStep := p.reg.paneStepID[split.targetPaneID]
 
 		spStep := &SplitPaneStep{
 			stepBase:      newStep(splitID, []string{targetStep, previousSplit}),
 			PaneID:        split.newPaneID,
-			WindowID:      wInit.ID,
+			WindowID:      windowID,
 			TargetPaneID:  split.targetPaneID,
 			Axis:          split.axis,
 			Width:         pane.Width,
@@ -643,28 +631,64 @@ func planNonFollowerInitialWindow(
 			Terminal:      cloneTerminal(pane.Terminal),
 		}
 		steps = append(steps, spStep)
-		reg.paneStepID[split.newPaneID] = splitID
+		p.reg.paneStepID[split.newPaneID] = splitID
 		previousSplit = splitID
 	}
 
 	return steps
 }
 
-func planWindowCreation(
+func (p *stepPlanner) planNonFollowerInitialWindow(
 	s model.Session,
-	w model.Window,
-	own windowOwnership,
+	wInit model.Window,
+	wIdx int,
 	pInitID string,
 	splits []splitPlan,
-	idx entityIndexes,
-	reg *stepRegistry,
+) []Step {
+	stepID := "create-session:" + s.ID
+	steps := make([]Step, 0, 2+len(splits))
+
+	step := &CreateSessionStep{
+		stepBase:             newStep(stepID, nil),
+		SessionID:            s.ID,
+		Name:                 cloneBytes(s.Name),
+		Directory:            cloneBytes(s.Directory),
+		Group:                p.roles.groupOf[s.ID],
+		GroupName:            cloneBytes(p.roles.nameOf[p.roles.groupOf[s.ID]]),
+		GroupLeaderSessionID: "",
+		InitialWindowID:      wInit.ID,
+		InitialWindowIndex:   wIdx,
+		InitialPaneID:        pInitID,
+		Width:                wInit.Width,
+		Height:               wInit.Height,
+		BootstrapWindow:      false,
+		InitialWindowName:    cloneBytes(wInit.Name),
+		Options:              cloneOptions(s.Options),
+		Environment:          cloneVariables(s.Environment),
+	}
+	steps = append(steps, step)
+	p.reg.sessionStepID[s.ID] = stepID
+	placement := p.placeInitialWindow(s.ID, wInit.ID, wIdx)
+	steps = append(steps, placement)
+	p.reg.windowStepID[wInit.ID] = stepID
+	p.reg.paneStepID[pInitID] = stepID
+	p.reg.handledLinks[linkSlotKey{session: s.ID, window: wInit.ID, index: wIdx}] = true
+
+	return append(steps, p.planSplits(wInit.ID, splits, placement.ID())...)
+}
+
+func (p *stepPlanner) planWindowCreation(
+	s model.Session,
+	w model.Window,
+	pInitID string,
+	splits []splitPlan,
 ) []Step {
 	var (
 		lowestIdx int
 		found     bool
 	)
 
-	for _, l := range idx.linksBySession[s.ID] {
+	for _, l := range p.idx.linksBySession[s.ID] {
 		if l.Window == w.ID {
 			if !found || l.Index < lowestIdx {
 				lowestIdx = l.Index
@@ -679,11 +703,11 @@ func planWindowCreation(
 	cwStep := &CreateWindowStep{
 		stepBase: newStep(
 			winStepID,
-			[]string{reg.sessionStepID[s.ID], reg.sessionReadyStepID[s.ID]},
+			[]string{p.reg.sessionStepID[s.ID], p.reg.sessionReadyStepID[s.ID]},
 		),
 		WindowID:       w.ID,
 		OwnerSessionID: s.ID,
-		OwnerGroupID:   own.ownerGroup[w.ID],
+		OwnerGroupID:   p.own.ownerGroup[w.ID],
 		Index:          lowestIdx,
 		Name:           cloneBytes(w.Name),
 		InitialPaneID:  pInitID,
@@ -693,72 +717,36 @@ func planWindowCreation(
 	}
 	steps = append(steps, cwStep)
 
-	reg.windowStepID[w.ID] = winStepID
-	reg.paneStepID[pInitID] = winStepID
-	reg.handledLinks[linkSlotKey{session: s.ID, window: w.ID, index: lowestIdx}] = true
+	p.reg.windowStepID[w.ID] = winStepID
+	p.reg.paneStepID[pInitID] = winStepID
+	p.reg.handledLinks[linkSlotKey{session: s.ID, window: w.ID, index: lowestIdx}] = true
 
-	previousSplit := winStepID
-
-	for _, split := range splits {
-		pane := idx.panesByID[split.newPaneID]
-		splitID := "split-pane:" + split.newPaneID
-		targetStep := reg.paneStepID[split.targetPaneID]
-
-		spStep := &SplitPaneStep{
-			stepBase:      newStep(splitID, []string{targetStep, previousSplit}),
-			PaneID:        split.newPaneID,
-			WindowID:      w.ID,
-			TargetPaneID:  split.targetPaneID,
-			Axis:          split.axis,
-			Width:         pane.Width,
-			Height:        pane.Height,
-			SubtreeWidth:  split.subtreeWidth,
-			SubtreeHeight: split.subtreeHeight,
-			Directory:     cloneBytes(pane.Directory),
-			Title:         cloneBytes(pane.Title),
-			Options:       cloneOptions(pane.Options),
-			Launch:        cloneLaunch(pane.Launch),
-			Terminal:      cloneTerminal(pane.Terminal),
-		}
-		steps = append(steps, spStep)
-		reg.paneStepID[split.newPaneID] = splitID
-		previousSplit = splitID
-	}
-
-	return steps
+	return append(steps, p.planSplits(w.ID, splits, winStepID)...)
 }
 
-func planNonFollowerSessions(
-	g model.Manifest,
-	roles groupRoles,
-	own windowOwnership,
-	idx entityIndexes,
-	initPanes map[string]string,
-	splitsOf map[string][]splitPlan,
-	reg *stepRegistry,
-) []Step {
-	steps := make([]Step, 0, len(g.Sessions))
+func (p *stepPlanner) planNonFollowerSessions() []Step {
+	steps := make([]Step, 0, len(p.graph.Sessions))
 
-	ownedWindowsBySession := make(map[string][]model.Window, len(g.Sessions))
-	for _, w := range g.Windows {
-		owner := own.ownerSession[w.ID]
+	ownedWindowsBySession := make(map[string][]model.Window, len(p.graph.Sessions))
+	for _, w := range p.graph.Windows {
+		owner := p.own.ownerSession[w.ID]
 		if owner != "" {
 			ownedWindowsBySession[owner] = append(ownedWindowsBySession[owner], w)
 		}
 	}
 
-	for _, s := range g.Sessions {
-		if roles.isFollower[s.ID] {
+	for _, s := range p.graph.Sessions {
+		if p.roles.isFollower[s.ID] {
 			continue
 		}
 
-		wInitID := own.initialWindowOf[s.ID]
+		wInitID := p.own.initialWindowOf[s.ID]
 		if wInitID != "" {
-			wInit := idx.windowsByID[wInitID]
-			pInitID := initPanes[wInitID]
-			wIdx := own.initialWindowIndex[s.ID]
-			steps = append(steps, planNonFollowerInitialWindow(
-				s, wInit, wIdx, pInitID, splitsOf[wInitID], idx, roles, reg,
+			wInit := p.idx.windowsByID[wInitID]
+			pInitID := p.initPanes[wInitID]
+			wIdx := p.own.initialWindowIndex[s.ID]
+			steps = append(steps, p.planNonFollowerInitialWindow(
+				s, wInit, wIdx, pInitID, p.splitsOf[wInitID],
 			)...)
 		} else {
 			stepID := "create-session:" + s.ID
@@ -767,8 +755,8 @@ func planNonFollowerSessions(
 				SessionID:            s.ID,
 				Name:                 cloneBytes(s.Name),
 				Directory:            cloneBytes(s.Directory),
-				Group:                roles.groupOf[s.ID],
-				GroupName:            cloneBytes(roles.nameOf[roles.groupOf[s.ID]]),
+				Group:                p.roles.groupOf[s.ID],
+				GroupName:            cloneBytes(p.roles.nameOf[p.roles.groupOf[s.ID]]),
 				GroupLeaderSessionID: "",
 				InitialWindowID:      "",
 				InitialWindowName:    nil,
@@ -781,10 +769,10 @@ func planNonFollowerSessions(
 				Environment:          cloneVariables(s.Environment),
 			}
 			steps = append(steps, csStep)
-			reg.sessionStepID[s.ID] = stepID
+			p.reg.sessionStepID[s.ID] = stepID
 			steps = append(
 				steps,
-				placeInitialWindow(s.ID, "", freeBootstrapIndex(idx.linksBySession[s.ID]), reg),
+				p.placeInitialWindow(s.ID, "", freeBootstrapIndex(p.idx.linksBySession[s.ID])),
 			)
 		}
 
@@ -795,7 +783,7 @@ func planNonFollowerSessions(
 				continue
 			}
 
-			wSteps := planWindowCreation(s, w, own, initPanes[w.ID], splitsOf[w.ID], idx, reg)
+			wSteps := p.planWindowCreation(s, w, p.initPanes[w.ID], p.splitsOf[w.ID])
 
 			steps = append(steps, wSteps...)
 			for _, st := range wSteps {
@@ -814,24 +802,24 @@ func planNonFollowerSessions(
 				SessionID: s.ID,
 			}
 			steps = append(steps, cbStep)
-			reg.closeBootstrapStepID[s.ID] = closeStepID
+			p.reg.closeBootstrapStepID[s.ID] = closeStepID
 		}
 	}
 
 	return steps
 }
 
-func followerDependencies(leader string, idx entityIndexes, reg *stepRegistry) []string {
-	deps := []string{reg.sessionStepID[leader], reg.sessionReadyStepID[leader]}
-	if cb := reg.closeBootstrapStepID[leader]; cb != "" {
+func (p *stepPlanner) followerDependencies(leader string) []string {
+	deps := []string{p.reg.sessionStepID[leader], p.reg.sessionReadyStepID[leader]}
+	if cb := p.reg.closeBootstrapStepID[leader]; cb != "" {
 		deps = append(deps, cb)
 	}
 
-	for _, l := range idx.linksBySession[leader] {
-		deps = append(deps, reg.windowStepID[l.Window])
-		for _, p := range idx.panesByWindow[l.Window] {
-			if reg.paneStepID[p.ID] != reg.windowStepID[l.Window] {
-				deps = append(deps, reg.paneStepID[p.ID])
+	for _, l := range p.idx.linksBySession[leader] {
+		deps = append(deps, p.reg.windowStepID[l.Window])
+		for _, pane := range p.idx.panesByWindow[l.Window] {
+			if p.reg.paneStepID[pane.ID] != p.reg.windowStepID[l.Window] {
+				deps = append(deps, p.reg.paneStepID[pane.ID])
 			}
 		}
 	}
@@ -841,27 +829,22 @@ func followerDependencies(leader string, idx entityIndexes, reg *stepRegistry) [
 	return slices.Compact(deps)
 }
 
-func planGroupFollowers(
-	g model.Manifest,
-	roles groupRoles,
-	idx entityIndexes,
-	reg *stepRegistry,
-) []Step {
+func (p *stepPlanner) planGroupFollowers() []Step {
 	var steps []Step
 
-	for _, grp := range g.Groups {
-		leader := roles.leaderOf[grp.ID]
-		deps := followerDependencies(leader, idx, reg)
+	for _, grp := range p.graph.Groups {
+		leader := p.roles.leaderOf[grp.ID]
+		deps := p.followerDependencies(leader)
 
 		for _, follower := range grp.Members[1:] {
 			stepID := "create-session:" + follower
 			folStep := &CreateSessionStep{
 				stepBase:             newStep(stepID, deps),
 				SessionID:            follower,
-				Name:                 cloneBytes(idx.sessionsByID[follower].Name),
-				Directory:            cloneBytes(idx.sessionsByID[follower].Directory),
+				Name:                 cloneBytes(p.idx.sessionsByID[follower].Name),
+				Directory:            cloneBytes(p.idx.sessionsByID[follower].Directory),
 				Group:                grp.ID,
-				GroupName:            cloneBytes(roles.nameOf[grp.ID]),
+				GroupName:            cloneBytes(p.roles.nameOf[grp.ID]),
 				GroupLeaderSessionID: leader,
 				InitialWindowID:      "",
 				InitialWindowName:    nil,
@@ -870,16 +853,20 @@ func planGroupFollowers(
 				Width:                0,
 				Height:               0,
 				BootstrapWindow:      false,
-				Options:              cloneOptions(idx.sessionsByID[follower].Options),
-				Environment:          cloneVariables(idx.sessionsByID[follower].Environment),
+				Options:              cloneOptions(p.idx.sessionsByID[follower].Options),
+				Environment:          cloneVariables(p.idx.sessionsByID[follower].Environment),
 			}
 			steps = append(steps, folStep)
 
-			reg.sessionStepID[follower] = stepID
+			p.reg.sessionStepID[follower] = stepID
 
-			reg.sessionReadyStepID[follower] = stepID
-			for _, l := range idx.linksBySession[follower] {
-				reg.handledLinks[linkSlotKey{session: follower, window: l.Window, index: l.Index}] = true
+			p.reg.sessionReadyStepID[follower] = stepID
+			for _, l := range p.idx.linksBySession[follower] {
+				p.reg.handledLinks[linkSlotKey{
+					session: follower,
+					window:  l.Window,
+					index:   l.Index,
+				}] = true
 			}
 		}
 	}
@@ -887,32 +874,26 @@ func planGroupFollowers(
 	return steps
 }
 
-func planSharedLinks(
-	g model.Manifest,
-	own windowOwnership,
-	roles groupRoles,
-	idx entityIndexes,
-	reg *stepRegistry,
-) []Step {
+func (p *stepPlanner) planSharedLinks() []Step {
 	var steps []Step
 
-	for _, s := range g.Sessions {
-		for _, l := range idx.linksBySession[s.ID] {
+	for _, s := range p.graph.Sessions {
+		for _, l := range p.idx.linksBySession[s.ID] {
 			key := linkSlotKey{session: s.ID, window: l.Window, index: l.Index}
-			if reg.handledLinks[key] {
+			if p.reg.handledLinks[key] {
 				continue
 			}
 
 			linkStepID := fmt.Sprintf("link-window:%s:%s:%d", s.ID, l.Window, l.Index)
 
 			deps := []string{
-				reg.sessionStepID[s.ID],
-				reg.sessionReadyStepID[s.ID],
-				reg.windowStepID[l.Window],
+				p.reg.sessionStepID[s.ID],
+				p.reg.sessionReadyStepID[s.ID],
+				p.reg.windowStepID[l.Window],
 			}
-			for _, p := range idx.panesByWindow[l.Window] {
-				if reg.paneStepID[p.ID] != reg.windowStepID[l.Window] {
-					deps = append(deps, reg.paneStepID[p.ID])
+			for _, pane := range p.idx.panesByWindow[l.Window] {
+				if p.reg.paneStepID[pane.ID] != p.reg.windowStepID[l.Window] {
+					deps = append(deps, p.reg.paneStepID[pane.ID])
 				}
 			}
 
@@ -930,16 +911,16 @@ func planSharedLinks(
 			}
 			steps = append(steps, lwStep)
 
-			reg.linkStepIDs[s.ID] = append(reg.linkStepIDs[s.ID], linkStepID)
-			reg.handledLinks[key] = true
+			p.reg.linkStepIDs[s.ID] = append(p.reg.linkStepIDs[s.ID], linkStepID)
+			p.reg.handledLinks[key] = true
 		}
 	}
 
-	for _, s := range g.Sessions {
-		if reg.closeBootstrapStepID[s.ID] == "" && own.initialWindowOf[s.ID] == "" &&
-			!roles.isFollower[s.ID] {
+	for _, s := range p.graph.Sessions {
+		if p.reg.closeBootstrapStepID[s.ID] == "" && p.own.initialWindowOf[s.ID] == "" &&
+			!p.roles.isFollower[s.ID] {
 			stepID := "close-bootstrap:" + s.ID
-			deps := slices.Clone(reg.linkStepIDs[s.ID])
+			deps := slices.Clone(p.reg.linkStepIDs[s.ID])
 			slices.Sort(deps)
 			deps = slices.Compact(deps)
 
@@ -948,27 +929,23 @@ func planSharedLinks(
 				SessionID: s.ID,
 			}
 			steps = append(steps, cbStep)
-			reg.closeBootstrapStepID[s.ID] = stepID
+			p.reg.closeBootstrapStepID[s.ID] = stepID
 		}
 	}
 
 	return steps
 }
 
-func planWindowFinalization(
-	g model.Manifest,
-	idx entityIndexes,
-	reg *stepRegistry,
-) []Step {
+func (p *stepPlanner) planWindowFinalization() []Step {
 	var steps []Step
 
-	for _, w := range g.Windows {
+	for _, w := range p.graph.Windows {
 		layoutStepID := "apply-layout:" + w.ID
 
-		deps := []string{reg.windowStepID[w.ID]}
-		for _, p := range idx.panesByWindow[w.ID] {
-			if reg.paneStepID[p.ID] != reg.windowStepID[w.ID] {
-				deps = append(deps, reg.paneStepID[p.ID])
+		deps := []string{p.reg.windowStepID[w.ID]}
+		for _, pane := range p.idx.panesByWindow[w.ID] {
+			if p.reg.paneStepID[pane.ID] != p.reg.windowStepID[w.ID] {
+				deps = append(deps, p.reg.paneStepID[pane.ID])
 			}
 		}
 
@@ -988,7 +965,7 @@ func planWindowFinalization(
 		pInitID := firstLeaf(w.Layout)
 		if pInitID != "" {
 			titleStepID := fmt.Sprintf("set-pane-title:%s:%s", w.ID, pInitID)
-			titleDeps := []string{currentWinStep, reg.paneStepID[pInitID]}
+			titleDeps := []string{currentWinStep, p.reg.paneStepID[pInitID]}
 			slices.Sort(titleDeps)
 			titleDeps = slices.Compact(titleDeps)
 
@@ -996,13 +973,13 @@ func planWindowFinalization(
 				stepBase: newStep(titleStepID, titleDeps),
 				WindowID: w.ID,
 				PaneID:   pInitID,
-				Title:    cloneBytes(idx.panesByID[pInitID].Title),
+				Title:    cloneBytes(p.idx.panesByID[pInitID].Title),
 			}
 			steps = append(steps, sptStep)
 			currentWinStep = titleStepID
 		}
 
-		activePaneID, lastPaneID := selectedPanes(idx.panesByWindow[w.ID])
+		activePaneID, lastPaneID := selectedPanes(p.idx.panesByWindow[w.ID])
 
 		if activePaneID != "" {
 			paneStepID := fmt.Sprintf("select-pane:%s:%s", w.ID, activePaneID)
@@ -1027,51 +1004,30 @@ func planWindowFinalization(
 			currentWinStep = zoomStepID
 		}
 
-		reg.windowFinalStepID[w.ID] = currentWinStep
+		p.reg.windowFinalStepID[w.ID] = currentWinStep
 	}
 
 	return steps
 }
 
-func selectedPanes(panes []model.Pane) (string, string) {
-	var active, last string
-
-	for _, pane := range panes {
-		if pane.Active {
-			active = pane.ID
-		}
-
-		if pane.Last {
-			last = pane.ID
-		}
+func (p *stepPlanner) sessionNavigationDependencies(s model.Session) []string {
+	deps := []string{p.reg.sessionStepID[s.ID], p.reg.sessionReadyStepID[s.ID]}
+	for _, l := range p.idx.linksBySession[s.ID] {
+		deps = append(deps, p.reg.windowFinalStepID[l.Window])
 	}
 
-	return active, last
-}
-
-func sessionNavigationDependencies(
-	s model.Session,
-	roles groupRoles,
-	idx entityIndexes,
-	reg *stepRegistry,
-) []string {
-	deps := []string{reg.sessionStepID[s.ID], reg.sessionReadyStepID[s.ID]}
-	for _, l := range idx.linksBySession[s.ID] {
-		deps = append(deps, reg.windowFinalStepID[l.Window])
-	}
-
-	deps = append(deps, reg.linkStepIDs[s.ID]...)
-	if cb := reg.closeBootstrapStepID[s.ID]; cb != "" {
+	deps = append(deps, p.reg.linkStepIDs[s.ID]...)
+	if cb := p.reg.closeBootstrapStepID[s.ID]; cb != "" {
 		deps = append(deps, cb)
 	}
 
-	if roles.isFollower[s.ID] {
-		grpID := roles.groupOf[s.ID]
+	if p.roles.isFollower[s.ID] {
+		grpID := p.roles.groupOf[s.ID]
 
-		leader := roles.leaderOf[grpID]
+		leader := p.roles.leaderOf[grpID]
 
-		deps = append(deps, reg.linkStepIDs[leader]...)
-		if cb := reg.closeBootstrapStepID[leader]; cb != "" {
+		deps = append(deps, p.reg.linkStepIDs[leader]...)
+		if cb := p.reg.closeBootstrapStepID[leader]; cb != "" {
 			deps = append(deps, cb)
 		}
 	}
@@ -1081,19 +1037,14 @@ func sessionNavigationDependencies(
 	return slices.Compact(deps)
 }
 
-func planSessionFinalization(
-	g model.Manifest,
-	roles groupRoles,
-	idx entityIndexes,
-	reg *stepRegistry,
-) []Step {
-	steps := make([]Step, 0, len(g.Sessions))
+func (p *stepPlanner) planSessionFinalization() []Step {
+	steps := make([]Step, 0, len(p.graph.Sessions))
 
-	for _, s := range g.Sessions {
+	for _, s := range p.graph.Sessions {
 		var activeLink, lastLink *model.Link
 
-		for i := range idx.linksBySession[s.ID] {
-			l := &idx.linksBySession[s.ID][i]
+		for i := range p.idx.linksBySession[s.ID] {
+			l := &p.idx.linksBySession[s.ID][i]
 			if l.Active {
 				activeLink = l
 			}
@@ -1105,7 +1056,7 @@ func planSessionFinalization(
 
 		stepID := "select-window:" + s.ID
 
-		deps := sessionNavigationDependencies(s, roles, idx, reg)
+		deps := p.sessionNavigationDependencies(s)
 		lastWinID := ""
 		lastIdx := -1
 
@@ -1136,49 +1087,67 @@ func planSessionFinalization(
 	return steps
 }
 
-func generateSteps(g model.Manifest) ([]Step, PlanSummary) {
-	idx := buildEntityIndexes(g)
-	roles := buildGroupRoles(g)
-	own := assignWindowOwnership(g, roles, idx)
-
-	initPanes := make(map[string]string, len(g.Windows))
-	splitsOf := make(map[string][]splitPlan, len(g.Windows))
-
-	for _, w := range g.Windows {
-		initPane, splits := decomposeLayout(w.Layout)
-		initPanes[w.ID] = initPane
-		splitsOf[w.ID] = splits
-	}
-
-	reg := newStepRegistry(len(g.Sessions), len(g.Windows), len(g.Panes), len(g.Links))
-
-	steps := make([]Step, 0, len(g.Sessions)+len(g.Windows)+len(g.Panes))
-	steps = append(steps, planNonFollowerSessions(g, roles, own, idx, initPanes, splitsOf, reg)...)
-	steps = append(steps, planGroupFollowers(g, roles, idx, reg)...)
-	steps = append(steps, planSharedLinks(g, own, roles, idx, reg)...)
-	steps = append(steps, planWindowFinalization(g, idx, reg)...)
-	steps = append(steps, planSessionFinalization(g, roles, idx, reg)...)
+func (p *stepPlanner) generate() ([]Step, PlanSummary) {
+	steps := make([]Step, 0, len(p.graph.Sessions)+len(p.graph.Windows)+len(p.graph.Panes))
+	steps = append(steps, p.planNonFollowerSessions()...)
+	steps = append(steps, p.planGroupFollowers()...)
+	steps = append(steps, p.planSharedLinks()...)
+	steps = append(steps, p.planWindowFinalization()...)
+	steps = append(steps, p.planSessionFinalization()...)
 
 	sharedWindows := 0
 	sharedPanes := 0
 
-	for _, w := range g.Windows {
-		if len(idx.windowLinks[w.ID]) > 1 {
+	for _, w := range p.graph.Windows {
+		if len(p.idx.windowLinks[w.ID]) > 1 {
 			sharedWindows++
-			sharedPanes += len(idx.panesByWindow[w.ID])
+			sharedPanes += len(p.idx.panesByWindow[w.ID])
 		}
 	}
 
 	summary := PlanSummary{
-		SessionCount:      len(g.Sessions),
-		GroupCount:        len(g.Groups),
-		WindowCount:       len(g.Windows),
-		PaneCount:         len(g.Panes),
-		LinkCount:         len(g.Links),
+		SessionCount:      len(p.graph.Sessions),
+		GroupCount:        len(p.graph.Groups),
+		WindowCount:       len(p.graph.Windows),
+		PaneCount:         len(p.graph.Panes),
+		LinkCount:         len(p.graph.Links),
 		StepCount:         len(steps),
 		SharedWindowCount: sharedWindows,
 		SharedPaneCount:   sharedPanes,
 	}
 
 	return steps, summary
+}
+
+func freeBootstrapIndex(links []model.Link) int {
+	used := make(map[int]bool, len(links))
+	for _, link := range links {
+		used[link.Index] = true
+	}
+
+	for index := 0; ; index++ {
+		if !used[index] {
+			return index
+		}
+	}
+}
+
+func selectedPanes(panes []model.Pane) (string, string) {
+	var active, last string
+
+	for _, pane := range panes {
+		if pane.Active {
+			active = pane.ID
+		}
+
+		if pane.Last {
+			last = pane.ID
+		}
+	}
+
+	return active, last
+}
+
+func generateSteps(g model.Manifest) ([]Step, PlanSummary) {
+	return newStepPlanner(g).generate()
 }

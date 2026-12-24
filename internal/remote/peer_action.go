@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
-	"io/fs"
 	"time"
 
 	"github.com/samber/oops"
@@ -53,7 +52,9 @@ func ExecutePeerAction(
 		now = time.Now
 	}
 
-	invocation, admitted, err := AdmitInvocation(ctx, opts.Receipts, request, now())
+	store := NewInvocationStore(opts.Receipts)
+
+	invocation, admitted, err := store.Admit(ctx, request, now())
 	if err != nil {
 		return refused(admissionCode(err)), err
 	}
@@ -64,9 +65,8 @@ func ExecutePeerAction(
 
 	result, runErr := runPeerAction(ctx, opts.Dispatcher, entry, request, input)
 
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		ctx,
-		opts.Receipts,
 		invocation.ID,
 		OutcomeOf(result),
 		result.Output,
@@ -85,19 +85,6 @@ func ExecutePeerAction(
 	}
 
 	return result, runErr
-}
-
-func LookupPeerInvocation(dir *privatefs.Dir, invocationID string) (ActionResult, error) {
-	invocation, err := LookupInvocation(dir, invocationID)
-	if errors.Is(err, fs.ErrNotExist) {
-		return ActionResult{}, ErrInvocationNotFound
-	}
-
-	if err != nil {
-		return ActionResult{}, err
-	}
-
-	return invocation.Result(), nil
 }
 
 // acceptRequest reports which check refused a request with a fixed reason; the request's own

@@ -39,22 +39,23 @@ func admittedRequest(t *testing.T) ActionRequest {
 
 func TestAdmitInvocationIsDurableAndIdempotent(t *testing.T) {
 	dir, receipts := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 	request := admittedRequest(t)
 
 	now := time.Unix(1000, 0).UTC()
 
-	first, admitted, err := AdmitInvocation(t.Context(), dir, request, now)
+	first, admitted, err := store.Admit(t.Context(), request, now)
 	if err != nil {
-		t.Fatalf("AdmitInvocation() error = %v", err)
+		t.Fatalf("Admit() error = %v", err)
 	}
 
 	if !admitted || !first.Unresolved() {
 		t.Fatalf("first admission = (%#v, %t), want a new unresolved record", first, admitted)
 	}
 
-	second, admitted, err := AdmitInvocation(t.Context(), dir, request, now.Add(time.Minute))
+	second, admitted, err := store.Admit(t.Context(), request, now.Add(time.Minute))
 	if err != nil {
-		t.Fatalf("second AdmitInvocation() error = %v", err)
+		t.Fatalf("second Admit() error = %v", err)
 	}
 
 	if admitted {
@@ -77,11 +78,12 @@ func TestAdmitInvocationIsDurableAndIdempotent(t *testing.T) {
 
 func TestAdmitInvocationRejectsConflictingIntent(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 	request := admittedRequest(t)
 
 	now := time.Unix(1000, 0).UTC()
 
-	if _, _, err := AdmitInvocation(t.Context(), dir, request, now); err != nil {
+	if _, _, err := store.Admit(t.Context(), request, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,85 +97,83 @@ func TestAdmitInvocationRejectsConflictingIntent(t *testing.T) {
 
 	conflicting.IntentDigest = digest
 
-	if _, _, err := AdmitInvocation(
+	if _, _, err := store.Admit(
 		t.Context(),
-		dir,
 		conflicting,
 		now,
 	); !errors.Is(
 		err,
 		ErrInvocationConflict,
 	) {
-		t.Fatalf("AdmitInvocation(conflicting) error = %v, want %v", err, ErrInvocationConflict)
+		t.Fatalf("Admit(conflicting) error = %v, want %v", err, ErrInvocationConflict)
 	}
 }
 
 func TestAdmitInvocationRejectsInvalidIdentity(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 
 	request := admittedRequest(t)
 	request.InvocationID = "short"
 
-	if _, _, err := AdmitInvocation(
+	if _, _, err := store.Admit(
 		t.Context(),
-		dir,
 		request,
 		time.Now(),
 	); !errors.Is(
 		err,
 		ErrInvalidFrame,
 	) {
-		t.Fatalf("AdmitInvocation(short ID) error = %v, want %v", err, ErrInvalidFrame)
+		t.Fatalf("Admit(short ID) error = %v, want %v", err, ErrInvalidFrame)
 	}
 
 	request = admittedRequest(t)
 	request.IntentDigest = "not-a-digest"
 
-	if _, _, err := AdmitInvocation(
+	if _, _, err := store.Admit(
 		t.Context(),
-		dir,
 		request,
 		time.Now(),
 	); !errors.Is(
 		err,
 		ErrInvalidFrame,
 	) {
-		t.Fatalf("AdmitInvocation(bad digest) error = %v, want %v", err, ErrInvalidFrame)
+		t.Fatalf("Admit(bad digest) error = %v, want %v", err, ErrInvalidFrame)
 	}
 }
 
 func TestResolveAndLookupInvocation(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 	request := admittedRequest(t)
 
 	now := time.Unix(1000, 0).UTC()
 
-	invocation, _, err := AdmitInvocation(t.Context(), dir, request, now)
+	invocation, _, err := store.Admit(t.Context(), request, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	pending, err := LookupInvocation(dir, invocation.ID)
+	pending, err := store.Lookup(invocation.ID)
 	if err != nil {
-		t.Fatalf("LookupInvocation() error = %v", err)
+		t.Fatalf("Lookup() error = %v", err)
 	}
 
 	if !pending.Unresolved() || pending.Result().Code != action.CodeUncertain {
 		t.Fatalf("pending result = %#v, want an explicit unknown outcome", pending.Result())
 	}
 
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		t.Context(),
-		dir,
 		invocation.ID,
 		outcomeOK,
 		nil,
 		now.Add(time.Second),
 	); err != nil {
-		t.Fatalf("ResolveInvocation() error = %v", err)
+		t.Fatalf("Resolve() error = %v", err)
 	}
 
-	resolved, err := LookupInvocation(dir, invocation.ID)
+	resolved, err := store.Lookup(invocation.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,20 +182,18 @@ func TestResolveAndLookupInvocation(t *testing.T) {
 		t.Fatalf("resolved record = %#v, want a durable success", resolved)
 	}
 
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		t.Context(),
-		dir,
 		invocation.ID,
 		outcomeOK,
 		nil,
 		now.Add(2*time.Second),
 	); err != nil {
-		t.Fatalf("repeated ResolveInvocation() error = %v", err)
+		t.Fatalf("repeated Resolve() error = %v", err)
 	}
 
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		t.Context(),
-		dir,
 		invocation.ID,
 		string(action.CodeUnavailable),
 		nil,
@@ -204,34 +202,34 @@ func TestResolveAndLookupInvocation(t *testing.T) {
 		err,
 		ErrInvocationResolved,
 	) {
-		t.Fatalf("conflicting ResolveInvocation() error = %v, want %v", err, ErrInvocationResolved)
+		t.Fatalf("conflicting Resolve() error = %v, want %v", err, ErrInvocationResolved)
 	}
 
-	if _, err := LookupInvocation(
-		dir,
+	if _, err := store.Lookup(
 		"00000000000000000000000000000000",
 	); !errors.Is(
 		err,
 		os.ErrNotExist,
 	) {
-		t.Fatalf("LookupInvocation(missing) error = %v, want not-exist", err)
+		t.Fatalf("Lookup(missing) error = %v, want not-exist", err)
 	}
 }
 
 func TestLookupInvocationRejectsInvalidIdentity(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 
-	if _, err := LookupInvocation(dir, "not-an-identifier"); !errors.Is(err, ErrInvalidFrame) {
-		t.Fatalf("LookupInvocation() error = %v, want %v", err, ErrInvalidFrame)
+	if _, err := store.Lookup("not-an-identifier"); !errors.Is(err, ErrInvalidFrame) {
+		t.Fatalf("Lookup() error = %v, want %v", err, ErrInvalidFrame)
 	}
 }
 
 func TestResolveInvocationRequiresDurableOutcome(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		t.Context(),
-		dir,
 		"00000000000000000000000000000000",
 		"",
 		nil,
@@ -240,12 +238,11 @@ func TestResolveInvocationRequiresDurableOutcome(t *testing.T) {
 		err,
 		ErrInvalidFrame,
 	) {
-		t.Fatalf("ResolveInvocation(empty outcome) error = %v, want %v", err, ErrInvalidFrame)
+		t.Fatalf("Resolve(empty outcome) error = %v, want %v", err, ErrInvalidFrame)
 	}
 
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		t.Context(),
-		dir,
 		"00000000000000000000000000000000",
 		"raw failure text",
 		nil,
@@ -254,12 +251,13 @@ func TestResolveInvocationRequiresDurableOutcome(t *testing.T) {
 		err,
 		ErrInvalidFrame,
 	) {
-		t.Fatalf("ResolveInvocation(unknown outcome) error = %v, want %v", err, ErrInvalidFrame)
+		t.Fatalf("Resolve(unknown outcome) error = %v, want %v", err, ErrInvalidFrame)
 	}
 }
 
 func TestPruneInvocationsPreservesUnresolvedRecords(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 
 	now := time.Unix(1000, 0).UTC()
 
@@ -268,8 +266,8 @@ func TestPruneInvocationsPreservesUnresolvedRecords(t *testing.T) {
 	unresolved := seedUnresolvedInvocation(t, dir, now)
 	unknownInv := seedUnknownOutcomeInvocation(t, dir, now)
 
-	if err := pruneInvocations(dir, 4, now); err != nil {
-		t.Fatalf("pruneInvocations() error = %v", err)
+	if err := store.prune(4, now); err != nil {
+		t.Fatalf("prune() error = %v", err)
 	}
 
 	assertUnprunedRecords(t, dir, unresolved.ID, unknownInv.ID)
@@ -284,19 +282,19 @@ func seedResolvedInvocations(
 ) []Invocation {
 	t.Helper()
 
+	store := NewInvocationStore(dir)
 	resolved := make([]Invocation, 0, count)
 
 	for range count {
 		request := admittedRequest(t)
 
-		invocation, _, err := AdmitInvocation(t.Context(), dir, request, *now)
+		invocation, _, err := store.Admit(t.Context(), request, *now)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if err := ResolveInvocation(
+		if err := store.Resolve(
 			t.Context(),
-			dir,
 			invocation.ID,
 			outcomeOK,
 			nil,
@@ -315,7 +313,7 @@ func seedResolvedInvocations(
 func seedUnresolvedInvocation(t *testing.T, dir *privatefs.Dir, now time.Time) Invocation {
 	t.Helper()
 
-	unresolved, _, err := AdmitInvocation(t.Context(), dir, admittedRequest(t), now)
+	unresolved, _, err := NewInvocationStore(dir).Admit(t.Context(), admittedRequest(t), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,14 +324,15 @@ func seedUnresolvedInvocation(t *testing.T, dir *privatefs.Dir, now time.Time) I
 func seedUnknownOutcomeInvocation(t *testing.T, dir *privatefs.Dir, now time.Time) Invocation {
 	t.Helper()
 
-	unknownInv, _, err := AdmitInvocation(t.Context(), dir, admittedRequest(t), now)
+	store := NewInvocationStore(dir)
+
+	unknownInv, _, err := store.Admit(t.Context(), admittedRequest(t), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		t.Context(),
-		dir,
 		unknownInv.ID,
 		string(action.CodeUncertain),
 		nil,
@@ -353,14 +352,13 @@ func assertUnprunedRecords(
 ) {
 	t.Helper()
 
-	if _, err := LookupInvocation(dir, unresolvedID); err != nil {
+	store := NewInvocationStore(dir)
+
+	if _, err := store.Lookup(unresolvedID); err != nil {
 		t.Fatalf("pruning removed an unresolved record: %v", err)
 	}
 
-	if looked, err := LookupInvocation(
-		dir,
-		unknownID,
-	); err != nil ||
+	if looked, err := store.Lookup(unknownID); err != nil ||
 		looked.Outcome != string(action.CodeUncertain) {
 		t.Fatalf("pruning removed an unknown-outcome record: %v, looked=%#v", err, looked)
 	}
@@ -374,13 +372,15 @@ func assertTombstoneAndReplayFence(
 ) {
 	t.Helper()
 
+	store := NewInvocationStore(dir)
+
 	if _, err := dir.Read(retired.ID+".json", maxInvocationBytes); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("pruned record file still on disk: %v", err)
 	}
 
-	fromFence, err := LookupInvocation(dir, retired.ID)
+	fromFence, err := store.Lookup(retired.ID)
 	if err != nil {
-		t.Fatalf("LookupInvocation(pruned ID) error = %v, want tombstone", err)
+		t.Fatalf("Lookup(pruned ID) error = %v, want tombstone", err)
 	}
 
 	if fromFence.Outcome != outcomeOK || fromFence.ID != retired.ID {
@@ -393,7 +393,7 @@ func assertTombstoneAndReplayFence(
 		Action:       retired.Action,
 	}
 
-	retried, admitted, err := AdmitInvocation(t.Context(), dir, retryRequest, now.Add(time.Hour))
+	retried, admitted, err := store.Admit(t.Context(), retryRequest, now.Add(time.Hour))
 	if err != nil {
 		t.Fatalf("retrying pruned invocation ID error = %v", err)
 	}
@@ -409,9 +409,8 @@ func assertTombstoneAndReplayFence(
 	conflictRequest := retryRequest
 	conflictRequest.IntentDigest = strings.Repeat("f", 64)
 
-	if _, _, err := AdmitInvocation(
+	if _, _, err := store.Admit(
 		t.Context(),
-		dir,
 		conflictRequest,
 		now.Add(time.Hour),
 	); !errors.Is(
@@ -419,7 +418,7 @@ func assertTombstoneAndReplayFence(
 		ErrInvocationConflict,
 	) {
 		t.Fatalf(
-			"AdmitInvocation(conflicting pruned) error = %v, want %v",
+			"Admit(conflicting pruned) error = %v, want %v",
 			err,
 			ErrInvocationConflict,
 		)
@@ -428,21 +427,22 @@ func assertTombstoneAndReplayFence(
 
 func TestPruneInvocationsRefusesWhenUnresolvedRecordsFillTheStore(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 
 	now := time.Unix(1000, 0).UTC()
 
 	for range 2 {
 		request := admittedRequest(t)
 
-		if _, _, err := AdmitInvocation(t.Context(), dir, request, now); err != nil {
+		if _, _, err := store.Admit(t.Context(), request, now); err != nil {
 			t.Fatal(err)
 		}
 
 		now = now.Add(time.Second)
 	}
 
-	if err := pruneInvocations(dir, 2, now); !errors.Is(err, ErrInvocationCapacity) {
-		t.Fatalf("pruneInvocations() error = %v, want %v", err, ErrInvocationCapacity)
+	if err := store.prune(2, now); !errors.Is(err, ErrInvocationCapacity) {
+		t.Fatalf("prune() error = %v, want %v", err, ErrInvocationCapacity)
 	}
 }
 
@@ -518,68 +518,62 @@ func TestInvocationValidationRejectsInconsistentRecords(t *testing.T) {
 
 func TestAdmitInvocationHonorsCancellation(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	request := admittedRequest(t)
 
-	if _, _, err := AdmitInvocation(
+	if _, _, err := store.Admit(
 		ctx,
-		dir,
 		request,
 		time.Now(),
 	); !errors.Is(
 		err,
 		context.Canceled,
 	) {
-		t.Fatalf("AdmitInvocation() error = %v, want cancellation", err)
+		t.Fatalf("Admit() error = %v, want cancellation", err)
 	}
 }
 
 func TestResolvedInvocationKeepsOutputThatFitsTheReceipt(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 	now := time.Unix(1000, 0).UTC()
 
-	small, _, err := AdmitInvocation(t.Context(), dir, admittedRequest(t), now)
+	small, _, err := store.Admit(t.Context(), admittedRequest(t), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	output := jsontext.Value(`{"session":{"id":"$1","name":"work"}}`)
-	if err := ResolveInvocation(t.Context(), dir, small.ID, outcomeOK, output, now); err != nil {
+	if err := store.Resolve(t.Context(), small.ID, outcomeOK, output, now); err != nil {
 		t.Fatal(err)
 	}
 
-	large, _, err := AdmitInvocation(t.Context(), dir, admittedRequest(t), now)
+	large, _, err := store.Admit(t.Context(), admittedRequest(t), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	oversized := jsontext.Value(`{"name":"` + strings.Repeat("x", maxInvocationBytes) + `"}`)
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		t.Context(),
-		dir,
 		large.ID,
 		string(action.CodePartial),
 		oversized,
 		now,
 	); err != nil {
-		t.Fatalf("ResolveInvocation(oversized output) error = %v, want the outcome kept", err)
+		t.Fatalf("Resolve(oversized output) error = %v, want the outcome kept", err)
 	}
 
-	if result, err := LookupPeerInvocation(
-		dir,
-		small.ID,
-	); err != nil || !result.OK ||
+	if result, err := store.LookupPeer(small.ID); err != nil || !result.OK ||
 		string(result.Output) != string(output) {
 		t.Fatalf("small receipt = %#v, %v; want success with its output", result, err)
 	}
 
-	if result, err := LookupPeerInvocation(
-		dir,
-		large.ID,
-	); err != nil || result.Code != action.CodePartial ||
+	if result, err := store.LookupPeer(large.ID); err != nil || result.Code != action.CodePartial ||
 		len(result.Output) != 0 {
 		t.Fatalf(
 			"oversized receipt = %#v, %v; want the partial outcome without output",
@@ -591,6 +585,7 @@ func TestResolvedInvocationKeepsOutputThatFitsTheReceipt(t *testing.T) {
 
 func TestPruneInvocationsRemovesRecordsFromAnotherProtocol(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 	now := time.Unix(1000, 0).UTC()
 
 	stale := `{"version":1,"id":"0123456789abcdef0123456789abcdef","intentDigest":"` + strings.Repeat(
@@ -616,8 +611,8 @@ func TestPruneInvocationsRemovesRecordsFromAnotherProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := pruneInvocations(dir, 1, now); err != nil {
-		t.Fatalf("pruneInvocations() error = %v, want older records to free their space", err)
+	if err := store.prune(1, now); err != nil {
+		t.Fatalf("prune() error = %v, want older records to free their space", err)
 	}
 
 	if _, err := dir.Read(
@@ -630,9 +625,8 @@ func TestPruneInvocationsRemovesRecordsFromAnotherProtocol(t *testing.T) {
 		t.Fatalf("record from another protocol still on disk: %v", err)
 	}
 
-	if _, admitted, err := AdmitInvocation(
+	if _, admitted, err := store.Admit(
 		t.Context(),
-		dir,
 		admittedRequest(t),
 		now,
 	); err != nil ||

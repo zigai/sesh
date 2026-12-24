@@ -41,7 +41,9 @@ func ReadIdentity(ctx context.Context, pid int) (Identity, error) {
 		return Identity{BootID: "", StartTime: 0}, wrapError(ErrInvalidPID, "read_identity")
 	}
 
-	identity, err := readIdentity(ctx, defaultProcRoot, defaultBootIDPath, pid)
+	source := procForegroundSource{procRoot: defaultProcRoot, bootIDPath: defaultBootIDPath}
+
+	identity, err := source.readIdentity(ctx, pid)
 	if err != nil {
 		return Identity{BootID: "", StartTime: 0}, wrapError(err, "read_identity")
 	}
@@ -53,17 +55,15 @@ func ReadIdentity(ctx context.Context, pid int) (Identity, error) {
 	return identity, nil
 }
 
-func readIdentity(
+func (s procForegroundSource) readIdentity(
 	ctx context.Context,
-	procRoot string,
-	bootIDPath string,
 	pid int,
 ) (Identity, error) {
 	if err := ctx.Err(); err != nil {
 		return Identity{BootID: "", StartTime: 0}, fmt.Errorf("context canceled: %w", err)
 	}
 
-	bootID, err := readBootID(ctx, bootIDPath)
+	bootID, err := readBootID(ctx, s.bootIDPath)
 	if err != nil {
 		return Identity{BootID: "", StartTime: 0}, err
 	}
@@ -72,7 +72,7 @@ func readIdentity(
 		return Identity{BootID: "", StartTime: 0}, fmt.Errorf("context canceled: %w", err)
 	}
 
-	statPath := filepath.Join(procRoot, strconv.Itoa(pid), "stat")
+	statPath := filepath.Join(s.procRoot, strconv.Itoa(pid), "stat")
 
 	statData, err := readBoundedFile(ctx, statPath, maxStatBytes)
 	if err != nil {

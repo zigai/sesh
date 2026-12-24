@@ -356,8 +356,10 @@ func (r gitRunner) readWorktree(
 		state.status = detail.status
 	})
 
+	loc := git.Location{Worktree: worktree, GitDir: gitDir, CommonDir: commonDir}
+
 	if ctx.Err() == nil {
-		if present, ok := git.HasRemote(commonDir); ok {
+		if present, ok := loc.HasRemote(); ok {
 			state.hasRemote = present
 		} else {
 			group.Go(func() { state.hasRemote, failures[2] = r.hasRemote(ctx, worktree) })
@@ -395,11 +397,13 @@ func needsUnmergedQuery(gitDir string, commonDir string, headOID string) bool {
 		return true
 	}
 
-	if originOID, ok := git.ResolveRefOID(gitDir, commonDir, "refs/remotes/origin/HEAD"); ok {
+	loc := git.Location{GitDir: gitDir, CommonDir: commonDir}
+
+	if originOID, ok := loc.ResolveRefOID("refs/remotes/origin/HEAD"); ok {
 		return originOID != headOID
 	}
 
-	if defBranch, ok := git.DefaultOriginBranch(gitDir, commonDir); ok && defBranch == "" {
+	if defBranch, ok := loc.DefaultOriginBranch(); ok && defBranch == "" {
 		return false
 	}
 

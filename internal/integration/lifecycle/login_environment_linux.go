@@ -19,27 +19,32 @@ const (
 
 var ErrUserManagerEnvironment = errors.New("systemd user manager environment is not a string list")
 
+type sessionBus struct {
+	conn *dbus.Conn
+}
+
 // LoginEnvironment reads the environment the systemd user manager hands to the services it
 // starts. Desktop sessions import their per-login variables there, so it describes the current
 // login even for a process the manager started before the desktop came up.
 func LoginEnvironment(ctx context.Context) (map[string]string, error) {
-	session, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
+	conn, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("connect session bus: %w", err)
 	}
 
-	environment, readErr := userManagerEnvironment(ctx, session)
+	session := sessionBus{conn: conn}
+	environment, readErr := session.userManagerEnvironment(ctx)
 
-	if err := errors.Join(readErr, session.Close()); err != nil {
+	if err := errors.Join(readErr, conn.Close()); err != nil {
 		return nil, err
 	}
 
 	return environment, nil
 }
 
-func userManagerEnvironment(ctx context.Context, session *dbus.Conn) (map[string]string, error) {
+func (b sessionBus) userManagerEnvironment(ctx context.Context) (map[string]string, error) {
 	var property dbus.Variant
-	if err := session.Object(systemdBusName, dbus.ObjectPath(systemdObjectPath)).
+	if err := b.conn.Object(systemdBusName, dbus.ObjectPath(systemdObjectPath)).
 		CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, systemdManagerIface, "Environment").
 		Store(&property); err != nil {
 		return nil, fmt.Errorf("read systemd user manager environment: %w", err)

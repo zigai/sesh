@@ -300,7 +300,7 @@ func (f *prFinder) hasRemote(ctx context.Context, dir string) bool {
 			return false
 		}
 
-		if present, resolved := git.HasRemote(loc.CommonDir); resolved {
+		if present, resolved := loc.HasRemote(); resolved {
 			f.hasRemotes[dir] = present
 
 			return present
@@ -481,7 +481,7 @@ func branchOf(ctx context.Context, dir string) string {
 			return ""
 		}
 
-		if branch, _, resolved := git.HeadBranch(loc.GitDir); resolved {
+		if branch, _, resolved := loc.HeadBranch(); resolved {
 			return branch
 		}
 	}
@@ -531,7 +531,7 @@ func defaultBranch(ctx context.Context, dir string) string {
 			return ""
 		}
 
-		if branch, resolved := git.DefaultOriginBranch(loc.GitDir, loc.CommonDir); resolved {
+		if branch, resolved := loc.DefaultOriginBranch(); resolved {
 			return branch
 		}
 	}

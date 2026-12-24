@@ -38,28 +38,8 @@ func observeForegroundPlatform(ctx context.Context, req ForegroundRequest) (*Obs
 	)
 }
 
-func (s procForegroundSource) readIdentity(ctx context.Context, pid int) (Identity, error) {
-	return readIdentity(ctx, s.procRoot, s.bootIDPath, pid)
-}
-
-func (s procForegroundSource) readProcess(ctx context.Context, pid int) (foregroundProcess, error) {
-	return readLinuxForegroundProcess(ctx, s.procRoot, pid)
-}
-
 func (s procForegroundSource) readDescendants(
 	ctx context.Context,
-	pane foregroundProcess,
-) (map[int]foregroundProcess, error) {
-	return readLinuxDescendants(ctx, s.procRoot, pane)
-}
-
-func (s procForegroundSource) observe(ctx context.Context, req Request) (*Observation, error) {
-	return observeLinux(ctx, s.procRoot, s.bootIDPath, req)
-}
-
-func readLinuxDescendants(
-	ctx context.Context,
-	procRoot string,
 	pane foregroundProcess,
 ) (map[int]foregroundProcess, error) {
 	processes := map[int]foregroundProcess{pane.pid: pane}
@@ -74,7 +54,7 @@ func readLinuxDescendants(
 		pid := queue[0]
 		queue = queue[1:]
 
-		children, tasks, err := readLinuxProcessChildren(ctx, procRoot, pid)
+		children, tasks, err := s.readProcessChildren(ctx, pid)
 		totalTasks += tasks
 
 		if totalTasks > maxForegroundTasks {
@@ -89,7 +69,7 @@ func readLinuxDescendants(
 			return nil, err
 		}
 
-		queue, err = appendLinuxDescendants(ctx, procRoot, children, processes, queue)
+		queue, err = s.appendDescendants(ctx, children, processes, queue)
 		if err != nil {
 			return nil, err
 		}
@@ -98,9 +78,8 @@ func readLinuxDescendants(
 	return processes, nil
 }
 
-func appendLinuxDescendants(
+func (s procForegroundSource) appendDescendants(
 	ctx context.Context,
-	procRoot string,
 	children []int,
 	processes map[int]foregroundProcess,
 	queue []int,
@@ -114,7 +93,7 @@ func appendLinuxDescendants(
 			return nil, ErrInputTooLarge
 		}
 
-		child, present, err := readLinuxDescendant(ctx, procRoot, childPID)
+		child, present, err := s.readDescendant(ctx, childPID)
 		if err != nil {
 			return nil, err
 		}
@@ -130,12 +109,11 @@ func appendLinuxDescendants(
 	return queue, nil
 }
 
-func readLinuxDescendant(
+func (s procForegroundSource) readDescendant(
 	ctx context.Context,
-	procRoot string,
 	pid int,
 ) (foregroundProcess, bool, error) {
-	process, err := readLinuxForegroundProcess(ctx, procRoot, pid)
+	process, err := s.readProcess(ctx, pid)
 	if err != nil {
 		if isProcessGone(err) || errors.Is(err, ErrProcessZombie) {
 			return zeroForegroundProcess(), false, nil
@@ -147,8 +125,11 @@ func readLinuxDescendant(
 	return process, true, nil
 }
 
-func readLinuxProcessChildren(ctx context.Context, procRoot string, pid int) ([]int, int, error) {
-	taskPath := filepath.Join(procRoot, strconv.Itoa(pid), "task")
+func (s procForegroundSource) readProcessChildren(
+	ctx context.Context,
+	pid int,
+) ([]int, int, error) {
+	taskPath := filepath.Join(s.procRoot, strconv.Itoa(pid), "task")
 
 	taskDir, err := os.Open(taskPath)
 	if err != nil {
@@ -199,6 +180,26 @@ func readLinuxProcessChildren(ctx context.Context, procRoot string, pid int) ([]
 	return children, len(names), nil
 }
 
+func (s procForegroundSource) readProcess(
+	ctx context.Context,
+	pid int,
+) (foregroundProcess, error) {
+	data, err := readBoundedFile(
+		ctx,
+		filepath.Join(s.procRoot, strconv.Itoa(pid), "stat"),
+		maxStatBytes,
+	)
+	if err != nil {
+		if isProcessGone(err) {
+			return foregroundProcess{}, ErrProcessVanished
+		}
+
+		return foregroundProcess{}, err
+	}
+
+	return parseLinuxForegroundStat(data)
+}
+
 func readLinuxTaskChildren(ctx context.Context, path string) ([]int, error) {
 	data, err := readBoundedFile(ctx, path, maxChildrenBytes)
 	if err != nil {
@@ -217,27 +218,6 @@ func readLinuxTaskChildren(ctx context.Context, path string) ([]int, error) {
 	}
 
 	return children, nil
-}
-
-func readLinuxForegroundProcess(
-	ctx context.Context,
-	procRoot string,
-	pid int,
-) (foregroundProcess, error) {
-	data, err := readBoundedFile(
-		ctx,
-		filepath.Join(procRoot, strconv.Itoa(pid), "stat"),
-		maxStatBytes,
-	)
-	if err != nil {
-		if isProcessGone(err) {
-			return foregroundProcess{}, ErrProcessVanished
-		}
-
-		return foregroundProcess{}, err
-	}
-
-	return parseLinuxForegroundStat(data)
 }
 
 func parseLinuxForegroundStat(data []byte) (foregroundProcess, error) {

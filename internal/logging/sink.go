@@ -43,16 +43,20 @@ type Sink struct {
 	//exhaustruct:optional
 	level levelGate
 
-	path      string
-	baseName  string
-	parentDir *os.File
-	file      sinkFile
-	lockFile  *os.File
-	rotation  *rotationState
-	logger    zerolog.Logger
-	failures  writeFailures
-	closeErr  error
-	closed    bool
+	path     string
+	dir      logDir
+	file     sinkFile
+	lockFile *os.File
+	rotation *rotationState
+	logger   zerolog.Logger
+	failures writeFailures
+	closeErr error
+	closed   bool
+}
+
+type logDir struct {
+	parent   *os.File
+	baseName string
 }
 
 // writeFailures keeps the first and last write failure since the last Close and a count, so a sink
@@ -92,23 +96,23 @@ func OpenWithPolicy(path string, policy RotationPolicy) (*Sink, error) {
 		return nil, err
 	}
 
-	parentFile, baseName, err := openPinnedParentDir(cleanPath, true)
+	dir, err := openLogDir(cleanPath, true)
 	if err != nil {
 		return nil, err
 	}
 
-	lockFile, err := acquireProcessLockFile(parentFile, baseName)
+	lockFile, err := dir.acquireLock()
 	if err != nil {
-		closeErr := parentFile.Close()
+		closeErr := dir.close()
 
 		return nil, errors.Join(err, closeErr)
 	}
 
-	sink, err := setupSinkFiles(parentFile, lockFile, cleanPath, baseName, policy)
+	sink, err := dir.setupSinkFiles(lockFile, cleanPath, policy)
 	if err != nil {
 		unlockErr := setLogFileLock(lockFile, unix.LOCK_UN)
 		closeLockErr := lockFile.Close()
-		closeParentErr := parentFile.Close()
+		closeParentErr := dir.close()
 
 		return nil, errors.Join(err, unlockErr, closeLockErr, closeParentErr)
 	}
@@ -123,18 +127,16 @@ func OpenWithPolicy(path string, policy RotationPolicy) (*Sink, error) {
 	return sink, nil
 }
 
-func setupSinkFiles(
-	parentFile *os.File,
+func (d logDir) setupSinkFiles(
 	lockFile *os.File,
 	cleanPath string,
-	baseName string,
 	policy RotationPolicy,
 ) (*Sink, error) {
-	if err := cleanStaleRotationTemp(parentFile, baseName); err != nil {
+	if err := d.cleanStaleRotationTemp(); err != nil {
 		return nil, err
 	}
 
-	file, err := openOrCreateActiveFile(parentFile, cleanPath, baseName)
+	file, err := d.openOrCreateActiveFile(cleanPath)
 	if err != nil {
 		return nil, err
 	}
@@ -145,10 +147,18 @@ func setupSinkFiles(
 		return nil, errors.Join(err, closeErr)
 	}
 
-	sink := newRotatingSink(file, cleanPath, baseName, parentFile, policy)
+	sink := newRotatingSink(file, cleanPath, d, policy)
 	sink.lockFile = lockFile
 
 	return sink, nil
+}
+
+func (d logDir) fd() int {
+	return int(d.parent.Fd())
+}
+
+func (d logDir) close() error {
+	return d.parent.Close()
 }
 
 func validateInitialPath(path string) (string, error) {
@@ -166,14 +176,14 @@ func validateInitialPath(path string) (string, error) {
 	return cleanPath, nil
 }
 
-func openPinnedParentDir(path string, create bool) (*os.File, string, error) {
+func openLogDir(path string, create bool) (logDir, error) {
 	if path == "" {
-		return nil, "", wrapErr(ErrLogPathEmpty, "log_path_empty", "validate log path")
+		return logDir{}, wrapErr(ErrLogPathEmpty, "log_path_empty", "validate log path")
 	}
 
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return nil, "", wrapErr(err, "log_open_failed", "resolve absolute log path")
+		return logDir{}, wrapErr(err, "log_open_failed", "resolve absolute log path")
 	}
 
 	cleanPath := filepath.Clean(absPath)
@@ -181,12 +191,12 @@ func openPinnedParentDir(path string, create bool) (*os.File, string, error) {
 
 	parentPath, err := privatefs.ResolveSystemSymlinks(filepath.Dir(cleanPath))
 	if err != nil {
-		return nil, "", wrapErr(err, "log_open_failed", "resolve system symbolic links")
+		return logDir{}, wrapErr(err, "log_open_failed", "resolve system symbolic links")
 	}
 
 	rootFd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, "", wrapErr(err, "log_open_failed", "open filesystem root")
+		return logDir{}, wrapErr(err, "log_open_failed", "open filesystem root")
 	}
 
 	currentFd := rootFd
@@ -198,13 +208,16 @@ func openPinnedParentDir(path string, create bool) (*os.File, string, error) {
 
 		nextFd, compErr := openNextParentComponent(currentFd, part, create)
 		if compErr != nil {
-			return nil, "", compErr
+			return logDir{}, compErr
 		}
 
 		currentFd = nextFd
 	}
 
-	return os.NewFile(uintptr(currentFd), parentPath), baseName, nil
+	return logDir{
+		parent:   os.NewFile(uintptr(currentFd), parentPath),
+		baseName: baseName,
+	}, nil
 }
 
 func openNextParentComponent(currentFd int, part string, create bool) (int, error) {
@@ -286,8 +299,8 @@ func handleOpenatError(currentFd int, part string, openErr error) error {
 	return errors.Join(wrapErr(openErr, "log_open_failed", "open directory component"), closeErr)
 }
 
-func acquireProcessLockFile(parentFile *os.File, baseName string) (*os.File, error) {
-	lockFile, err := openProcessLockFileDescriptor(parentFile, baseName)
+func (d logDir) acquireLock() (*os.File, error) {
+	lockFile, err := d.openLockFileDescriptor()
 	if err != nil {
 		return nil, err
 	}
@@ -301,12 +314,8 @@ func acquireProcessLockFile(parentFile *os.File, baseName string) (*os.File, err
 	return lockFile, nil
 }
 
-func acquireProcessLockFileWithContext(
-	ctx context.Context,
-	parentFile *os.File,
-	baseName string,
-) (*os.File, error) {
-	lockFile, err := openProcessLockFileDescriptor(parentFile, baseName)
+func (d logDir) acquireLockContext(ctx context.Context) (*os.File, error) {
+	lockFile, err := d.openLockFileDescriptor()
 	if err != nil {
 		return nil, err
 	}
@@ -320,9 +329,9 @@ func acquireProcessLockFileWithContext(
 	return lockFile, nil
 }
 
-func openProcessLockFileDescriptor(parentFile *os.File, baseName string) (*os.File, error) {
-	parentFd := int(parentFile.Fd())
-	lockName := baseName + ".lock"
+func (d logDir) openLockFileDescriptor() (*os.File, error) {
+	parentFd := d.fd()
+	lockName := d.baseName + ".lock"
 
 	lockFd, err := privatefs.OpenFileAt(
 		parentFd,
@@ -373,17 +382,17 @@ func openProcessLockFileDescriptor(parentFile *os.File, baseName string) (*os.Fi
 		)
 	}
 
-	lockFile := os.NewFile(uintptr(lockFd), filepath.Join(parentFile.Name(), lockName))
+	lockFile := os.NewFile(uintptr(lockFd), filepath.Join(d.parent.Name(), lockName))
 
 	return lockFile, nil
 }
 
-func openOrCreateActiveFile(parentFile *os.File, path string, baseName string) (*os.File, error) {
-	parentFd := int(parentFile.Fd())
+func (d logDir) openOrCreateActiveFile(path string) (*os.File, error) {
+	parentFd := d.fd()
 
 	fd, openErr := unix.Openat(
 		parentFd,
-		baseName,
+		d.baseName,
 		unix.O_CREAT|unix.O_EXCL|unix.O_APPEND|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK,
 		0o600,
 	)
@@ -399,7 +408,7 @@ func openOrCreateActiveFile(parentFile *os.File, path string, baseName string) (
 		return nil, wrapErr(openErr, "log_open_failed", "create log file")
 	}
 
-	return openExisting(parentFile, path, baseName, nil)
+	return d.openExisting(path, nil)
 }
 
 func configureActiveFD(fd int, path string) (*os.File, error) {
@@ -445,16 +454,15 @@ func configureActiveFD(fd int, path string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), path), nil
 }
 
-func openExisting(
-	parentFile *os.File,
-	path string, baseName string,
+func (d logDir) openExisting(
+	path string,
 	expectedStat *unix.Stat_t,
 ) (*os.File, error) {
-	parentFd := int(parentFile.Fd())
+	parentFd := d.fd()
 
 	var pathStat unix.Stat_t
 
-	statErr := unix.Fstatat(parentFd, baseName, &pathStat, unix.AT_SYMLINK_NOFOLLOW)
+	statErr := unix.Fstatat(parentFd, d.baseName, &pathStat, unix.AT_SYMLINK_NOFOLLOW)
 	if statErr != nil {
 		return nil, wrapErr(statErr, "log_open_failed", "inspect existing log file before open")
 	}
@@ -469,7 +477,7 @@ func openExisting(
 
 	fd, err := unix.Openat(
 		parentFd,
-		baseName,
+		d.baseName,
 		unix.O_APPEND|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK,
 		0,
 	)
@@ -512,13 +520,12 @@ func openExisting(
 
 func newSink(file sinkFile) *Sink {
 	sink := &Sink{
-		path:      "",
-		baseName:  "",
-		parentDir: nil,
-		file:      file,
-		lockFile:  nil,
-		rotation:  nil,
-		logger:    zerolog.Logger{},
+		path:     "",
+		dir:      logDir{parent: nil, baseName: ""},
+		file:     file,
+		lockFile: nil,
+		rotation: nil,
+		logger:   zerolog.Logger{},
 		failures: writeFailures{
 			first:          nil,
 			last:           nil,
@@ -636,8 +643,8 @@ func (s *Sink) Close() error {
 
 	var parentCloseErr error
 
-	if s.parentDir != nil {
-		if err := s.parentDir.Close(); err != nil {
+	if s.dir.parent != nil {
+		if err := s.dir.close(); err != nil {
 			parentCloseErr = wrapErr(err, "log_close_failed", "close pinned parent directory")
 		}
 	}

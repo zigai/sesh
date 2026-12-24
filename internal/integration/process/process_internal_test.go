@@ -91,7 +91,9 @@ func assertFixtureError(
 ) {
 	t.Helper()
 
-	_, err := observeLinux(t.Context(), procRoot, bootIDPath, Request{
+	source := procForegroundSource{procRoot: procRoot, bootIDPath: bootIDPath}
+
+	_, err := source.observe(t.Context(), Request{
 		PID:             testPID,
 		ExpectedBirth:   Identity{BootID: testBootID, StartTime: testStartTime},
 		EnvironmentKeys: envKeys,
@@ -139,13 +141,15 @@ func TestObserve_ParserFixtures(t *testing.T) {
 		environ := []byte("NO_EQUALS\x00=empty-name\x00FOO=value\x00")
 		procRoot, bootIDPath := createProcFixture(t, validStat, []byte("tool\x00"), environ)
 
-		obs, err := observeLinux(t.Context(), procRoot, bootIDPath, Request{
+		source := procForegroundSource{procRoot: procRoot, bootIDPath: bootIDPath}
+
+		obs, err := source.observe(t.Context(), Request{
 			PID:             testPID,
 			ExpectedBirth:   Identity{BootID: testBootID, StartTime: testStartTime},
 			EnvironmentKeys: []string{"NO_EQUALS", "FOO"},
 		})
 		if err != nil {
-			t.Fatalf("observeLinux: %v", err)
+			t.Fatalf("observe: %v", err)
 		}
 
 		if len(obs.Environment) != 2 || obs.Environment[0].State != "absent" ||
@@ -182,7 +186,9 @@ func TestObserve_ParserFixtures(t *testing.T) {
 		environ := []byte("OTHER=1\x00OTHER=2\x00FOO=target\x00")
 		procRoot, bootIDPath := createProcFixture(t, validStat, []byte("tool\x00"), environ)
 
-		obs, err := observeLinux(t.Context(), procRoot, bootIDPath, Request{
+		source := procForegroundSource{procRoot: procRoot, bootIDPath: bootIDPath}
+
+		obs, err := source.observe(t.Context(), Request{
 			PID:             testPID,
 			ExpectedBirth:   Identity{BootID: testBootID, StartTime: testStartTime},
 			EnvironmentKeys: []string{"FOO"},
@@ -432,7 +438,9 @@ func TestObserve_SyntheticPrivatePathSanitization(t *testing.T) {
 	privateProcRoot := "/private/super/secret/proc/path"
 	privateBootID := filepath.Join(privateProcRoot, "boot_id")
 
-	_, err := observeLinux(t.Context(), privateProcRoot, privateBootID, Request{
+	source := procForegroundSource{procRoot: privateProcRoot, bootIDPath: privateBootID}
+
+	_, err := source.observe(t.Context(), Request{
 		PID:             testPID,
 		ExpectedBirth:   Identity{BootID: testBootID, StartTime: testStartTime},
 		EnvironmentKeys: nil,

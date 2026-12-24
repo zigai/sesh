@@ -95,7 +95,7 @@ func runAutosaveSaveIfDue(cmd *cobra.Command, _ []string) error {
 
 	if !env.decision.Due {
 		skipped := newOutcome(decisionStatus(env.decision), env.decision.Reason)
-		skipped.history = historyState(env)
+		skipped.history = env.historyState()
 
 		return renderAutosaveResult(ctx, cmd, env, skipped)
 	}
@@ -131,7 +131,7 @@ func executeAutosaveSave(ctx context.Context, cmd *cobra.Command, env Env) error
 	if pending := findPendingRestore(ctx, cmd, server, repo); pending.sessions > 0 {
 		switch decidePendingRestore(ctx, env, server, repo, pending) {
 		case pendingRestoreSave:
-			reportRestoreIncomplete(ctx, env, pending)
+			env.reportRestoreIncomplete(ctx, pending)
 		case pendingRestoreRun:
 			return runLateStartupRestore(ctx, cmd, env, repo, pending)
 		case pendingRestoreHold:
@@ -176,7 +176,7 @@ func finishAutosave(
 
 		skipped := newOutcome(statusSkipped, reasonCaptureChanged)
 		skipped.attempt = result.Attempt
-		skipped.history = historyState(env)
+		skipped.history = env.historyState()
 
 		return errors.Join(
 			renderAutosaveResult(ctx, cmd, env, skipped),
@@ -193,7 +193,7 @@ func finishAutosave(
 			ctx,
 			cmd,
 			env,
-			failedSaveOutcome(env, result, saveErr),
+			env.failedSaveOutcome(result, saveErr),
 			errors.Join(
 				oops.In("cli").With("operation", "autosave_save").Wrap(saveErr),
 				wrapCloseError(closeErr),
@@ -211,7 +211,7 @@ func finishAutosave(
 		Uncertain:  false,
 	}, nil)
 
-	maintenanceErr := maintainAfterAutosave(ctx, repo, env, decision)
+	maintenanceErr := env.maintainAfterAutosave(ctx, repo, decision)
 
 	closeErr := repo.Close()
 	lockErr := lock.Release()
@@ -220,7 +220,7 @@ func finishAutosave(
 	outcome.attempt = result.Attempt
 	outcome.generation = result.Generation
 	outcome.snapshot = result.Status
-	outcome.history = historyState(env)
+	outcome.history = env.historyState()
 
 	if maintenanceErr != nil {
 		outcome.maintenance = maintenanceFailed
@@ -228,7 +228,7 @@ func finishAutosave(
 
 	var bookkeepingErr error
 	if decision.Record {
-		bookkeepingErr = recordCompletedAutosave(ctx, env, &outcome)
+		bookkeepingErr = env.recordCompletedAutosave(ctx, &outcome)
 	}
 
 	renderErr := renderAutosaveResult(ctx, cmd, env, outcome)
@@ -315,7 +315,7 @@ func runFinalSave(
 
 	// A failure before the server was identified says nothing about a server the coordinator
 	// already saved, so it must not replace that record.
-	if !announced && status.ServerPID == 0 && announcedStopSavedRecently(ctx, env) {
+	if !announced && status.ServerPID == 0 && env.announcedStopSavedRecently(ctx) {
 		return outcome, saveErr, nil
 	}
 
@@ -341,7 +341,7 @@ func executeFinalSave(
 	announced bool,
 ) (outcome, automation.FinalSaveStatus, error) {
 	outcome := newOutcome(statusSaved, automation.ReasonShutdownAdmit)
-	outcome.history = historyState(env)
+	outcome.history = env.historyState()
 
 	status := newFinalSaveStatus()
 
@@ -374,7 +374,7 @@ func executeFinalSave(
 
 	server, identity, selected, reason, err := openFinalSaveTarget(ctx, cmd, env.workspace)
 	if err != nil {
-		if !announced && serverLost(reason) && announcedStopSavedRecently(ctx, env) {
+		if !announced && serverLost(reason) && env.announcedStopSavedRecently(ctx) {
 			outcome.status, outcome.reason = statusSkipped, reasonAnnouncedStopSaved
 
 			return outcome, status, errors.Join(wrapCloseError(repo.Close()), lock.Release())
@@ -454,7 +454,7 @@ func executeFinalSave(
 		)
 	}
 
-	bookkeepingErr := recordFinalSaveBookkeeping(ctx, env, &outcome, &status)
+	bookkeepingErr := env.recordFinalSaveBookkeeping(ctx, &outcome, &status)
 	if result.Status != "complete" && result.Status != "best_effort" {
 		status.Result = automation.FinalSaveIncomplete
 		status.Reason = "parity_incomplete"
@@ -483,7 +483,7 @@ func finalSaveSkipReason(
 	selected []gotmux.SessionID,
 	announced bool,
 ) (string, int) {
-	if !announced && announcedStopSaved(ctx, env, identity) {
+	if !announced && env.announcedStopSaved(ctx, identity) {
 		return reasonAnnouncedStopSaved, 0
 	}
 
@@ -492,7 +492,7 @@ func finalSaveSkipReason(
 	}
 
 	if pending := findPendingRestore(ctx, cmd, server, repo); pending.sessions > 0 {
-		reportPendingRestore(ctx, env, pending)
+		env.reportPendingRestore(ctx, pending)
 
 		return reasonRestorePending, pending.sessions
 	}
@@ -541,20 +541,20 @@ func serverLost(reason string) bool {
 	return reason == "server_gone" || reason == "server_unavailable"
 }
 
-func announcedStopSaved(ctx context.Context, env Env, identity gotmux.ServerIdentity) bool {
-	status, ok := readFinalSaveStatus(ctx, env)
+func (e Env) announcedStopSaved(ctx context.Context, identity gotmux.ServerIdentity) bool {
+	status, ok := e.readFinalSaveStatus(ctx)
 
 	return ok && status.CoversAnnouncedStop(identity.PID, identity.Started.Unix())
 }
 
-func announcedStopSavedRecently(ctx context.Context, env Env) bool {
-	status, ok := readFinalSaveStatus(ctx, env)
+func (e Env) announcedStopSavedRecently(ctx context.Context) bool {
+	status, ok := e.readFinalSaveStatus(ctx)
 
 	return ok && status.CoversRecentAnnouncedStop(time.Now(), announcedStopWindow)
 }
 
-func readFinalSaveStatus(ctx context.Context, env Env) (automation.FinalSaveStatus, bool) {
-	status, err := automation.ReadFinalSaveStatus(env.workspace.FinalSaveStatus)
+func (e Env) readFinalSaveStatus(ctx context.Context) (automation.FinalSaveStatus, bool) {
+	status, err := automation.ReadFinalSaveStatus(e.workspace.FinalSaveStatus)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			logStateUnavailable(ctx, "final_save_state", err)
@@ -628,12 +628,12 @@ func finalSaveLockFailure(
 	)
 }
 
-func failedSaveOutcome(env Env, result engine.SaveResult, saveErr error) outcome {
+func (e Env) failedSaveOutcome(result engine.SaveResult, saveErr error) outcome {
 	outcome := newOutcome(statusFailed, automation.ReasonSaveFailed)
 	outcome.attempt = result.Attempt
 	outcome.generation = result.Generation
 	outcome.snapshot = result.Status
-	outcome.history = historyState(env)
+	outcome.history = e.historyState()
 
 	if errors.Is(saveErr, store.ErrUncertain) {
 		outcome.status = automation.CompletionUncertain
@@ -670,14 +670,13 @@ func handleFinalSaveError(
 	outcome.reason = reason
 }
 
-func recordFinalSaveBookkeeping(
+func (e Env) recordFinalSaveBookkeeping(
 	ctx context.Context,
-	env Env,
 	outcome *outcome,
 	status *automation.FinalSaveStatus,
 ) error {
 	bookkeepingCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bookkeepingTimeout)
-	bookkeepingErr := recordAutosave(bookkeepingCtx, env.workspace.History, time.Now().Unix())
+	bookkeepingErr := recordAutosave(bookkeepingCtx, e.workspace.History, time.Now().Unix())
 
 	cancel()
 
@@ -699,17 +698,16 @@ func recordFinalSaveBookkeeping(
 	)
 }
 
-func maintainAfterAutosave(
+func (e Env) maintainAfterAutosave(
 	ctx context.Context,
 	repo *store.Repository,
-	env Env,
 	decision automation.CompletionDecision,
 ) error {
-	if !decision.Record || !automation.MaintenanceDue(env.lastSavedUnix, time.Now()) {
+	if !decision.Record || !automation.MaintenanceDue(e.lastSavedUnix, time.Now()) {
 		return nil
 	}
 
-	return maintainAutosaveRepository(ctx, repo, env.workspace.Config.Snapshot)
+	return maintainAutosaveRepository(ctx, repo, e.workspace.Config.Snapshot)
 }
 
 func maintainAutosaveRepository(
@@ -741,12 +739,12 @@ func skipAutosaveWithoutServer(
 	env Env,
 	repo *store.Repository,
 ) error {
-	restorable := reportRestorableSessions(ctx, env, repo)
+	restorable := env.reportRestorableSessions(ctx, repo)
 	closeErr := wrapCloseError(repo.Close())
 
 	idle := newOutcome(statusSkipped, reasonTmuxNotRunning)
-	idle.history = historyState(env)
-	idle.repository = repositoryState(ctx, env)
+	idle.history = env.historyState()
+	idle.repository = env.repositoryState(ctx)
 	idle.restorable = restorable
 
 	return errors.Join(renderAutosaveResult(ctx, cmd, env, idle), closeErr)
@@ -761,16 +759,16 @@ func skipAutosaveWithoutSessions(
 	closeErr := wrapCloseError(repo.Close())
 
 	empty := newOutcome(statusSkipped, reasonNoSessions)
-	empty.history = historyState(env)
+	empty.history = env.historyState()
 
 	return errors.Join(renderAutosaveResult(ctx, cmd, env, empty), closeErr)
 }
 
-func recordCompletedAutosave(ctx context.Context, env Env, outcome *outcome) error {
+func (e Env) recordCompletedAutosave(ctx context.Context, outcome *outcome) error {
 	bookkeepingCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bookkeepingTimeout)
 	defer cancel()
 
-	if err := recordAutosave(bookkeepingCtx, env.workspace.History, time.Now().Unix()); err != nil {
+	if err := recordAutosave(bookkeepingCtx, e.workspace.History, time.Now().Unix()); err != nil {
 		return clibase.NewExitError(
 			clibase.ExitCodeGeneral,
 			errors.Join(errAutosaveBookkeeping, err),
@@ -802,7 +800,7 @@ func runLateStartupRestore(
 	// The episode is claimed under the lock once login is ready, so a busy lock or deferred
 	// pre-login wait leaves the late restore eligible while a refused restore is not retried.
 	return restoreUnderLockWithClaim(ctx, cmd, env, held, func() (bool, error) {
-		return claimPendingEpisode(env, pending)
+		return env.claimPendingEpisode(pending)
 	})
 }
 
@@ -813,11 +811,11 @@ func skipAutosaveWhileRestorePending(
 	repo *store.Repository,
 	pending pendingRestore,
 ) error {
-	reportPendingRestore(ctx, env, pending)
+	env.reportPendingRestore(ctx, pending)
 
 	skipped := newOutcome(statusSkipped, reasonRestorePending)
-	skipped.history = historyState(env)
-	skipped.repository = repositoryState(ctx, env)
+	skipped.history = env.historyState()
+	skipped.repository = env.repositoryState(ctx)
 	skipped.restorable = pending.sessions
 
 	closeErr := wrapCloseError(repo.Close())
@@ -836,8 +834,8 @@ func handleAutosaveLockError(
 
 	if errors.Is(err, automation.ErrSaveLockBusy) {
 		busy := newOutcome(statusSkipped, reasonLockBusy)
-		busy.history = historyState(env)
-		busy.repository = repositoryState(ctx, env)
+		busy.history = env.historyState()
+		busy.repository = env.repositoryState(ctx)
 
 		return errors.Join(renderAutosaveResult(ctx, cmd, env, busy), closeErr)
 	}

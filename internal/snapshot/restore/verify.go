@@ -100,6 +100,15 @@ type activeUnderFloating struct {
 	recent   gotmux.PaneID
 }
 
+type verifier struct {
+	server     *gotmux.Server
+	plan       Plan
+	identities RuntimeIdentities
+	ownership  Ownership
+	state      *verifiedState
+	report     *VerificationReport
+}
+
 func (r *VerificationReport) mismatch(domain string, entity string, reason string) {
 	r.mismatchNamed(domain, entity, reason, nil)
 }
@@ -147,38 +156,53 @@ func Verify(
 	receipts map[string]string,
 	ownership Ownership,
 ) (VerificationReport, error) {
-	report := VerificationReport{
-		Verified:      false,
-		Sessions:      0,
-		Windows:       0,
-		Panes:         0,
-		Links:         0,
-		Mismatches:    nil,
-		Advisories:    nil,
-		VerifiedSteps: nil,
-		RuntimePanes:  nil,
-	}
-
 	identities, err := ResolveRuntimeIdentities(ctx, server, plan, receipts)
 	if err != nil {
-		return report, err
+		return VerificationReport{}, err
 	}
 
-	report.RuntimePanes = make(map[string]string, len(identities.Panes))
+	v := newVerifier(server, plan, identities, ownership)
+
+	v.report.RuntimePanes = make(map[string]string, len(identities.Panes))
 	for sourceID, runtimeID := range identities.Panes {
-		report.RuntimePanes[sourceID] = string(runtimeID)
+		v.report.RuntimePanes[sourceID] = string(runtimeID)
 	}
 
-	state := newVerifiedState()
+	v.verifySessions(ctx)
+	v.verifyWindows(ctx)
+	v.verifyScopedState(ctx)
 
-	verifySessions(ctx, server, plan, identities, state, &report)
-	verifyWindows(ctx, server, plan, identities, state, &report)
-	verifyScopedState(ctx, server, plan, identities, ownership, state, &report)
+	v.report.VerifiedSteps = v.verifiedSteps()
+	v.report.Verified = len(v.report.Mismatches) == 0 &&
+		len(v.report.VerifiedSteps) == len(plan.Steps)
 
-	report.VerifiedSteps = verifiedSteps(plan, state)
-	report.Verified = len(report.Mismatches) == 0 && len(report.VerifiedSteps) == len(plan.Steps)
+	return *v.report, nil
+}
 
-	return report, nil
+func newVerifier(
+	server *gotmux.Server,
+	plan Plan,
+	identities RuntimeIdentities,
+	ownership Ownership,
+) *verifier {
+	return &verifier{
+		server:     server,
+		plan:       plan,
+		identities: identities,
+		ownership:  ownership,
+		state:      newVerifiedState(),
+		report: &VerificationReport{
+			Verified:      false,
+			Sessions:      0,
+			Windows:       0,
+			Panes:         0,
+			Links:         0,
+			Mismatches:    nil,
+			Advisories:    nil,
+			VerifiedSteps: nil,
+			RuntimePanes:  nil,
+		},
+	}
 }
 
 func newVerifiedState() *verifiedState {
@@ -216,67 +240,56 @@ func expectedSlotsBySession(plan Plan) map[string]map[int]slotExpectation {
 	return slots
 }
 
-func verifySessions(
-	ctx context.Context,
-	server *gotmux.Server,
-	plan Plan,
-	identities RuntimeIdentities,
-	state *verifiedState,
-	report *VerificationReport,
-) {
+func (v *verifier) verifySessions(ctx context.Context) {
 	groupNames := map[string]string{}
-	for _, group := range plan.SourceGraph.Groups {
+	for _, group := range v.plan.SourceGraph.Groups {
 		groupNames[group.ID] = string(group.Name)
 	}
 
-	expectedSlots := expectedSlotsBySession(plan)
+	expectedSlots := expectedSlotsBySession(v.plan)
 
-	for _, session := range plan.SourceGraph.Sessions {
-		runtimeID, ok := identities.Sessions[session.ID]
+	for _, session := range v.plan.SourceGraph.Sessions {
+		runtimeID, ok := v.identities.Sessions[session.ID]
 		if !ok {
-			report.mismatch(MismatchSession, session.ID, "runtime_identity_missing")
+			v.report.mismatch(MismatchSession, session.ID, "runtime_identity_missing")
 
 			continue
 		}
 
-		handle, err := server.Session(ctx, runtimeID)
+		handle, err := v.server.Session(ctx, runtimeID)
 		if err != nil {
-			report.mismatch(MismatchSession, session.ID, "session_unavailable")
+			v.report.mismatch(MismatchSession, session.ID, "session_unavailable")
 
 			continue
 		}
 
-		report.Sessions++
+		v.report.Sessions++
 
-		sessionOK := verifySessionIdentity(ctx, handle, session, groupNames, report)
+		sessionOK := v.verifySessionIdentity(ctx, handle, session, groupNames)
 
-		state.session[session.ID] = sessionOK
-		state.group[session.ID] = sessionOK
+		v.state.session[session.ID] = sessionOK
+		v.state.group[session.ID] = sessionOK
 
-		navOK := verifySessionLinks(
+		navOK := v.verifySessionLinks(
 			ctx,
 			handle,
-			identities,
 			expectedSlots[session.ID],
 			session.ID,
-			state,
-			report,
 		)
 
-		state.nav[session.ID] = navOK
+		v.state.nav[session.ID] = navOK
 	}
 }
 
-func verifySessionIdentity(
+func (v *verifier) verifySessionIdentity(
 	ctx context.Context,
 	handle gotmux.Session,
 	session model.Session,
 	groupNames map[string]string,
-	report *VerificationReport,
 ) bool {
 	info, err := handle.Info(ctx)
 	if err != nil {
-		report.mismatch(MismatchSession, session.ID, "session_unreadable")
+		v.report.mismatch(MismatchSession, session.ID, "session_unreadable")
 
 		return false
 	}
@@ -284,7 +297,7 @@ func verifySessionIdentity(
 	ok := true
 
 	if info.Name != string(session.Name) {
-		report.mismatch(MismatchSession, session.ID, "session_name_mismatch")
+		v.report.mismatch(MismatchSession, session.ID, "session_name_mismatch")
 
 		ok = false
 	}
@@ -292,7 +305,7 @@ func verifySessionIdentity(
 	expectedDir := string(session.Directory)
 	if expectedDir != "" && info.Path != expectedDir &&
 		statSavedWorkingDirectory(expectedDir) == nil {
-		report.mismatch(MismatchSession, session.ID, "session_directory_mismatch")
+		v.report.mismatch(MismatchSession, session.ID, "session_directory_mismatch")
 
 		ok = false
 	}
@@ -308,7 +321,7 @@ func verifySessionIdentity(
 	}
 
 	if observedGroup != expectedGroup {
-		report.mismatch(MismatchGroup, session.ID, "session_group_mismatch")
+		v.report.mismatch(MismatchGroup, session.ID, "session_group_mismatch")
 
 		ok = false
 	}
@@ -316,18 +329,15 @@ func verifySessionIdentity(
 	return ok
 }
 
-func verifySessionLinks(
+func (v *verifier) verifySessionLinks(
 	ctx context.Context,
 	handle gotmux.Session,
-	identities RuntimeIdentities,
 	expected map[int]slotExpectation,
 	session string,
-	state *verifiedState,
-	report *VerificationReport,
 ) bool {
 	_, links, err := handle.WindowInfos(ctx)
 	if err != nil {
-		report.mismatch(MismatchLink, session, "session_links_unreadable")
+		v.report.mismatch(MismatchLink, session, "session_links_unreadable")
 
 		return false
 	}
@@ -340,7 +350,7 @@ func verifySessionLinks(
 	navOK := len(observed) == len(expected)
 
 	if len(observed) != len(expected) {
-		report.mismatch(MismatchLink, session, "slot_count_mismatch")
+		v.report.mismatch(MismatchLink, session, "slot_count_mismatch")
 	}
 
 	slots := make([]int, 0, len(expected))
@@ -355,16 +365,16 @@ func verifySessionLinks(
 
 		link, ok := observed[slot]
 		if !ok {
-			report.mismatch(MismatchLink, session, "slot_missing")
+			v.report.mismatch(MismatchLink, session, "slot_missing")
 
 			navOK = false
 
 			continue
 		}
 
-		windowID, ok := identities.Windows[want.window]
+		windowID, ok := v.identities.Windows[want.window]
 		if !ok {
-			report.mismatch(MismatchLink, session, "slot_receipt_missing")
+			v.report.mismatch(MismatchLink, session, "slot_receipt_missing")
 
 			navOK = false
 
@@ -372,60 +382,58 @@ func verifySessionLinks(
 		}
 
 		if link.WindowID != windowID {
-			report.mismatch(MismatchLink, session, "window_identity_mismatch")
+			v.report.mismatch(MismatchLink, session, "window_identity_mismatch")
 
 			navOK = false
 
 			continue
 		}
 
-		state.slot[slotKey{session: session, index: slot}] = true
-		report.Links++
+		v.state.slot[slotKey{session: session, index: slot}] = true
+		v.report.Links++
 
-		navOK = verifySlotNavigation(ctx, handle, session, link, want, report) && navOK
+		navOK = v.verifySlotNavigation(ctx, handle, session, link, want) && navOK
 	}
 
 	return navOK
 }
 
-func verifySlotNavigation(
+func (v *verifier) verifySlotNavigation(
 	ctx context.Context,
 	handle gotmux.Session,
 	session string,
 	link gotmux.WindowLinkInfo,
 	want slotExpectation,
-	report *VerificationReport,
 ) bool {
 	navOK := true
 	slot := strconv.Itoa(link.Index)
 
 	if link.Active != want.active {
-		navOK = verifyNavigation(ctx, handle, session, slot, "active_slot_mismatch", report)
+		navOK = v.verifyNavigation(ctx, handle, session, slot, "active_slot_mismatch")
 	}
 
 	if containsFlag(link.Flags, '-') != want.last {
-		navOK = verifyNavigation(ctx, handle, session, slot, "last_slot_mismatch", report) && navOK
+		navOK = v.verifyNavigation(ctx, handle, session, slot, "last_slot_mismatch") && navOK
 	}
 
 	return navOK
 }
 
-func verifyNavigation(
+func (v *verifier) verifyNavigation(
 	ctx context.Context,
 	handle gotmux.Session,
 	session string,
 	slot string,
 	reason string,
-	report *VerificationReport,
 ) bool {
 	// Once a client has been in the session, its current and last windows are the client's.
 	if clientVisited(ctx, handle) {
-		report.advisory(MismatchNavigation, session, "navigation_changed_by_client")
+		v.report.advisory(MismatchNavigation, session, "navigation_changed_by_client")
 
 		return true
 	}
 
-	report.mismatchNamed(MismatchNavigation, session, reason, []string{slot})
+	v.report.mismatchNamed(MismatchNavigation, session, reason, []string{slot})
 
 	return false
 }
@@ -447,61 +455,50 @@ func containsFlag(flags string, flag byte) bool {
 	return false
 }
 
-func verifyWindows(
-	ctx context.Context,
-	server *gotmux.Server,
-	plan Plan,
-	identities RuntimeIdentities,
-	state *verifiedState,
-	report *VerificationReport,
-) {
+func (v *verifier) verifyWindows(ctx context.Context) {
 	panesByWindow := map[string][]model.Pane{}
 
-	for _, pane := range plan.SourceGraph.Panes {
+	for _, pane := range v.plan.SourceGraph.Panes {
 		panesByWindow[pane.Window] = append(panesByWindow[pane.Window], pane)
 	}
 
-	for _, window := range plan.SourceGraph.Windows {
-		verifyWindow(ctx, server, window, panesByWindow[window.ID], identities, state, report)
+	for _, window := range v.plan.SourceGraph.Windows {
+		v.verifyWindow(ctx, window, panesByWindow[window.ID])
 	}
 }
 
-func verifyWindow(
+func (v *verifier) verifyWindow(
 	ctx context.Context,
-	server *gotmux.Server,
 	window model.Window,
 	expectedPanes []model.Pane,
-	identities RuntimeIdentities,
-	state *verifiedState,
-	report *VerificationReport,
 ) {
-	runtimeID, ok := identities.Windows[window.ID]
+	runtimeID, ok := v.identities.Windows[window.ID]
 	if !ok {
-		report.mismatch(MismatchWindow, window.ID, "runtime_identity_missing")
+		v.report.mismatch(MismatchWindow, window.ID, "runtime_identity_missing")
 
 		return
 	}
 
-	handle, err := server.Window(ctx, runtimeID)
+	handle, err := v.server.Window(ctx, runtimeID)
 	if err != nil {
-		report.mismatch(MismatchWindow, window.ID, "window_unavailable")
+		v.report.mismatch(MismatchWindow, window.ID, "window_unavailable")
 
 		return
 	}
 
-	report.Windows++
+	v.report.Windows++
 
-	windowOK, zoomOK := verifyWindowIdentity(ctx, handle, window, report)
+	windowOK, zoomOK := v.verifyWindowIdentity(ctx, handle, window)
 
-	state.window[window.ID] = windowOK
-	state.zoom[window.ID] = zoomOK
+	v.state.window[window.ID] = windowOK
+	v.state.zoom[window.ID] = zoomOK
 
 	allPanes, paneErr := handle.PanesWith(
 		ctx,
 		gotmux.QueryOptions{Filter: "", ExtraFields: []string{floatingPaneField}},
 	)
 	if paneErr != nil {
-		report.mismatch(MismatchPane, window.ID, "window_panes_unreadable")
+		v.report.mismatch(MismatchPane, window.ID, "window_panes_unreadable")
 
 		return
 	}
@@ -509,38 +506,26 @@ func verifyWindow(
 	observedPanes, floating := splitFloatingPanes(allPanes)
 
 	if len(observedPanes) != len(expectedPanes) {
-		report.mismatch(MismatchPane, window.ID, "pane_count_mismatch")
+		v.report.mismatch(MismatchPane, window.ID, "pane_count_mismatch")
 	}
 
-	layout, layoutOK := verifyWindowLayout(
-		ctx,
-		handle,
-		window,
-		identities,
-		allPanes,
-		report,
-	)
-	state.layout[window.ID] = layoutOK
-	state.active[window.ID] = verifyActivePane(
+	layout, layoutOK := v.verifyWindowLayout(ctx, handle, window, allPanes)
+	v.state.layout[window.ID] = layoutOK
+	v.state.active[window.ID] = v.verifyActivePane(
 		ctx,
 		handle,
 		expectedPanes,
-		identities,
 		activeUnderFloating{floating: floating, recent: gotmux.PaneID(layout.Recent)},
-		report,
 	)
 
-	verifyWindowPanes(ctx, handle, observedPanes, expectedPanes, identities, state, report)
+	v.verifyWindowPanes(ctx, handle, observedPanes, expectedPanes)
 }
 
-func verifyWindowPanes(
+func (v *verifier) verifyWindowPanes(
 	ctx context.Context,
 	handle gotmux.Window,
 	observedPanes []gotmux.PaneInfo,
 	expectedPanes []model.Pane,
-	identities RuntimeIdentities,
-	state *verifiedState,
-	report *VerificationReport,
 ) {
 	observedByID := make(map[gotmux.PaneID]gotmux.PaneInfo, len(observedPanes))
 	for _, pane := range observedPanes {
@@ -551,37 +536,37 @@ func verifyWindowPanes(
 	sourceBase := minExpectedPaneIndex(expectedPanes)
 
 	for _, pane := range expectedPanes {
-		paneID, ok := identities.Panes[pane.ID]
+		paneID, ok := v.identities.Panes[pane.ID]
 		if !ok {
-			report.mismatch(MismatchPane, pane.ID, "runtime_identity_missing")
+			v.report.mismatch(MismatchPane, pane.ID, "runtime_identity_missing")
 
 			continue
 		}
 
 		observedPane, ok := observedByID[paneID]
 		if !ok {
-			report.mismatch(MismatchPane, pane.ID, "pane_missing")
+			v.report.mismatch(MismatchPane, pane.ID, "pane_missing")
 
 			continue
 		}
 
-		report.Panes++
+		v.report.Panes++
 
 		expectedIndex := targetBase + (pane.Index - sourceBase)
 
 		paneOK := observedPane.Index == expectedIndex
 		if !paneOK {
-			report.mismatch(MismatchPane, pane.ID, "pane_index_mismatch")
+			v.report.mismatch(MismatchPane, pane.ID, "pane_index_mismatch")
 		}
 
 		// Titles belong to the programs running in the pane: shells and agents rewrite them as soon
 		// as they start, so a later difference is advisory and equality is never claimed.
 		if observedPane.Title != string(pane.Title) {
-			report.advisory(MismatchPane, pane.ID, "pane_title_changed")
+			v.report.advisory(MismatchPane, pane.ID, "pane_title_changed")
 		}
 
-		state.pane[pane.ID] = paneOK
-		state.title[pane.ID] = paneOK
+		v.state.pane[pane.ID] = paneOK
+		v.state.title[pane.ID] = paneOK
 	}
 }
 
@@ -626,15 +611,14 @@ func windowNameIsAutomatic(ctx context.Context, handle gotmux.Window, window mod
 	return false
 }
 
-func verifyWindowIdentity(
+func (v *verifier) verifyWindowIdentity(
 	ctx context.Context,
 	handle gotmux.Window,
 	window model.Window,
-	report *VerificationReport,
 ) (bool, bool) {
 	info, err := handle.Info(ctx)
 	if err != nil {
-		report.mismatch(MismatchWindow, window.ID, "window_unreadable")
+		v.report.mismatch(MismatchWindow, window.ID, "window_unreadable")
 
 		return false, false
 	}
@@ -645,23 +629,23 @@ func verifyWindowIdentity(
 		if windowNameIsAutomatic(ctx, handle, window) {
 			// With automatic-rename on, tmux renames the window to its running program, so the
 			// name is the program's to change after restore, not a restored fact.
-			report.advisory(MismatchWindow, window.ID, "window_name_changed")
+			v.report.advisory(MismatchWindow, window.ID, "window_name_changed")
 		} else {
-			report.mismatch(MismatchWindow, window.ID, "window_name_mismatch")
+			v.report.mismatch(MismatchWindow, window.ID, "window_name_mismatch")
 
 			ok = false
 		}
 	}
 
 	if info.Width != window.Width || info.Height != window.Height {
-		report.mismatch(MismatchGeometry, window.ID, "window_size_mismatch")
+		v.report.mismatch(MismatchGeometry, window.ID, "window_size_mismatch")
 
 		ok = false
 	}
 
 	zoomOK := info.Zoomed == window.Zoomed
 	if !zoomOK {
-		report.mismatch(MismatchWindow, window.ID, "zoom_mismatch")
+		v.report.mismatch(MismatchWindow, window.ID, "zoom_mismatch")
 
 		ok = false
 	}
@@ -669,19 +653,17 @@ func verifyWindowIdentity(
 	return ok, zoomOK
 }
 
-func verifyWindowLayout(
+func (v *verifier) verifyWindowLayout(
 	ctx context.Context,
 	handle gotmux.Window,
 	window model.Window,
-	identities RuntimeIdentities,
 	observedPanes []gotmux.PaneInfo,
-	report *VerificationReport,
 ) (tmuxserver.WindowLayout, bool) {
 	var none tmuxserver.WindowLayout
 
 	info, err := handle.Info(ctx)
 	if err != nil {
-		report.mismatch(MismatchGeometry, window.ID, "window_layout_unreadable")
+		v.report.mismatch(MismatchGeometry, window.ID, "window_layout_unreadable")
 
 		return none, false
 	}
@@ -693,7 +675,7 @@ func verifyWindowLayout(
 
 	observed, err := tmuxserver.DecodeLayout(info.Layout, paneNames)
 	if err != nil {
-		report.mismatch(MismatchGeometry, window.ID, "window_layout_undecodable")
+		v.report.mismatch(MismatchGeometry, window.ID, "window_layout_undecodable")
 
 		return none, false
 	}
@@ -702,9 +684,9 @@ func verifyWindowLayout(
 	collectLayoutLeaves(window.Layout, &expected)
 
 	for i := range expected {
-		runtimeID, ok := identities.Panes[expected[i].runtime]
+		runtimeID, ok := v.identities.Panes[expected[i].runtime]
 		if !ok {
-			report.mismatch(MismatchGeometry, window.ID, "pane_receipt_missing")
+			v.report.mismatch(MismatchGeometry, window.ID, "pane_receipt_missing")
 
 			return observed, false
 		}
@@ -719,14 +701,14 @@ func verifyWindowLayout(
 	sortLayoutLeaves(actual)
 
 	if len(expected) != len(actual) {
-		report.mismatch(MismatchGeometry, window.ID, "pane_layout_count_mismatch")
+		v.report.mismatch(MismatchGeometry, window.ID, "pane_layout_count_mismatch")
 
 		return observed, false
 	}
 
 	for i := range expected {
 		if expected[i] != actual[i] {
-			report.mismatch(MismatchGeometry, window.ID, "pane_layout_mismatch")
+			v.report.mismatch(MismatchGeometry, window.ID, "pane_layout_mismatch")
 
 			return observed, false
 		}
@@ -794,13 +776,11 @@ func sortLayoutLeaves(leaves []layoutLeaf) {
 	})
 }
 
-func verifyActivePane(
+func (v *verifier) verifyActivePane(
 	ctx context.Context,
 	handle gotmux.Window,
 	expectedPanes []model.Pane,
-	identities RuntimeIdentities,
 	underFloating activeUnderFloating,
-	report *VerificationReport,
 ) bool {
 	expectedActive := ""
 
@@ -816,22 +796,22 @@ func verifyActivePane(
 		return true
 	}
 
-	runtimeActive, ok := identities.Panes[expectedActive]
+	runtimeActive, ok := v.identities.Panes[expectedActive]
 	if !ok {
-		report.mismatch(MismatchPane, expectedActive, "runtime_identity_missing")
+		v.report.mismatch(MismatchPane, expectedActive, "runtime_identity_missing")
 
 		return false
 	}
 
 	activePane, err := handle.ActivePane(ctx)
 	if err != nil {
-		report.mismatch(MismatchPane, expectedActive, "active_pane_unreadable")
+		v.report.mismatch(MismatchPane, expectedActive, "active_pane_unreadable")
 
 		return false
 	}
 
 	if underFloating.tiledActive(activePane.ID()) != runtimeActive {
-		report.mismatch(MismatchPane, expectedActive, "active_pane_mismatch")
+		v.report.mismatch(MismatchPane, expectedActive, "active_pane_mismatch")
 
 		return false
 	}
@@ -839,18 +819,10 @@ func verifyActivePane(
 	return true
 }
 
-func verifyScopedState(
-	ctx context.Context,
-	server *gotmux.Server,
-	plan Plan,
-	identities RuntimeIdentities,
-	ownership Ownership,
-	state *verifiedState,
-	report *VerificationReport,
-) {
-	targetGlobal, globalErr := environmentTable(ctx, server.Environment())
+func (v *verifier) verifyScopedState(ctx context.Context) {
+	targetGlobal, globalErr := environmentTable(ctx, v.server.Environment())
 
-	clientVariables, clientErr := clientEnvironmentNames(ctx, server)
+	clientVariables, clientErr := clientEnvironmentNames(ctx, v.server)
 	if clientErr != nil {
 		zerolog.Ctx(ctx).Warn().
 			Str("component", "snapshot").
@@ -863,116 +835,108 @@ func verifyScopedState(
 		clientVariables = map[string]bool{}
 	}
 
-	for _, session := range plan.SourceGraph.Sessions {
-		runtimeID, ok := identities.Sessions[session.ID]
+	for _, session := range v.plan.SourceGraph.Sessions {
+		runtimeID, ok := v.identities.Sessions[session.ID]
 		if !ok {
 			continue
 		}
 
-		handle, err := server.Session(ctx, runtimeID)
+		handle, err := v.server.Session(ctx, runtimeID)
 		if err != nil {
 			continue
 		}
 
 		if globalErr != nil {
-			report.mismatch(MismatchEnvironment, session.ID, "scope_unreadable")
-			state.options[session.ID] = verifyOptions(
+			v.report.mismatch(MismatchEnvironment, session.ID, "scope_unreadable")
+			v.state.options[session.ID] = v.verifyOptions(
 				ctx,
 				handle.Options(),
 				session.Options,
 				session.ID,
 				Ownership{},
-				report,
 			)
-			state.variables[session.ID] = false
+			v.state.variables[session.ID] = false
 
 			continue
 		}
 
-		optionsOK, variablesOK := verifySessionScope(
+		optionsOK, variablesOK := v.verifySessionScope(
 			ctx,
 			targetGlobal,
 			handle,
-			plan.SourceGraph.Source.Environment,
 			session,
 			clientVariables,
-			report,
 		)
 
-		state.options[session.ID] = optionsOK
-		state.variables[session.ID] = variablesOK
+		v.state.options[session.ID] = optionsOK
+		v.state.variables[session.ID] = variablesOK
 	}
 
-	for _, window := range plan.SourceGraph.Windows {
-		runtimeID, ok := identities.Windows[window.ID]
+	for _, window := range v.plan.SourceGraph.Windows {
+		runtimeID, ok := v.identities.Windows[window.ID]
 		if !ok {
 			continue
 		}
 
-		handle, err := server.Window(ctx, runtimeID)
+		handle, err := v.server.Window(ctx, runtimeID)
 		if err != nil {
 			continue
 		}
 
-		state.options[window.ID] = verifyOptions(
+		v.state.options[window.ID] = v.verifyOptions(
 			ctx,
 			handle.Options(),
 			window.Options,
 			window.ID,
-			ownership,
-			report,
+			v.ownership,
 		)
 	}
 
-	for _, pane := range plan.SourceGraph.Panes {
-		runtimeID, ok := identities.Panes[pane.ID]
+	for _, pane := range v.plan.SourceGraph.Panes {
+		runtimeID, ok := v.identities.Panes[pane.ID]
 		if !ok {
 			continue
 		}
 
-		handle, err := server.Pane(ctx, runtimeID)
+		handle, err := v.server.Pane(ctx, runtimeID)
 		if err != nil {
 			continue
 		}
 
-		state.options[pane.ID] = verifyOptions(
+		v.state.options[pane.ID] = v.verifyOptions(
 			ctx,
 			handle.Options(),
 			pane.Options,
 			pane.ID,
 			Ownership{},
-			report,
 		)
 	}
 }
 
-func verifySessionScope(
+func (v *verifier) verifySessionScope(
 	ctx context.Context,
 	targetGlobal map[environmentKey]environmentShape,
 	handle gotmux.Session,
-	expectedGlobal []model.Variable,
 	session model.Session,
 	clientVariables map[string]bool,
-	report *VerificationReport,
 ) (bool, bool) {
-	optionsOK := verifyOptions(
+	optionsOK := v.verifyOptions(
 		ctx,
 		handle.Options(),
 		session.Options,
 		session.ID,
 		Ownership{},
-		report,
 	)
 
 	differing, err := effectiveEnvironmentDifferences(
 		ctx,
 		targetGlobal,
 		handle.Environment(),
-		expectedGlobal,
+		v.plan.SourceGraph.Source.Environment,
 		session.Environment,
 	)
 	if err != nil {
-		report.mismatch(MismatchEnvironment, session.ID, "scope_unreadable")
+		v.report.mismatch(MismatchEnvironment, session.ID, "scope_unreadable")
 
 		return optionsOK, false
 	}
@@ -990,7 +954,7 @@ func verifySessionScope(
 	}
 
 	if len(fromClient) > 0 {
-		report.advisoryNamed(
+		v.report.advisoryNamed(
 			MismatchEnvironment,
 			session.ID,
 			"environment_set_by_client",
@@ -999,7 +963,7 @@ func verifySessionScope(
 	}
 
 	if len(differing) > 0 {
-		report.mismatchNamed(MismatchEnvironment, session.ID, "environment_mismatch", differing)
+		v.report.mismatchNamed(MismatchEnvironment, session.ID, "environment_mismatch", differing)
 
 		return optionsOK, false
 	}
@@ -1007,17 +971,16 @@ func verifySessionScope(
 	return optionsOK, true
 }
 
-func verifyOptions(
+func (v *verifier) verifyOptions(
 	ctx context.Context,
 	scope optionScope,
 	expected []model.Option,
 	entity string,
 	ownership Ownership,
-	report *VerificationReport,
 ) bool {
 	live, err := scope.ListWith(ctx, gotmux.ListOptionOptions{Inherited: false, Hooks: true})
 	if err != nil {
-		report.mismatch(MismatchOption, entity, "scope_unreadable")
+		v.report.mismatch(MismatchOption, entity, "scope_unreadable")
 
 		return false
 	}
@@ -1033,12 +996,12 @@ func verifyOptions(
 		return !tracked(name)
 	})
 	if len(tracker) > 0 {
-		report.advisoryNamed(MismatchOption, entity, "option_set_by_agent_tracker", tracker)
+		v.report.advisoryNamed(MismatchOption, entity, "option_set_by_agent_tracker", tracker)
 	}
 
 	differing = slices.DeleteFunc(differing, tracked)
 	if len(differing) > 0 {
-		report.mismatchNamed(MismatchOption, entity, "local_option_mismatch", differing)
+		v.report.mismatchNamed(MismatchOption, entity, "local_option_mismatch", differing)
 
 		return false
 	}
@@ -1082,11 +1045,11 @@ func (o Ownership) tracks(
 		(option == o.TrackerMarker || slices.Contains(o.TrackerOptions, option))
 }
 
-func verifiedSteps(plan Plan, state *verifiedState) []string {
-	verified := make([]string, 0, len(plan.Steps))
+func (v *verifier) verifiedSteps() []string {
+	verified := make([]string, 0, len(v.plan.Steps))
 
-	for _, step := range plan.Steps {
-		if stepObserved(step, state) {
+	for _, step := range v.plan.Steps {
+		if stepObserved(step, v.state) {
 			verified = append(verified, step.ID())
 		}
 	}

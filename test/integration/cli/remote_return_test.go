@@ -400,7 +400,7 @@ func remoteReturnCapability(t *testing.T, fixture remoteSSHFixture) remote.Store
 		if strings.HasSuffix(name, ".json") {
 			id := strings.TrimSuffix(strings.TrimPrefix(name, "attach-"), ".json")
 
-			record, err = remote.ReadCapability(capabilities, id, time.Now())
+			record, err = remote.NewCapabilityStore(capabilities).Read(id, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}

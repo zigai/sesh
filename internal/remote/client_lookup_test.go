@@ -42,16 +42,16 @@ func TestInvocationLookupRequestRoundTrip(t *testing.T) {
 
 func TestExecutePeerLookupReadsReceiptWithoutRedispatch(t *testing.T) {
 	dir, path := openTestReceiptDir(t)
+	store := NewInvocationStore(dir)
 	admittedRequest := liveActionRequest(t)
 
-	invocation, admitted, err := AdmitInvocation(
+	invocation, admitted, err := store.Admit(
 		t.Context(),
-		dir,
 		admittedRequest,
 		time.Unix(1000, 0).UTC(),
 	)
 	if err != nil || !admitted {
-		t.Fatalf("AdmitInvocation() = %#v, %v, want admitted", invocation, err)
+		t.Fatalf("Admit() = %#v, %v, want admitted", invocation, err)
 	}
 
 	request := InvocationLookupRequest{
@@ -67,9 +67,8 @@ func TestExecutePeerLookupReadsReceiptWithoutRedispatch(t *testing.T) {
 	}
 
 	output := jsontext.Value(`{"session":{"id":"$1"}}`)
-	if err := ResolveInvocation(
+	if err := store.Resolve(
 		t.Context(),
-		dir,
 		admittedRequest.InvocationID,
 		string(action.CodePartial),
 		output,

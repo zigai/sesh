@@ -119,7 +119,7 @@ func ExecutePeerLookup(
 			Wrap(ErrPeerMismatch)
 	}
 
-	result, err := LookupPeerInvocation(dir, request.InvocationID)
+	result, err := NewInvocationStore(dir).LookupPeer(request.InvocationID)
 	if errors.Is(err, ErrInvocationNotFound) {
 		return refused(action.CodeNotFound), nil
 	}

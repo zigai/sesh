@@ -122,13 +122,13 @@ func OpenReader(path string) (*os.File, error) {
 		return nil, wrapErr(ErrLogPathEmpty, "log_path_empty", "validate log path")
 	}
 
-	parentFile, baseName, err := openPinnedParentDir(path, false)
+	dir, err := openLogDir(path, false)
 	if err != nil {
 		return nil, err
 	}
 
-	file, openErr := openReaderAt(int(parentFile.Fd()), baseName, path)
-	if err := errors.Join(openErr, parentFile.Close()); err != nil {
+	file, openErr := dir.openReaderAt(path)
+	if err := errors.Join(openErr, dir.close()); err != nil {
 		if file != nil {
 			err = errors.Join(err, file.Close())
 		}
@@ -150,7 +150,7 @@ func Truncate(ctx context.Context, path string) (retErr error) {
 		return wrapErr(ErrLogPathEmpty, "log_path_empty", "validate log path")
 	}
 
-	parentFile, baseName, err := openPinnedParentDir(path, false)
+	dir, err := openLogDir(path, false)
 	if err != nil {
 		if isOnlyNotExist(err) {
 			return nil
@@ -160,7 +160,7 @@ func Truncate(ctx context.Context, path string) (retErr error) {
 	}
 
 	defer func() {
-		closeErr := parentFile.Close()
+		closeErr := dir.close()
 		if closeErr != nil {
 			retErr = errors.Join(
 				retErr,
@@ -169,7 +169,7 @@ func Truncate(ctx context.Context, path string) (retErr error) {
 		}
 	}()
 
-	return truncateInParent(ctx, parentFile, baseName)
+	return dir.truncate(ctx)
 }
 
 func LineMatchesFilter(line []byte, opts FilterOptions) bool {
@@ -236,14 +236,8 @@ func StreamLogs(ctx context.Context, path string, opts ReadOptions, out io.Write
 	return streamBoundedLogs(ctx, paths, path, opts, out)
 }
 
-func truncateInParent(
-	ctx context.Context,
-	parentFile *os.File,
-	baseName string,
-) (retErr error) {
-	parentFd := int(parentFile.Fd())
-
-	hasLog, hasLock, inspectErr := inspectLogFilesToClear(parentFd, baseName)
+func (d logDir) truncate(ctx context.Context) (retErr error) {
+	hasLog, hasLock, inspectErr := d.inspectLogFilesToClear()
 	if inspectErr != nil {
 		return inspectErr
 	}
@@ -256,7 +250,7 @@ func truncateInParent(
 		return wrapErr(err, "log_truncate_failed", "truncate active log canceled")
 	}
 
-	lockFile, err := acquireProcessLockFileWithContext(ctx, parentFile, baseName)
+	lockFile, err := d.acquireLockContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -276,7 +270,7 @@ func truncateInParent(
 		return retErr
 	}
 
-	if err := performTruncateDeletes(parentFd, parentFile, baseName); err != nil {
+	if err := d.performTruncateDeletes(); err != nil {
 		retErr = errors.Join(retErr, err)
 
 		return retErr
@@ -285,23 +279,23 @@ func truncateInParent(
 	return retErr
 }
 
-func performTruncateDeletes(parentFd int, parentFile *os.File, baseName string) error {
-	backups, err := listRotationBackups(parentFd, baseName)
+func (d logDir) performTruncateDeletes() error {
+	backups, err := d.listRotationBackups()
 	if err != nil {
 		return err
 	}
 
 	for _, backup := range backups {
-		if err := removeRegularRotationFile(parentFile, backup); err != nil {
+		if err := d.removeRegularRotationFile(backup); err != nil {
 			return err
 		}
 	}
 
-	if err := truncateActiveLogFile(parentFd, baseName); err != nil {
+	if err := d.truncateActiveLogFile(); err != nil {
 		return err
 	}
 
-	return cleanStaleRotationTemp(parentFile, baseName)
+	return d.cleanStaleRotationTemp()
 }
 
 func isOnlyNotExist(err error) bool {
@@ -339,12 +333,14 @@ func isOnlyNotExist(err error) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func inspectLogFilesToClear(parentFd int, baseName string) (bool, bool, error) {
+func (d logDir) inspectLogFilesToClear() (bool, bool, error) {
 	var stat unix.Stat_t
 
-	err := unix.Fstatat(parentFd, baseName, &stat, unix.AT_SYMLINK_NOFOLLOW)
+	parentFd := d.fd()
+
+	err := unix.Fstatat(parentFd, d.baseName, &stat, unix.AT_SYMLINK_NOFOLLOW)
 	if err == nil {
-		hasLock, lockErr := checkLockFileStat(parentFd, baseName)
+		hasLock, lockErr := d.checkLockFileStat()
 		if lockErr != nil {
 			return false, false, lockErr
 		}
@@ -356,13 +352,13 @@ func inspectLogFilesToClear(parentFd int, baseName string) (bool, bool, error) {
 		return false, false, wrapErr(err, "log_truncate_failed", "inspect active log file")
 	}
 
-	backups, err := listRotationBackups(parentFd, baseName)
+	backups, err := d.listRotationBackups()
 	if err != nil {
 		return false, false, err
 	}
 
 	if len(backups) > 0 {
-		hasLock, lockErr := checkLockFileStat(parentFd, baseName)
+		hasLock, lockErr := d.checkLockFileStat()
 		if lockErr != nil {
 			return false, false, lockErr
 		}
@@ -370,11 +366,11 @@ func inspectLogFilesToClear(parentFd int, baseName string) (bool, bool, error) {
 		return true, hasLock, nil
 	}
 
-	tempName := baseName + ".rotate.tmp"
+	tempName := d.baseName + ".rotate.tmp"
 
 	tempErr := unix.Fstatat(parentFd, tempName, &stat, unix.AT_SYMLINK_NOFOLLOW)
 	if tempErr == nil {
-		hasLock, lockErr := checkLockFileStat(parentFd, baseName)
+		hasLock, lockErr := d.checkLockFileStat()
 		if lockErr != nil {
 			return false, false, lockErr
 		}
@@ -390,7 +386,7 @@ func inspectLogFilesToClear(parentFd int, baseName string) (bool, bool, error) {
 		)
 	}
 
-	hasLock, lockErr := checkLockFileStat(parentFd, baseName)
+	hasLock, lockErr := d.checkLockFileStat()
 	if lockErr != nil {
 		return false, false, lockErr
 	}
@@ -398,15 +394,15 @@ func inspectLogFilesToClear(parentFd int, baseName string) (bool, bool, error) {
 	return false, hasLock, nil
 }
 
-// listRotationBackups returns the names of baseName's numbered backups in the directory parentFd.
+// listRotationBackups returns the names of d.baseName's numbered backups in d.parent.
 // It reads through its own descriptor so the shared parent descriptor keeps no directory offset.
-func listRotationBackups(parentFd int, baseName string) ([]string, error) {
-	dirFd, err := unix.Openat(parentFd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+func (d logDir) listRotationBackups() ([]string, error) {
+	dirFd, err := unix.Openat(d.fd(), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, wrapErr(err, "log_truncate_failed", "open log directory for listing")
 	}
 
-	dir := os.NewFile(uintptr(dirFd), baseName+" directory")
+	dir := os.NewFile(uintptr(dirFd), d.baseName+" directory")
 	names, readErr := dir.Readdirnames(-1)
 	closeErr := dir.Close()
 
@@ -416,7 +412,7 @@ func listRotationBackups(parentFd int, baseName string) ([]string, error) {
 
 	backups := make([]string, 0, len(names))
 	for _, name := range names {
-		if isRotationBackupName(name, baseName) {
+		if isRotationBackupName(name, d.baseName) {
 			backups = append(backups, name)
 		}
 	}
@@ -441,12 +437,12 @@ func isRotationBackupName(name string, baseName string) bool {
 	return true
 }
 
-func checkLockFileStat(parentFd int, baseName string) (bool, error) {
+func (d logDir) checkLockFileStat() (bool, error) {
 	var stat unix.Stat_t
 
-	lockName := baseName + ".lock"
+	lockName := d.baseName + ".lock"
 
-	err := unix.Fstatat(parentFd, lockName, &stat, unix.AT_SYMLINK_NOFOLLOW)
+	err := unix.Fstatat(d.fd(), lockName, &stat, unix.AT_SYMLINK_NOFOLLOW)
 	if err == nil {
 		return true, nil
 	}
@@ -458,10 +454,10 @@ func checkLockFileStat(parentFd int, baseName string) (bool, error) {
 	return false, wrapErr(err, "log_truncate_failed", "inspect log lock file")
 }
 
-func openReaderAt(parentFd int, baseName string, path string) (*os.File, error) {
+func (d logDir) openReaderAt(path string) (*os.File, error) {
 	fd, err := unix.Openat(
-		parentFd,
-		baseName,
+		d.fd(),
+		d.baseName,
 		unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK,
 		0,
 	)
@@ -505,10 +501,10 @@ func openReaderAt(parentFd int, baseName string, path string) (*os.File, error) 
 	return os.NewFile(uintptr(fd), path), nil
 }
 
-func truncateActiveLogFile(parentFd int, baseName string) error {
+func (d logDir) truncateActiveLogFile() error {
 	fd, err := unix.Openat(
-		parentFd,
-		baseName,
+		d.fd(),
+		d.baseName,
 		unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK,
 		0,
 	)

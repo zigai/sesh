@@ -201,6 +201,14 @@ func (m *Model) ghTargets() []ghTarget {
 	return targets
 }
 
+type ghScanner struct {
+	previous  map[ghKey]ghEntry
+	cache     *GHMetadataCache
+	now       time.Time
+	available bool
+	query     ghQuery
+}
+
 func scanGH(
 	ctx context.Context,
 	targets []ghTarget,
@@ -232,6 +240,21 @@ func scanGHWithQuery(
 	available bool,
 	query ghQuery,
 ) (map[ghKey]ghEntry, providers.Rows, ghScanOutcome) {
+	scanner := ghScanner{
+		previous:  previous,
+		cache:     cache,
+		now:       now,
+		available: available,
+		query:     query,
+	}
+
+	return scanner.scan(ctx, targets)
+}
+
+func (s ghScanner) scan(
+	ctx context.Context,
+	targets []ghTarget,
+) (map[ghKey]ghEntry, providers.Rows, ghScanOutcome) {
 	entries := make(map[ghKey]ghEntry)
 	resolved := make(map[ghKey]ghEntry)
 	failures := make(map[ghKey]error)
@@ -240,14 +263,14 @@ func scanGHWithQuery(
 	work := make([]ghTarget, 0, len(targets))
 
 	for _, target := range targets {
-		if !ghTargetQueryable(target, available) || seen[target.key] {
+		if !s.queryable(target) || seen[target.key] {
 			continue
 		}
 
 		seen[target.key] = true
 		order = append(order, target.key)
 
-		fresh, ok := ghFreshEntry(target.key, previous, cache, now)
+		fresh, ok := s.freshEntry(target.key)
 		if !ok {
 			work = append(work, target)
 
@@ -268,14 +291,14 @@ func scanGHWithQuery(
 		time.Duration(batches)*(ghCommandBudget+gitWaitDelay),
 	)
 
-	results := ghRunQueries(ctx, scanCtx, work, now, query)
+	results := s.runQueries(ctx, scanCtx, work)
 
 	cancel()
 
 	for index, target := range work {
 		key, result := target.key, results[index]
 
-		stored, shown := ghSettle(result, key, previous, cache)
+		stored, shown := s.settle(result, key)
 		if stored {
 			entries[key] = shown
 		}
@@ -299,20 +322,15 @@ func scanGHWithQuery(
 		}
 	}
 
-	return entries, ghRows(targets, resolved, available), outcome
+	return entries, s.rows(targets, resolved), outcome
 }
 
-func ghSettle(
-	result ghQueryResult,
-	key ghKey,
-	previous map[ghKey]ghEntry,
-	cache *GHMetadataCache,
-) (bool, ghEntry) {
-	stale, hasStale := ghStaleEntry(key, previous, cache)
+func (s ghScanner) settle(result ghQueryResult, key ghKey) (bool, ghEntry) {
+	stale, hasStale := s.staleEntry(key)
 
 	switch {
 	case result.ran && result.err == nil:
-		cache.put(key, result.entry)
+		s.cache.put(key, result.entry)
 
 		return true, result.entry
 	case result.ran && !result.canceled:
@@ -322,7 +340,7 @@ func ghSettle(
 		}
 
 		failed.err = result.err
-		cache.put(key, failed)
+		s.cache.put(key, failed)
 
 		return true, failed
 	case hasStale:
@@ -337,12 +355,10 @@ func ghSettle(
 	}
 }
 
-func ghRunQueries(
+func (s ghScanner) runQueries(
 	parent context.Context,
 	ctx context.Context,
 	work []ghTarget,
-	now time.Time,
-	query ghQuery,
 ) []ghQueryResult {
 	results := make([]ghQueryResult, len(work))
 	jobs := make(chan int)
@@ -355,7 +371,7 @@ func ghRunQueries(
 					continue
 				}
 
-				entry, err := query(ctx, work[index], now)
+				entry, err := s.query(ctx, work[index], s.now)
 				results[index] = ghQueryResult{
 					entry:    entry,
 					err:      err,
@@ -377,11 +393,7 @@ func ghRunQueries(
 	return results
 }
 
-func ghRows(
-	targets []ghTarget,
-	resolved map[ghKey]ghEntry,
-	available bool,
-) providers.Rows {
+func (s ghScanner) rows(targets []ghTarget, resolved map[ghKey]ghEntry) providers.Rows {
 	rows := make(providers.Rows, len(targets))
 
 	for _, target := range targets {
@@ -393,9 +405,9 @@ func ghRows(
 		}
 
 		switch {
-		case target.remote || !available || !target.hasRemote:
+		case target.remote || !s.available || !target.hasRemote:
 			entry.pr.State, entry.ci.State = layout.Unsupported, layout.Unsupported
-		case ghTargetQueryable(target, available):
+		case s.queryable(target):
 			entry = resolved[target.key]
 		}
 
@@ -408,8 +420,8 @@ func ghRows(
 	return rows
 }
 
-func ghTargetQueryable(target ghTarget, available bool) bool {
-	return available &&
+func (s ghScanner) queryable(target ghTarget) bool {
+	return s.available &&
 		!target.remote &&
 		target.hasRemote &&
 		target.key.repo != "" &&
@@ -417,30 +429,21 @@ func ghTargetQueryable(target ghTarget, available bool) bool {
 		target.directory != ""
 }
 
-func ghFreshEntry(
-	key ghKey,
-	previous map[ghKey]ghEntry,
-	cache *GHMetadataCache,
-	now time.Time,
-) (ghEntry, bool) {
-	if entry, ok := previous[key]; ok && ghEntryFresh(entry, now, ghEntryTTL, ghFailureTTL) {
+func (s ghScanner) freshEntry(key ghKey) (ghEntry, bool) {
+	if entry, ok := s.previous[key]; ok && ghEntryFresh(entry, s.now, ghEntryTTL, ghFailureTTL) {
 		return entry, true
 	}
 
-	return cache.fresh(key, now)
+	return s.cache.fresh(key, s.now)
 }
 
-func ghStaleEntry(
-	key ghKey,
-	previous map[ghKey]ghEntry,
-	cache *GHMetadataCache,
-) (ghEntry, bool) {
+func (s ghScanner) staleEntry(key ghKey) (ghEntry, bool) {
 	var (
 		newest ghEntry
 		found  bool
 	)
 
-	for _, entry := range []ghEntry{previous[key], cache.get(key)} {
+	for _, entry := range []ghEntry{s.previous[key], s.cache.get(key)} {
 		if entry.at.IsZero() || entry.pr.State == layout.Pending {
 			continue
 		}

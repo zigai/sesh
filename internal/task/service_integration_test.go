@@ -1231,9 +1231,8 @@ func newFixture(t *testing.T) fixture {
 func projectPlace(t *testing.T, f fixture, root string) task.Place {
 	t.Helper()
 
-	session, err := project.CreateSession(
+	session, err := project.NewSessions(f.server).CreateSession(
 		t.Context(),
-		f.server,
 		project.Project{Root: root, Name: filepath.Base(root), Kind: project.KindGit},
 	)
 	if err != nil {

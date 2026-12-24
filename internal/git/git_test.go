@@ -95,7 +95,7 @@ func TestHasRemoteReadsAllGitSectionHeaderForms(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		present, ok := git.HasRemote(dir)
+		present, ok := (git.Location{CommonDir: dir}).HasRemote()
 		if !present || !ok {
 			t.Errorf("HasRemote(%q) = (%t, %t), want (true, true)", header, present, ok)
 		}

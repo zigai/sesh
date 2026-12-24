@@ -111,18 +111,19 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		Directory: dir,
 	}
 
-	paneID, isPlaceholder, err := task.EnsureParkedPopupPane(
+	parked := task.NewParkedPopups(server)
+
+	paneID, isPlaceholder, err := parked.EnsurePane(
 		ctx,
-		server,
 		target,
 		gotmux.Size{Width: 100, Height: 30},
 	)
 	if err != nil {
-		t.Fatalf("EnsureParkedPopupPane: %v", err)
+		t.Fatalf("EnsurePane: %v", err)
 	}
 
 	if paneID == "" || isPlaceholder {
-		t.Fatalf("EnsureParkedPopupPane = (%q, %v), want live pane", paneID, isPlaceholder)
+		t.Fatalf("EnsurePane = (%q, %v), want live pane", paneID, isPlaceholder)
 	}
 
 	liveSessions, err := session.ListLive(ctx, server, "")
@@ -147,9 +148,8 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		}
 	}
 
-	if err := task.BindPopupOption(
+	if err := parked.BindOption(
 		ctx,
-		server,
 		config.PopupScopeWindow,
 		winID,
 		mainSession.ID(),
@@ -157,14 +157,14 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		"",
 		paneID,
 	); err != nil {
-		t.Fatalf("BindPopupOption: %v", err)
+		t.Fatalf("BindOption: %v", err)
 	}
 
-	if err := task.AttachParkedPopup(ctx, server, client.Handle(), paneID, 85, 80); err != nil {
-		t.Fatalf("AttachParkedPopup: %v", err)
+	if err := parked.Attach(ctx, client.Handle(), paneID, 85, 80); err != nil {
+		t.Fatalf("Attach: %v", err)
 	}
 
-	modalPane, err := task.WindowModalPane(ctx, server, winID)
+	modalPane, err := parked.WindowModalPane(ctx, winID)
 	if err != nil {
 		t.Fatalf("WindowModalPane: %v", err)
 	}
@@ -173,11 +173,11 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		t.Fatalf("WindowModalPane = %q, want %q", modalPane, paneID)
 	}
 
-	if err := task.CloseModalPopup(ctx, server, client.Handle()); err != nil {
-		t.Fatalf("CloseModalPopup: %v", err)
+	if err := parked.CloseModal(ctx, client.Handle()); err != nil {
+		t.Fatalf("CloseModal: %v", err)
 	}
 
-	modalPane, err = task.WindowModalPane(ctx, server, winID)
+	modalPane, err = parked.WindowModalPane(ctx, winID)
 	if err != nil {
 		t.Fatalf("WindowModalPane after close: %v", err)
 	}
@@ -186,19 +186,18 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		t.Fatalf("WindowModalPane after close = %q, want empty", modalPane)
 	}
 
-	samePaneID, isPlaceholder, err := task.EnsureParkedPopupPane(
+	samePaneID, isPlaceholder, err := parked.EnsurePane(
 		ctx,
-		server,
 		target,
 		gotmux.Size{Width: 100, Height: 30},
 	)
 	if err != nil {
-		t.Fatalf("EnsureParkedPopupPane second call: %v", err)
+		t.Fatalf("EnsurePane second call: %v", err)
 	}
 
 	if samePaneID != paneID || isPlaceholder {
 		t.Fatalf(
-			"second EnsureParkedPopupPane = (%q, %v), want (%q, false)",
+			"second EnsurePane = (%q, %v), want (%q, false)",
 			samePaneID,
 			isPlaceholder,
 			paneID,
@@ -215,13 +214,12 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		),
 		Directory: dir,
 	}
-	if _, _, err := task.EnsureParkedPopupPane(
+	if _, _, err := parked.EnsurePane(
 		ctx,
-		server,
 		orphanTarget,
 		gotmux.Size{Width: 80, Height: 24},
 	); err != nil {
-		t.Fatalf("EnsureParkedPopupPane orphan: %v", err)
+		t.Fatalf("EnsurePane orphan: %v", err)
 	}
 
 	taskTarget := task.PopupTarget{
@@ -229,17 +227,16 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		Directory:   dir,
 		TaskID:      "t-42",
 	}
-	if _, _, err := task.EnsureParkedPopupPane(
+	if _, _, err := parked.EnsurePane(
 		ctx,
-		server,
 		taskTarget,
 		gotmux.Size{Width: 80, Height: 24},
 	); err != nil {
-		t.Fatalf("EnsureParkedPopupPane task: %v", err)
+		t.Fatalf("EnsurePane task: %v", err)
 	}
 
-	if err := task.PruneOrphanedParkedPopups(ctx, server); err != nil {
-		t.Fatalf("PruneOrphanedParkedPopups: %v", err)
+	if err := parked.PruneOrphaned(ctx); err != nil {
+		t.Fatalf("PruneOrphaned: %v", err)
 	}
 
 	parkingWindows := listParkingWindowNames(t, server)
@@ -259,14 +256,14 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		t.Fatalf("task window %q was pruned; remaining: %q", taskTarget.SessionName, parkingWindows)
 	}
 
-	if err := task.CloseParkedTaskPopup(ctx, server, "t-42"); err != nil {
-		t.Fatalf("CloseParkedTaskPopup: %v", err)
+	if err := parked.CloseTaskPopup(ctx, "t-42"); err != nil {
+		t.Fatalf("CloseTaskPopup: %v", err)
 	}
 
 	parkingWindows = listParkingWindowNames(t, server)
 	if strings.Contains(parkingWindows, taskTarget.SessionName) {
 		t.Fatalf(
-			"task window %q survived CloseParkedTaskPopup; remaining: %q",
+			"task window %q survived CloseTaskPopup; remaining: %q",
 			taskTarget.SessionName,
 			parkingWindows,
 		)

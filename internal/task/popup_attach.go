@@ -50,9 +50,16 @@ func ParkedPopupWindowName(
 	}
 }
 
-func EnsureParkedPopupPane(
+type ParkedPopups struct {
+	server *gotmux.Server
+}
+
+func NewParkedPopups(server *gotmux.Server) ParkedPopups {
+	return ParkedPopups{server: server}
+}
+
+func (p ParkedPopups) EnsurePane(
 	ctx context.Context,
-	server *gotmux.Server,
 	target PopupTarget,
 	size gotmux.Size,
 ) (gotmux.PaneID, bool, error) {
@@ -60,7 +67,7 @@ func EnsureParkedPopupPane(
 		"#{==:#{session_name}," + tmuxserver.PopupParkingSessionName + "}",
 	)
 
-	res, err := server.Read(ctx, gotmux.ReadRequest{
+	res, err := p.server.Read(ctx, gotmux.ReadRequest{
 		Sessions: gotmux.PresentValue(gotmux.QueryOptions{
 			Filter:      parkingFilter,
 			ExtraFields: nil,
@@ -91,9 +98,8 @@ func EnsureParkedPopupPane(
 	maps.Copy(tmuxEnv, target.Env)
 
 	if len(res.Sessions) == 0 {
-		paneID, createErr := createParkingSessionWindow(
+		paneID, createErr := p.createParkingSessionWindow(
 			ctx,
-			server,
 			target.SessionName,
 			target.Directory,
 			gotmux.Program{},
@@ -108,9 +114,8 @@ func EnsureParkedPopupPane(
 		return paneID, false, nil
 	}
 
-	paneID, createErr := createParkingWindow(
+	paneID, createErr := p.createParkingWindow(
 		ctx,
-		server,
 		res.Sessions[0].Handle(),
 		target.SessionName,
 		target.Directory,
@@ -126,16 +131,15 @@ func EnsureParkedPopupPane(
 	return paneID, false, nil
 }
 
-func OpenParkedRunWindow(
+func (p ParkedPopups) OpenRunWindow(
 	ctx context.Context,
-	server *gotmux.Server,
 	record Record,
 	name string,
 	argv []string,
 	env map[string]string,
 	size gotmux.Size,
 ) (gotmux.PaneID, error) {
-	shell, err := defaultShell(ctx, server)
+	shell, err := defaultShell(ctx, p.server)
 	if err != nil {
 		return "", taskError("open_task_action", err)
 	}
@@ -145,7 +149,7 @@ func OpenParkedRunWindow(
 		"#{==:#{session_name}," + tmuxserver.PopupParkingSessionName + "}",
 	)
 
-	res, err := server.Read(ctx, gotmux.ReadRequest{
+	res, err := p.server.Read(ctx, gotmux.ReadRequest{
 		Sessions: gotmux.PresentValue(gotmux.QueryOptions{
 			Filter:      parkingFilter,
 			ExtraFields: nil,
@@ -183,7 +187,7 @@ func OpenParkedRunWindow(
 
 	// Closing the parking session's last window destroys the session.
 	if closedPrevious {
-		sessions, err = server.SessionsWith(ctx, gotmux.QueryOptions{
+		sessions, err = p.server.SessionsWith(ctx, gotmux.QueryOptions{
 			Filter:      parkingFilter,
 			ExtraFields: nil,
 		})
@@ -196,9 +200,8 @@ func OpenParkedRunWindow(
 	tmuxEnv := Env(record)
 
 	if len(sessions) == 0 {
-		paneID, createErr := createParkingSessionWindow(
+		paneID, createErr := p.createParkingSessionWindow(
 			ctx,
-			server,
 			windowName,
 			record.Directory,
 			program,
@@ -213,9 +216,8 @@ func OpenParkedRunWindow(
 		return paneID, nil
 	}
 
-	paneID, createErr := createParkingWindow(
+	paneID, createErr := p.createParkingWindow(
 		ctx,
-		server,
 		sessions[0].Handle(),
 		windowName,
 		record.Directory,
@@ -231,9 +233,8 @@ func OpenParkedRunWindow(
 	return paneID, nil
 }
 
-func BindPopupOption(
+func (p ParkedPopups) BindOption(
 	ctx context.Context,
-	server *gotmux.Server,
 	scope string,
 	windowID gotmux.WindowID,
 	sessionID gotmux.SessionID,
@@ -242,15 +243,14 @@ func BindPopupOption(
 	paneID gotmux.PaneID,
 ) error {
 	if taskID == "" && scope == config.PopupScopeSession && sessionID != "" {
-		return bindSessionPopupOption(ctx, server, sessionID, windowID, paneID)
+		return p.bindSessionOption(ctx, sessionID, windowID, paneID)
 	}
 
-	return bindWindowPopupOption(ctx, server, scope, windowID, dir, taskID, paneID)
+	return p.bindWindowOption(ctx, scope, windowID, dir, taskID, paneID)
 }
 
-func AttachParkedPopup(
+func (p ParkedPopups) Attach(
 	ctx context.Context,
-	server *gotmux.Server,
 	client gotmux.Client,
 	paneID gotmux.PaneID,
 	widthPct int,
@@ -276,36 +276,35 @@ func AttachParkedPopup(
 		return fmt.Errorf("build display-popup attach command: %w", err)
 	}
 
-	if _, err := server.Run(ctx, cmd); err != nil {
+	if _, err := p.server.Run(ctx, cmd); err != nil {
 		return fmt.Errorf("attach parked popup pane: %w", err)
 	}
 
 	return nil
 }
 
-func CloseModalPopup(ctx context.Context, server *gotmux.Server, client gotmux.Client) error {
+func (p ParkedPopups) CloseModal(ctx context.Context, client gotmux.Client) error {
 	cmd, err := gotmux.NewCommand("display-popup", "-C", "-c", string(client.Name()))
 	if err != nil {
 		return fmt.Errorf("build display-popup close command: %w", err)
 	}
 
-	if _, err := server.Run(ctx, cmd); err != nil {
+	if _, err := p.server.Run(ctx, cmd); err != nil {
 		return fmt.Errorf("close modal popup: %w", err)
 	}
 
 	return nil
 }
 
-func WindowModalPane(
+func (p ParkedPopups) WindowModalPane(
 	ctx context.Context,
-	server *gotmux.Server,
 	windowID gotmux.WindowID,
 ) (gotmux.PaneID, error) {
 	if windowID == "" {
 		return "", nil
 	}
 
-	records, err := server.QueryRecords(ctx, gotmux.RecordQuery{
+	records, err := p.server.QueryRecords(ctx, gotmux.RecordQuery{
 		Kind:   gotmux.ObjectKindWindow,
 		Fields: []string{"window_modal_pane"},
 		Filter: gotmux.Format("#{==:#{window_id}," + string(windowID) + "}"),
@@ -321,8 +320,8 @@ func WindowModalPane(
 	return gotmux.PaneID(strings.TrimSpace(records.Rows[0]["window_modal_pane"])), nil
 }
 
-func CloseParkedTaskPopup(ctx context.Context, server *gotmux.Server, taskID string) error {
-	if server == nil || taskID == "" {
+func (p ParkedPopups) CloseTaskPopup(ctx context.Context, taskID string) error {
+	if p.server == nil || taskID == "" {
 		return nil
 	}
 
@@ -330,7 +329,7 @@ func CloseParkedTaskPopup(ctx context.Context, server *gotmux.Server, taskID str
 		"#{==:#{session_name}," + tmuxserver.PopupParkingSessionName + "}",
 	)
 
-	res, err := server.Read(ctx, gotmux.ReadRequest{
+	res, err := p.server.Read(ctx, gotmux.ReadRequest{
 		Sessions: gotmux.UnavailableValue[gotmux.QueryOptions](),
 		Windows: gotmux.PresentValue(gotmux.QueryOptions{
 			Filter:      parkingFilter,
@@ -365,12 +364,12 @@ func CloseParkedTaskPopup(ctx context.Context, server *gotmux.Server, taskID str
 	return nil
 }
 
-func PruneOrphanedParkedPopups(ctx context.Context, server *gotmux.Server) error {
-	if server == nil {
+func (p ParkedPopups) PruneOrphaned(ctx context.Context) error {
+	if p.server == nil {
 		return nil
 	}
 
-	res, err := server.Read(ctx, gotmux.ReadRequest{
+	res, err := p.server.Read(ctx, gotmux.ReadRequest{
 		Sessions: gotmux.PresentValue(gotmux.QueryOptions{
 			Filter:      "",
 			ExtraFields: nil,
@@ -439,14 +438,13 @@ func PruneOrphanedParkedPopups(ctx context.Context, server *gotmux.Server) error
 	return nil
 }
 
-func bindSessionPopupOption(
+func (p ParkedPopups) bindSessionOption(
 	ctx context.Context,
-	server *gotmux.Server,
 	sessionID gotmux.SessionID,
 	windowID gotmux.WindowID,
 	paneID gotmux.PaneID,
 ) error {
-	sess, err := server.SessionHandle(sessionID)
+	sess, err := p.server.SessionHandle(sessionID)
 	if err != nil {
 		return taskError("bind_task_popup", err)
 	}
@@ -455,17 +453,17 @@ func bindSessionPopupOption(
 		return taskError("bind_task_popup", err)
 	}
 
-	clearWindowPopupOptions(ctx, server, windowID)
+	p.clearWindowOptions(ctx, windowID)
 
 	return nil
 }
 
-func clearWindowPopupOptions(ctx context.Context, server *gotmux.Server, windowID gotmux.WindowID) {
+func (p ParkedPopups) clearWindowOptions(ctx context.Context, windowID gotmux.WindowID) {
 	if windowID == "" {
 		return
 	}
 
-	win, err := server.WindowHandle(windowID)
+	win, err := p.server.WindowHandle(windowID)
 	if err != nil {
 		return
 	}
@@ -474,9 +472,8 @@ func clearWindowPopupOptions(ctx context.Context, server *gotmux.Server, windowI
 	_ = win.Options().UnsetUser(ctx, OptionPopupDir)
 }
 
-func bindWindowPopupOption(
+func (p ParkedPopups) bindWindowOption(
 	ctx context.Context,
-	server *gotmux.Server,
 	scope string,
 	windowID gotmux.WindowID,
 	dir string,
@@ -487,7 +484,7 @@ func bindWindowPopupOption(
 		return nil
 	}
 
-	win, err := server.WindowHandle(windowID)
+	win, err := p.server.WindowHandle(windowID)
 	if err != nil {
 		return taskError("bind_task_popup", err)
 	}
@@ -509,9 +506,8 @@ func bindWindowPopupOption(
 	return nil
 }
 
-func createParkingSessionWindow(
+func (p ParkedPopups) createParkingSessionWindow(
 	ctx context.Context,
-	server *gotmux.Server,
 	windowName string,
 	dir string,
 	program gotmux.Program,
@@ -519,7 +515,7 @@ func createParkingSessionWindow(
 	tmuxEnv map[string]string,
 	size gotmux.Size,
 ) (gotmux.PaneID, error) {
-	created, err := server.NewSession(ctx, gotmux.NewSessionOptions{
+	created, err := p.server.NewSession(ctx, gotmux.NewSessionOptions{
 		Name:    tmuxserver.PopupParkingSessionName,
 		Dir:     dir,
 		Window:  windowName,
@@ -534,9 +530,9 @@ func createParkingSessionWindow(
 		return "", fmt.Errorf("create popup parking session: %w", err)
 	}
 
-	configureParkingSession(ctx, server, created.ID())
+	p.configureParkingSession(ctx, created.ID())
 
-	records, err := server.QueryRecords(ctx, gotmux.RecordQuery{
+	records, err := p.server.QueryRecords(ctx, gotmux.RecordQuery{
 		Kind:   gotmux.ObjectKindPane,
 		Fields: []string{"pane_id"},
 		Filter: gotmux.Format("#{==:#{session_id}," + string(created.ID()) + "}"),
@@ -552,9 +548,8 @@ func createParkingSessionWindow(
 	return gotmux.PaneID(records.Rows[0]["pane_id"]), nil
 }
 
-func createParkingWindow(
+func (p ParkedPopups) createParkingWindow(
 	ctx context.Context,
-	server *gotmux.Server,
 	parking gotmux.Session,
 	windowName string,
 	dir string,
@@ -589,7 +584,7 @@ func createParkingWindow(
 			"-y",
 			strconv.Itoa(size.Height),
 		); cmdErr == nil {
-			_, _ = server.Run(ctx, resizeCmd)
+			_, _ = p.server.Run(ctx, resizeCmd)
 		}
 	}
 
@@ -605,9 +600,8 @@ func createParkingWindow(
 	return panes[0].ID, nil
 }
 
-func configureParkingSession(
+func (p ParkedPopups) configureParkingSession(
 	ctx context.Context,
-	server *gotmux.Server,
 	sessionID gotmux.SessionID,
 ) {
 	target := string(sessionID)
@@ -618,7 +612,7 @@ func configureParkingSession(
 		{"set-option", "-t", target, "-w", "allow-rename", "off"},
 	} {
 		if cmd, err := gotmux.NewCommand(args[0], args[1:]...); err == nil {
-			_, _ = server.Run(ctx, cmd)
+			_, _ = p.server.Run(ctx, cmd)
 		}
 	}
 }

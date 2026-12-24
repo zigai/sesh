@@ -77,59 +77,66 @@ type loginPresence struct {
 	hasGreeter     bool
 }
 
+type systemBus struct {
+	conn *dbus.Conn
+}
+
 // WaitForSecretService waits up to limit for an unlocked session-bus Secret Service
 // and desktop login environment when the user has a graphical login session. When the
 // user is lingering at boot behind a display manager with no interactive login yet, it
 // reports SecretServiceAwaitingLogin so startup restore can defer until login.
 func WaitForSecretService(ctx context.Context, limit time.Duration) (SecretServiceState, error) {
-	session, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
+	sessionConn, err := dbus.ConnectSessionBus(dbus.WithContext(ctx))
 	if err != nil {
 		return "", fmt.Errorf("connect session bus: %w", err)
 	}
 
-	system, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
+	systemConn, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
 	if err != nil {
-		return "", errors.Join(fmt.Errorf("connect system bus: %w", err), session.Close())
+		return "", errors.Join(fmt.Errorf("connect system bus: %w", err), sessionConn.Close())
 	}
 
-	loginKind, loginErr := classifyDesktopLogin(ctx, system, os.Getuid())
-	if err := errors.Join(loginErr, system.Close()); err != nil {
-		return "", errors.Join(err, session.Close())
+	session := sessionBus{conn: sessionConn}
+	system := systemBus{conn: systemConn}
+
+	loginKind, loginErr := system.classifyDesktopLogin(ctx, os.Getuid())
+	if err := errors.Join(loginErr, systemConn.Close()); err != nil {
+		return "", errors.Join(err, sessionConn.Close())
 	}
 
 	switch loginKind {
 	case desktopLoginNone:
-		return SecretServiceNoDesktop, closeSessionBus(session)
+		return SecretServiceNoDesktop, closeSessionBus(sessionConn)
 	case desktopLoginAwaiting:
-		unlocked, checkErr := secretServiceUnlocked(ctx, session)
+		unlocked, checkErr := session.secretServiceUnlocked(ctx)
 		if checkErr == nil && unlocked {
-			return SecretServiceOwned, closeSessionBus(session)
+			return SecretServiceOwned, closeSessionBus(sessionConn)
 		}
 
-		return SecretServiceAwaitingLogin, closeSessionBus(session)
+		return SecretServiceAwaitingLogin, closeSessionBus(sessionConn)
 	case desktopLoginGraphical:
 		waitCtx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 
-		state, waitErr := waitForSecretService(waitCtx, session)
+		state, waitErr := session.waitForSecretService(waitCtx)
 
-		return state, errors.Join(waitErr, closeSessionBus(session))
+		return state, errors.Join(waitErr, closeSessionBus(sessionConn))
 	default:
-		return SecretServiceNoDesktop, closeSessionBus(session)
+		return SecretServiceNoDesktop, closeSessionBus(sessionConn)
 	}
 }
 
 // WatchUserLogins invokes onLogin whenever logind opens a new interactive session
 // (graphical or TTY) for uid, returning when ctx is canceled or the bus closes.
 func WatchUserLogins(ctx context.Context, uid int, onLogin func(context.Context)) error {
-	system, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
+	conn, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
 	if err != nil {
 		return fmt.Errorf("connect system bus: %w", err)
 	}
 
-	watchErr := watchUserLogins(ctx, system, uid, onLogin)
+	watchErr := systemBus{conn: conn}.watchUserLogins(ctx, uid, onLogin)
 
-	return errors.Join(watchErr, system.Close())
+	return errors.Join(watchErr, conn.Close())
 }
 
 func closeSessionBus(session *dbus.Conn) error {
@@ -140,12 +147,11 @@ func closeSessionBus(session *dbus.Conn) error {
 	return nil
 }
 
-func classifyDesktopLogin(
+func (b systemBus) classifyDesktopLogin(
 	ctx context.Context,
-	system *dbus.Conn,
 	uid int,
 ) (desktopLoginKind, error) {
-	presence, err := inspectLoginPresence(ctx, system, uid)
+	presence, err := b.inspectLoginPresence(ctx, uid)
 	if err != nil {
 		return desktopLoginNone, err
 	}
@@ -158,21 +164,20 @@ func classifyDesktopLogin(
 		return desktopLoginNone, nil
 	}
 
-	if presence.hasGreeter || displayManagerActive(ctx, system) {
+	if presence.hasGreeter || b.displayManagerActive(ctx) {
 		return desktopLoginAwaiting, nil
 	}
 
 	return desktopLoginNone, nil
 }
 
-func inspectLoginPresence(
+func (b systemBus) inspectLoginPresence(
 	ctx context.Context,
-	system *dbus.Conn,
 	uid int,
 ) (loginPresence, error) {
 	var sessions []logindSession
 
-	manager := system.Object(LogindBusName, dbus.ObjectPath(LogindObjectPath))
+	manager := b.conn.Object(LogindBusName, dbus.ObjectPath(LogindObjectPath))
 	if err := manager.CallWithContext(ctx, LogindManagerIface+".ListSessions", 0).
 		Store(&sessions); err != nil {
 		return loginPresence{}, fmt.Errorf("list logind sessions: %w", err)
@@ -181,7 +186,7 @@ func inspectLoginPresence(
 	var presence loginPresence
 
 	for _, session := range sessions {
-		sessionClass, sessionType, ok, err := readSessionKind(ctx, system, session.Path)
+		sessionClass, sessionType, ok, err := b.readSessionKind(ctx, session.Path)
 		if err != nil {
 			return loginPresence{}, err
 		}
@@ -209,12 +214,11 @@ func inspectLoginPresence(
 	return presence, nil
 }
 
-func readSessionKind(
+func (b systemBus) readSessionKind(
 	ctx context.Context,
-	system *dbus.Conn,
 	path dbus.ObjectPath,
 ) (string, string, bool, error) {
-	object := system.Object(LogindBusName, path)
+	object := b.conn.Object(LogindBusName, path)
 
 	var typeVariant dbus.Variant
 	if err := object.CallWithContext(ctx, dbusPropertiesIface+".Get", 0, logindSessionIface, "Type").
@@ -242,13 +246,12 @@ func readSessionKind(
 	return sessionClass, sessionType, true, nil
 }
 
-func readSessionUID(
+func (b systemBus) readSessionUID(
 	ctx context.Context,
-	system *dbus.Conn,
 	path dbus.ObjectPath,
 ) (uint32, bool, error) {
 	var userVariant dbus.Variant
-	if err := system.Object(LogindBusName, path).
+	if err := b.conn.Object(LogindBusName, path).
 		CallWithContext(ctx, dbusPropertiesIface+".Get", 0, logindSessionIface, "User").
 		Store(&userVariant); err != nil {
 		if isDBusMissingObject(err) {
@@ -272,16 +275,16 @@ func readSessionUID(
 	return 0, false, nil
 }
 
-func displayManagerActive(ctx context.Context, system *dbus.Conn) bool {
+func (b systemBus) displayManagerActive(ctx context.Context) bool {
 	var unitPath dbus.ObjectPath
-	if err := system.Object(systemdBusName, dbus.ObjectPath(systemdObjectPath)).
+	if err := b.conn.Object(systemdBusName, dbus.ObjectPath(systemdObjectPath)).
 		CallWithContext(ctx, systemdManagerIface+".GetUnit", 0, displayManagerUnitName).
 		Store(&unitPath); err != nil || unitPath == "" {
 		return false
 	}
 
 	var stateVariant dbus.Variant
-	if err := system.Object(systemdBusName, unitPath).
+	if err := b.conn.Object(systemdBusName, unitPath).
 		CallWithContext(ctx, dbusPropertiesIface+".Get", 0, systemdUnitIface, "ActiveState").
 		Store(&stateVariant); err != nil {
 		return false
@@ -322,14 +325,14 @@ func isDBusMissingObject(err error) bool {
 		dbusErr.Name == "org.freedesktop.DBus.Error.NameHasNoOwner"
 }
 
-func waitForSecretService(ctx context.Context, session *dbus.Conn) (SecretServiceState, error) {
+func (b sessionBus) waitForSecretService(ctx context.Context) (SecretServiceState, error) {
 	signals := make(chan *dbus.Signal, secretSignalBuffer)
-	session.Signal(signals)
+	b.conn.Signal(signals)
 
-	defer session.RemoveSignal(signals)
+	defer b.conn.RemoveSignal(signals)
 
 	// Subscribe before the first check so an ownership or unlock transition is not missed.
-	if err := session.AddMatchSignalContext(
+	if err := b.conn.AddMatchSignalContext(
 		ctx,
 		dbus.WithMatchSender("org.freedesktop.DBus"),
 		dbus.WithMatchInterface("org.freedesktop.DBus"),
@@ -339,7 +342,7 @@ func waitForSecretService(ctx context.Context, session *dbus.Conn) (SecretServic
 		return "", fmt.Errorf("subscribe to secret service owner changes: %w", err)
 	}
 
-	if err := session.AddMatchSignalContext(
+	if err := b.conn.AddMatchSignalContext(
 		ctx,
 		dbus.WithMatchInterface(dbusPropertiesIface),
 		dbus.WithMatchMember(dbusPropertiesChangedMember),
@@ -348,28 +351,27 @@ func waitForSecretService(ctx context.Context, session *dbus.Conn) (SecretServic
 		return "", fmt.Errorf("subscribe to secret collection changes: %w", err)
 	}
 
-	unlocked, err := secretServiceUnlocked(ctx, session)
+	unlocked, err := b.secretServiceUnlocked(ctx)
 	if err != nil {
 		return "", err
 	}
 
 	if !unlocked {
-		state, waitErr := waitUntilSecretServiceUnlocked(ctx, session, signals)
+		state, waitErr := b.waitUntilSecretServiceUnlocked(ctx, signals)
 		if waitErr != nil || state != SecretServiceOwned {
 			return state, waitErr
 		}
 	}
 
-	if err := waitForLoginDisplay(ctx, session); err != nil {
+	if err := b.waitForLoginDisplay(ctx); err != nil {
 		return "", err
 	}
 
 	return SecretServiceOwned, nil
 }
 
-func waitUntilSecretServiceUnlocked(
+func (b sessionBus) waitUntilSecretServiceUnlocked(
 	ctx context.Context,
-	session *dbus.Conn,
 	signals <-chan *dbus.Signal,
 ) (SecretServiceState, error) {
 	ticker := time.NewTicker(secretPollInterval)
@@ -385,7 +387,7 @@ func waitUntilSecretServiceUnlocked(
 			continue
 		}
 
-		unlocked, err := secretServiceUnlocked(ctx, session)
+		unlocked, err := b.secretServiceUnlocked(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -419,9 +421,9 @@ func nextSecretServiceTrigger(
 	}
 }
 
-func secretServiceUnlocked(ctx context.Context, session *dbus.Conn) (bool, error) {
+func (b sessionBus) secretServiceUnlocked(ctx context.Context) (bool, error) {
 	var owned bool
-	if err := session.BusObject().
+	if err := b.conn.BusObject().
 		CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, SecretServiceBusName).
 		Store(&owned); err != nil {
 		return false, fmt.Errorf("check secret service owner: %w", err)
@@ -432,7 +434,7 @@ func secretServiceUnlocked(ctx context.Context, session *dbus.Conn) (bool, error
 	}
 
 	var lockedVariant dbus.Variant
-	if err := session.Object(SecretServiceBusName, dbus.ObjectPath(secretDefaultCollectionPath)).
+	if err := b.conn.Object(SecretServiceBusName, dbus.ObjectPath(secretDefaultCollectionPath)).
 		CallWithContext(ctx, dbusPropertiesIface+".Get", 0, secretCollectionIface, "Locked").
 		Store(&lockedVariant); err != nil {
 		if isDBusMissingObject(err) {
@@ -447,8 +449,8 @@ func secretServiceUnlocked(ctx context.Context, session *dbus.Conn) (bool, error
 	return ok && !locked, nil
 }
 
-func waitForLoginDisplay(ctx context.Context, session *dbus.Conn) error {
-	env, err := userManagerEnvironment(ctx, session)
+func (b sessionBus) waitForLoginDisplay(ctx context.Context) error {
+	env, err := b.userManagerEnvironment(ctx)
 	if err != nil || hasDisplayVariable(env) {
 		return nil
 	}
@@ -468,7 +470,7 @@ func waitForLoginDisplay(ctx context.Context, session *dbus.Conn) error {
 
 			return nil
 		case <-ticker.C:
-			env, err := userManagerEnvironment(waitCtx, session)
+			env, err := b.userManagerEnvironment(waitCtx)
 			if err != nil || hasDisplayVariable(env) {
 				return nil
 			}
@@ -480,18 +482,17 @@ func hasDisplayVariable(env map[string]string) bool {
 	return env["WAYLAND_DISPLAY"] != "" || env["DISPLAY"] != ""
 }
 
-func watchUserLogins(
+func (b systemBus) watchUserLogins(
 	ctx context.Context,
-	system *dbus.Conn,
 	uid int,
 	onLogin func(context.Context),
 ) error {
 	signals := make(chan *dbus.Signal, secretSignalBuffer)
-	system.Signal(signals)
+	b.conn.Signal(signals)
 
-	defer system.RemoveSignal(signals)
+	defer b.conn.RemoveSignal(signals)
 
-	if err := system.AddMatchSignalContext(
+	if err := b.conn.AddMatchSignalContext(
 		ctx,
 		dbus.WithMatchSender(LogindBusName),
 		dbus.WithMatchObjectPath(dbus.ObjectPath(LogindObjectPath)),
@@ -515,25 +516,24 @@ func watchUserLogins(
 				continue
 			}
 
-			if sessionMatchesInteractiveLogin(ctx, system, path, uid) {
+			if b.sessionMatchesInteractiveLogin(ctx, path, uid) {
 				onLogin(ctx)
 			}
 		}
 	}
 }
 
-func sessionMatchesInteractiveLogin(
+func (b systemBus) sessionMatchesInteractiveLogin(
 	ctx context.Context,
-	system *dbus.Conn,
 	path dbus.ObjectPath,
 	uid int,
 ) bool {
-	sessionUID, uidOK, err := readSessionUID(ctx, system, path)
+	sessionUID, uidOK, err := b.readSessionUID(ctx, path)
 	if err != nil || !uidOK || int64(sessionUID) != int64(uid) {
 		return false
 	}
 
-	sessionClass, sessionType, kindOK, err := readSessionKind(ctx, system, path)
+	sessionClass, sessionType, kindOK, err := b.readSessionKind(ctx, path)
 	if err != nil || !kindOK {
 		return false
 	}

@@ -12,7 +12,7 @@ import (
 func definitionsIn(t *testing.T, root string) []setup.ServiceDefinition {
 	t.Helper()
 
-	definitions, err := setup.Definitions(linuxInputs(t))
+	definitions, err := linuxInputs(t).Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestBlockedDefinitionIsNeverWrittenEvenWhenForced(t *testing.T) {
 	inputs.WithTmuxService = true
 	inputs.RequiresTmuxForeground = true
 
-	definitions, err := setup.Definitions(inputs)
+	definitions, err := inputs.Definitions()
 	if err != nil {
 		t.Fatalf("Definitions failed: %v", err)
 	}

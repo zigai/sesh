@@ -553,7 +553,7 @@ func runRemotePeerAttach(cmd *cobra.Command, args []string) error {
 		return cliError("open_remote_capabilities", err)
 	}
 
-	record, err := remote.ReadCapability(capabilities, args[0], time.Now())
+	record, err := remote.NewCapabilityStore(capabilities).Read(args[0], time.Now())
 
 	closeErr := capabilities.Close()
 	if err := errors.Join(

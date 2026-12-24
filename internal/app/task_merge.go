@@ -258,9 +258,8 @@ func (local *Local) openTaskRunWindow(
 	}
 
 	if local.usesNativePopupAttach(ctx) {
-		if _, err := task.OpenParkedRunWindow(
+		if _, err := task.NewParkedPopups(local.server).OpenRunWindow(
 			ctx,
-			local.server,
 			record,
 			name,
 			argv,
@@ -278,13 +277,15 @@ func (local *Local) openTaskRunWindow(
 		return err
 	}
 
-	popupSession, err := task.EnsurePopupSession(ctx, popup, local.cfg.Tasks, record,
+	popupServer := task.NewPopupServer(popup)
+
+	popupSession, err := popupServer.EnsureSession(ctx, local.cfg.Tasks, record,
 		gotmux.Size{Width: defaultPopupWidth, Height: defaultPopupHeight})
 	if err != nil {
 		return oops.In("app").With("operation", "open_task_popup").Wrap(err)
 	}
 
-	if err := task.OpenRunWindow(ctx, popup, popupSession, record, name, argv); err != nil {
+	if err := popupServer.OpenRunWindow(ctx, popupSession, record, name, argv); err != nil {
 		return oops.In("app").With("operation", "open_task_run").Wrap(err)
 	}
 

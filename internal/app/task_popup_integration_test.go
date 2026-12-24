@@ -128,7 +128,9 @@ func TestNativeTaskPopupCachedToggleAndDeadPaneFallback(t *testing.T) {
 		t.Fatalf("openTaskPopup: %v", err)
 	}
 
-	firstModal, err := task.WindowModalPane(ctx, server, winID)
+	parked := task.NewParkedPopups(server)
+
+	firstModal, err := parked.WindowModalPane(ctx, winID)
 	if err != nil || firstModal == "" {
 		t.Fatalf(
 			"WindowModalPane after initial open = (%q, %v), want non-empty pane",
@@ -177,7 +179,7 @@ func TestNativeTaskPopupCachedToggleAndDeadPaneFallback(t *testing.T) {
 
 		limit := time.Now().Add(3 * time.Second)
 		for time.Now().Before(limit) {
-			got, modalErr := task.WindowModalPane(ctx, server, winID)
+			got, modalErr := parked.WindowModalPane(ctx, winID)
 			if modalErr == nil && got == want {
 				return
 			}
@@ -185,7 +187,7 @@ func TestNativeTaskPopupCachedToggleAndDeadPaneFallback(t *testing.T) {
 			time.Sleep(15 * time.Millisecond)
 		}
 
-		got, _ := task.WindowModalPane(ctx, server, winID)
+		got, _ := parked.WindowModalPane(ctx, winID)
 		t.Fatalf("WindowModalPane = %q, want %q", got, want)
 	}
 

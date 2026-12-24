@@ -97,30 +97,428 @@ var validHtopSortFields = map[string]struct{}{
 	"WCHAR":              {},
 }
 
+type argCursor struct {
+	args []string
+	pos  int
+	argv []string
+}
+
+func newArgCursor(name string, args []string) *argCursor {
+	return &argCursor{
+		args: args,
+		pos:  0,
+		argv: []string{name},
+	}
+}
+
+func (c *argCursor) arg() string {
+	return c.args[c.pos]
+}
+
+func (c *argCursor) matchFlagValue(short string, long string) (string, int, bool, bool) {
+	return matchFlagValue(c.args, c.pos, short, long)
+}
+
+func (c *argCursor) appendHtopParam(nextI int, short string, value string) {
+	if strings.HasPrefix(c.args[c.pos], "--") {
+		c.argv = append(c.argv, c.args[c.pos:nextI+1]...)
+
+		return
+	}
+
+	c.argv = append(c.argv, short, value)
+}
+
+func (c *argCursor) appendBtopParam(short string, long string, value string) {
+	if strings.HasPrefix(c.arg(), "--") {
+		c.argv = append(c.argv, long, value)
+
+		return
+	}
+
+	c.argv = append(c.argv, short, value)
+}
+
+func (c *argCursor) appendSpan(nextI int) {
+	c.argv = append(c.argv, c.args[c.pos:nextI+1]...)
+}
+
+func (c *argCursor) parseTop() ([]string, bool) {
+	hasEUser := false
+	hasAnyUser := false
+
+	for c.pos < len(c.args) {
+		nextI, ok := c.stepTopArgument(&hasEUser, &hasAnyUser)
+		if !ok {
+			return nil, false
+		}
+
+		c.pos = nextI
+	}
+
+	return c.argv, true
+}
+
+func (c *argCursor) stepTopArgument(hasEUser *bool, hasAnyUser *bool) (int, bool) {
+	if matched, nextI := c.consumeTopToggle(); matched {
+		return nextI, true
+	}
+
+	if matched, nextI, ok := c.consumeTopUser(hasEUser, hasAnyUser); matched {
+		if !ok {
+			return c.pos, false
+		}
+
+		return nextI, true
+	}
+
+	if matched, nextI, ok := c.consumeTopParam(); matched {
+		if !ok {
+			return c.pos, false
+		}
+
+		return nextI, true
+	}
+
+	return c.pos, false
+}
+
+func (c *argCursor) consumeTopToggle() (bool, int) {
+	arg := c.arg()
+	if isTopToggle(arg) {
+		c.argv = append(c.argv, arg)
+
+		return true, c.pos + 1
+	}
+
+	return false, c.pos
+}
+
+func (c *argCursor) consumeTopUser(hasEUser *bool, hasAnyUser *bool) (bool, int, bool) {
+	if val, nextI, matched, ok := c.matchFlagValue("-u", "--filter-only-euser"); matched {
+		if !ok || *hasAnyUser || !validTopUser(val) {
+			return true, c.pos, false
+		}
+
+		*hasEUser = true
+
+		c.appendSpan(nextI)
+
+		return true, nextI + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-U", "--filter-any-user"); matched {
+		if !ok || *hasEUser || !validTopUser(val) {
+			return true, c.pos, false
+		}
+
+		*hasAnyUser = true
+
+		c.appendSpan(nextI)
+
+		return true, nextI + 1, true
+	}
+
+	return false, c.pos, false
+}
+
+func (c *argCursor) consumeTopParam() (bool, int, bool) {
+	if val, nextI, matched, ok := c.matchFlagValue("-d", "--delay"); matched {
+		if !ok || !validTopDelay(val) {
+			return true, c.pos, false
+		}
+
+		c.appendSpan(nextI)
+
+		return true, nextI + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-o", "--sort-override"); matched {
+		if !ok || !validTopSort(val) {
+			return true, c.pos, false
+		}
+
+		c.appendSpan(nextI)
+
+		return true, nextI + 1, true
+	}
+
+	if handled, nextI, ok := c.consumeTopScale(); handled {
+		return handled, nextI, ok
+	}
+
+	return c.consumeTopWidth()
+}
+
+func (c *argCursor) consumeTopScale() (bool, int, bool) {
+	if val, nextI, matched, ok := c.matchFlagValue("-E", "--scale-summary-mem"); matched {
+		if !ok || !validTopScaleSummary(val) {
+			return true, c.pos, false
+		}
+
+		c.appendSpan(nextI)
+
+		return true, nextI + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-e", "--scale-task-mem"); matched {
+		if !ok || !validTopScaleTask(val) {
+			return true, c.pos, false
+		}
+
+		c.appendSpan(nextI)
+
+		return true, nextI + 1, true
+	}
+
+	return false, c.pos, false
+}
+
+func (c *argCursor) consumeTopWidth() (bool, int, bool) {
+	arg := c.arg()
+	if arg == "-w" || arg == "--width" {
+		if c.pos+1 < len(c.args) && validTopWidth(c.args[c.pos+1]) {
+			c.argv = append(c.argv, arg, c.args[c.pos+1])
+
+			const flagAndValueOffset = 2
+
+			return true, c.pos + flagAndValueOffset, true
+		}
+
+		c.argv = append(c.argv, arg)
+
+		return true, c.pos + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-w", "--width"); matched {
+		if !ok || !validTopWidth(val) {
+			return true, c.pos, false
+		}
+
+		c.appendSpan(nextI)
+
+		return true, nextI + 1, true
+	}
+
+	return false, c.pos, false
+}
+
+func (c *argCursor) parseHtop() ([]string, bool) {
+	for c.pos < len(c.args) {
+		nextI, ok := c.stepHtopArgument()
+		if !ok {
+			return nil, false
+		}
+
+		c.pos = nextI
+	}
+
+	return c.argv, true
+}
+
+func (c *argCursor) stepHtopArgument() (int, bool) {
+	if matched, nextI := c.consumeHtopToggle(); matched {
+		return nextI, true
+	}
+
+	if matched, nextI, ok := c.consumeHtopParam(); matched {
+		if !ok {
+			return c.pos, false
+		}
+
+		return nextI, true
+	}
+
+	if matched, nextI, ok := c.consumeHtopView(); matched {
+		if !ok {
+			return c.pos, false
+		}
+
+		return nextI, true
+	}
+
+	return c.pos, false
+}
+
+func (c *argCursor) consumeHtopToggle() (bool, int) {
+	arg := c.arg()
+	if isHtopToggle(arg) {
+		c.argv = append(c.argv, arg)
+
+		return true, c.pos + 1
+	}
+
+	return false, c.pos
+}
+
+func (c *argCursor) consumeHtopParam() (bool, int, bool) {
+	if val, nextI, matched, ok := c.matchFlagValue("-d", "--delay"); matched {
+		if !ok || !validHtopDelay(val) {
+			return true, c.pos, false
+		}
+
+		c.appendHtopParam(nextI, "-d", val)
+
+		return true, nextI + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-F", "--filter"); matched {
+		if !ok || !isSafeFilterText(val) {
+			return true, c.pos, false
+		}
+
+		c.appendHtopParam(nextI, "-F", val)
+
+		return true, nextI + 1, true
+	}
+
+	return c.consumeHtopFilterUser()
+}
+
+func (c *argCursor) consumeHtopFilterUser() (bool, int, bool) {
+	if val, nextI, matched, ok := c.matchFlagValue("-u", "--user"); matched {
+		if !ok || !validUsernameOrUID(val) {
+			return true, c.pos, false
+		}
+
+		c.appendHtopParam(nextI, "-u", val)
+
+		return true, nextI + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-s", "--sort-key"); matched {
+		if !ok || !validHtopSort(val) {
+			return true, c.pos, false
+		}
+
+		c.appendHtopParam(nextI, "-s", val)
+
+		return true, nextI + 1, true
+	}
+
+	return false, c.pos, false
+}
+
+func (c *argCursor) consumeHtopView() (bool, int, bool) {
+	if handled, nextI, ok := c.consumeHtopTree(); handled {
+		if !ok {
+			return true, c.pos, false
+		}
+
+		return true, nextI, true
+	}
+
+	if handled, nextI, ok := c.consumeHtopHighlight(); handled {
+		if !ok {
+			return true, c.pos, false
+		}
+
+		return true, nextI, true
+	}
+
+	return false, c.pos, false
+}
+
+func (c *argCursor) consumeHtopTree() (bool, int, bool) {
+	arg := c.arg()
+	if arg == "-t" || arg == "--tree" {
+		c.argv = append(c.argv, arg)
+
+		return true, c.pos + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-t", "--tree"); matched {
+		if !ok || !validTreeMode(val) {
+			return true, nextI, false
+		}
+
+		c.appendHtopParam(nextI, "-t", val)
+
+		return true, nextI + 1, true
+	}
+
+	return false, c.pos, false
+}
+
+func (c *argCursor) consumeHtopHighlight() (bool, int, bool) {
+	arg := c.arg()
+	if arg == "-H" || arg == "--highlight-changes" {
+		c.argv = append(c.argv, arg)
+
+		return true, c.pos + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-H", "--highlight-changes"); matched {
+		if !ok || !isPositiveInt(val) {
+			return true, nextI, false
+		}
+
+		c.appendHtopParam(nextI, "-H", val)
+
+		return true, nextI + 1, true
+	}
+
+	return false, c.pos, false
+}
+
+func (c *argCursor) parseBtop() ([]string, bool) {
+	for c.pos < len(c.args) {
+		nextI, ok := c.stepBtopArgument()
+		if !ok {
+			return nil, false
+		}
+
+		c.pos = nextI
+	}
+
+	return c.argv, true
+}
+
+func (c *argCursor) stepBtopArgument() (int, bool) {
+	arg := c.arg()
+	if isBtopToggle(arg) {
+		c.argv = append(c.argv, arg)
+
+		return c.pos + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-p", "--preset"); matched {
+		if !ok || !validPreset(val) {
+			return c.pos, false
+		}
+
+		c.appendBtopParam("-p", "--preset", val)
+
+		return nextI + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-f", "--filter"); matched {
+		if !ok || !isSafeFilterText(val) {
+			return c.pos, false
+		}
+
+		c.appendBtopParam("-f", "--filter", val)
+
+		return nextI + 1, true
+	}
+
+	if val, nextI, matched, ok := c.matchFlagValue("-u", "--update"); matched {
+		if !ok || !validUpdateRate(val) {
+			return c.pos, false
+		}
+
+		c.appendBtopParam("-u", "--update", val)
+
+		return nextI + 1, true
+	}
+
+	return c.pos, false
+}
+
 func validHtopSort(sortField string) bool {
 	_, ok := validHtopSortFields[sortField]
 
 	return ok
-}
-
-func appendHtopParam(argv *[]string, args []string, i int, nextI int, short string, value string) {
-	if strings.HasPrefix(args[i], "--") {
-		*argv = append(*argv, args[i:nextI+1]...)
-
-		return
-	}
-
-	*argv = append(*argv, short, value)
-}
-
-func appendBtopParam(argv *[]string, arg string, short string, long string, value string) {
-	if strings.HasPrefix(arg, "--") {
-		*argv = append(*argv, long, value)
-
-		return
-	}
-
-	*argv = append(*argv, short, value)
 }
 
 func prepareMonitor(observed model.Launch, name string) (model.Launch, Reason) {
@@ -133,15 +531,17 @@ func prepareMonitor(observed model.Launch, name string) (model.Launch, Reason) {
 		return restartLaunch(observed, []string{name}), ReasonMonitorRestart
 	}
 
+	cursor := newArgCursor(name, rawArgs[1:])
+
 	var argv []string
 
 	switch name {
 	case "top":
-		argv, ok = parseTopArguments(name, rawArgs[1:])
+		argv, ok = cursor.parseTop()
 	case "htop":
-		argv, ok = parseHtopArguments(name, rawArgs[1:])
+		argv, ok = cursor.parseHtop()
 	case "btop":
-		argv, ok = parseBtopArguments(name, rawArgs[1:])
+		argv, ok = cursor.parseBtop()
 	default:
 		return observed, ReasonUnsupportedApplication
 	}
@@ -153,149 +553,6 @@ func prepareMonitor(observed model.Launch, name string) (model.Launch, Reason) {
 	return restartLaunch(observed, argv), ReasonMonitorRestart
 }
 
-func parseTopArguments(name string, args []string) ([]string, bool) {
-	argv := []string{name}
-	hasEUser := false
-	hasAnyUser := false
-
-	for i := 0; i < len(args); {
-		nextI, ok := stepTopArgument(args, i, &argv, &hasEUser, &hasAnyUser)
-		if !ok {
-			return nil, false
-		}
-
-		i = nextI
-	}
-
-	return argv, true
-}
-
-func stepTopArgument(
-	args []string,
-	i int,
-	argv *[]string,
-	hasEUser *bool,
-	hasAnyUser *bool,
-) (int, bool) {
-	if matched, nextI := consumeTopToggle(args, i, argv); matched {
-		return nextI, true
-	}
-
-	if matched, nextI, ok := consumeTopUser(args, i, argv, hasEUser, hasAnyUser); matched {
-		if !ok {
-			return i, false
-		}
-
-		return nextI, true
-	}
-
-	if matched, nextI, ok := consumeTopParam(args, i, argv); matched {
-		if !ok {
-			return i, false
-		}
-
-		return nextI, true
-	}
-
-	return i, false
-}
-
-func consumeTopToggle(args []string, i int, argv *[]string) (bool, int) {
-	arg := args[i]
-	if isTopToggle(arg) {
-		*argv = append(*argv, arg)
-
-		return true, i + 1
-	}
-
-	return false, i
-}
-
-func consumeTopUser(
-	args []string,
-	i int,
-	argv *[]string,
-	hasEUser *bool, hasAnyUser *bool,
-) (bool, int, bool) {
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-u", "--filter-only-euser"); matched {
-		if !ok || *hasAnyUser || !validTopUser(val) {
-			return true, i, false
-		}
-
-		*hasEUser = true
-
-		*argv = append(*argv, args[i:nextI+1]...)
-
-		return true, nextI + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-U", "--filter-any-user"); matched {
-		if !ok || *hasEUser || !validTopUser(val) {
-			return true, i, false
-		}
-
-		*hasAnyUser = true
-
-		*argv = append(*argv, args[i:nextI+1]...)
-
-		return true, nextI + 1, true
-	}
-
-	return false, i, false
-}
-
-func consumeTopParam(args []string, i int, argv *[]string) (bool, int, bool) {
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-d", "--delay"); matched {
-		if !ok || !validTopDelay(val) {
-			return true, i, false
-		}
-
-		*argv = append(*argv, args[i:nextI+1]...)
-
-		return true, nextI + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-o", "--sort-override"); matched {
-		if !ok || !validTopSort(val) {
-			return true, i, false
-		}
-
-		*argv = append(*argv, args[i:nextI+1]...)
-
-		return true, nextI + 1, true
-	}
-
-	if handled, nextI, ok := consumeTopScale(args, i, argv); handled {
-		return handled, nextI, ok
-	}
-
-	return consumeTopWidth(args, i, argv)
-}
-
-func consumeTopScale(args []string, i int, argv *[]string) (bool, int, bool) {
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-E", "--scale-summary-mem"); matched {
-		if !ok || !validTopScaleSummary(val) {
-			return true, i, false
-		}
-
-		*argv = append(*argv, args[i:nextI+1]...)
-
-		return true, nextI + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-e", "--scale-task-mem"); matched {
-		if !ok || !validTopScaleTask(val) {
-			return true, i, false
-		}
-
-		*argv = append(*argv, args[i:nextI+1]...)
-
-		return true, nextI + 1, true
-	}
-
-	return false, i, false
-}
-
 func isTopToggle(arg string) bool {
 	return arg == "-c" || arg == "--cmdline-toggle" ||
 		arg == "-i" || arg == "--idle-toggle" ||
@@ -303,35 +560,6 @@ func isTopToggle(arg string) bool {
 		arg == "-1" || arg == "--single-cpu-toggle" ||
 		arg == "-S" || arg == "--accum-time-toggle" ||
 		arg == "-s" || arg == "--secure-mode"
-}
-
-func consumeTopWidth(args []string, i int, argv *[]string) (bool, int, bool) {
-	arg := args[i]
-	if arg == "-w" || arg == "--width" {
-		if i+1 < len(args) && validTopWidth(args[i+1]) {
-			*argv = append(*argv, arg, args[i+1])
-
-			const flagAndValueOffset = 2
-
-			return true, i + flagAndValueOffset, true
-		}
-
-		*argv = append(*argv, arg)
-
-		return true, i + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-w", "--width"); matched {
-		if !ok || !validTopWidth(val) {
-			return true, i, false
-		}
-
-		*argv = append(*argv, args[i:nextI+1]...)
-
-		return true, nextI + 1, true
-	}
-
-	return false, i, false
 }
 
 func validTopWidth(width string) bool {
@@ -375,124 +603,6 @@ func validTopScaleTask(scale string) bool {
 	return strings.ContainsRune("kmgtpKMGTP", rune(scale[0]))
 }
 
-func parseHtopArguments(name string, args []string) ([]string, bool) {
-	argv := []string{name}
-
-	for i := 0; i < len(args); {
-		nextI, ok := stepHtopArgument(args, i, &argv)
-		if !ok {
-			return nil, false
-		}
-
-		i = nextI
-	}
-
-	return argv, true
-}
-
-func stepHtopArgument(args []string, i int, argv *[]string) (int, bool) {
-	if matched, nextI := consumeHtopToggle(args, i, argv); matched {
-		return nextI, true
-	}
-
-	if matched, nextI, ok := consumeHtopParam(args, i, argv); matched {
-		if !ok {
-			return i, false
-		}
-
-		return nextI, true
-	}
-
-	if matched, nextI, ok := consumeHtopView(args, i, argv); matched {
-		if !ok {
-			return i, false
-		}
-
-		return nextI, true
-	}
-
-	return i, false
-}
-
-func consumeHtopToggle(args []string, i int, argv *[]string) (bool, int) {
-	arg := args[i]
-	if isHtopToggle(arg) {
-		*argv = append(*argv, arg)
-
-		return true, i + 1
-	}
-
-	return false, i
-}
-
-func consumeHtopParam(args []string, i int, argv *[]string) (bool, int, bool) {
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-d", "--delay"); matched {
-		if !ok || !validHtopDelay(val) {
-			return true, i, false
-		}
-
-		appendHtopParam(argv, args, i, nextI, "-d", val)
-
-		return true, nextI + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-F", "--filter"); matched {
-		if !ok || !isSafeFilterText(val) {
-			return true, i, false
-		}
-
-		appendHtopParam(argv, args, i, nextI, "-F", val)
-
-		return true, nextI + 1, true
-	}
-
-	return consumeHtopFilterUser(args, i, argv)
-}
-
-func consumeHtopFilterUser(args []string, i int, argv *[]string) (bool, int, bool) {
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-u", "--user"); matched {
-		if !ok || !validUsernameOrUID(val) {
-			return true, i, false
-		}
-
-		appendHtopParam(argv, args, i, nextI, "-u", val)
-
-		return true, nextI + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-s", "--sort-key"); matched {
-		if !ok || !validHtopSort(val) {
-			return true, i, false
-		}
-
-		appendHtopParam(argv, args, i, nextI, "-s", val)
-
-		return true, nextI + 1, true
-	}
-
-	return false, i, false
-}
-
-func consumeHtopView(args []string, i int, argv *[]string) (bool, int, bool) {
-	if handled, nextI, ok := consumeHtopTree(args, i, argv); handled {
-		if !ok {
-			return true, i, false
-		}
-
-		return true, nextI, true
-	}
-
-	if handled, nextI, ok := consumeHtopHighlight(args, i, argv); handled {
-		if !ok {
-			return true, i, false
-		}
-
-		return true, nextI, true
-	}
-
-	return false, i, false
-}
-
 func isHtopToggle(arg string) bool {
 	return arg == "-C" || arg == "--no-color" ||
 		arg == "-M" || arg == "--no-mouse" ||
@@ -502,108 +612,10 @@ func isHtopToggle(arg string) bool {
 		arg == "--readonly"
 }
 
-func consumeHtopTree(args []string, i int, argv *[]string) (bool, int, bool) {
-	arg := args[i]
-	if arg == "-t" || arg == "--tree" {
-		*argv = append(*argv, arg)
-
-		return true, i + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-t", "--tree"); matched {
-		if !ok || !validTreeMode(val) {
-			return true, nextI, false
-		}
-
-		appendHtopParam(argv, args, i, nextI, "-t", val)
-
-		return true, nextI + 1, true
-	}
-
-	return false, i, false
-}
-
-func consumeHtopHighlight(args []string, i int, argv *[]string) (bool, int, bool) {
-	arg := args[i]
-	if arg == "-H" || arg == "--highlight-changes" {
-		*argv = append(*argv, arg)
-
-		return true, i + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-H", "--highlight-changes"); matched {
-		if !ok || !isPositiveInt(val) {
-			return true, nextI, false
-		}
-
-		appendHtopParam(argv, args, i, nextI, "-H", val)
-
-		return true, nextI + 1, true
-	}
-
-	return false, i, false
-}
-
 func validHtopDelay(delay string) bool {
 	n, err := strconv.Atoi(delay)
 
 	return err == nil && n > 0 && n <= 36000
-}
-
-func parseBtopArguments(name string, args []string) ([]string, bool) {
-	argv := []string{name}
-
-	for i := 0; i < len(args); {
-		nextI, ok := stepBtopArgument(args, i, &argv)
-		if !ok {
-			return nil, false
-		}
-
-		i = nextI
-	}
-
-	return argv, true
-}
-
-func stepBtopArgument(args []string, i int, argv *[]string) (int, bool) {
-	arg := args[i]
-	if isBtopToggle(arg) {
-		*argv = append(*argv, arg)
-
-		return i + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-p", "--preset"); matched {
-		if !ok || !validPreset(val) {
-			return i, false
-		}
-
-		appendBtopParam(argv, arg, "-p", "--preset", val)
-
-		return nextI + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-f", "--filter"); matched {
-		if !ok || !isSafeFilterText(val) {
-			return i, false
-		}
-
-		appendBtopParam(argv, arg, "-f", "--filter", val)
-
-		return nextI + 1, true
-	}
-
-	if val, nextI, matched, ok := matchFlagValue(args, i, "-u", "--update"); matched {
-		if !ok || !validUpdateRate(val) {
-			return i, false
-		}
-
-		appendBtopParam(argv, arg, "-u", "--update", val)
-
-		return nextI + 1, true
-	}
-
-	return i, false
 }
 
 func isBtopToggle(arg string) bool {

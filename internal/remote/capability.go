@@ -147,7 +147,15 @@ func BridgeSocketPath(bridgeDir string, attachmentID string) (string, error) {
 	return filepath.Join(bridgeDir, name), nil
 }
 
-func WriteCapability(dir *privatefs.Dir, record StoredCapability) error {
+type CapabilityStore struct {
+	dir *privatefs.Dir
+}
+
+func NewCapabilityStore(dir *privatefs.Dir) CapabilityStore {
+	return CapabilityStore{dir: dir}
+}
+
+func (s CapabilityStore) Write(record StoredCapability) error {
 	if err := record.Validate(); err != nil {
 		return oops.In("remote").With("operation", "write_capability").Wrap(err)
 	}
@@ -166,24 +174,20 @@ func WriteCapability(dir *privatefs.Dir, record StoredCapability) error {
 		return oops.In("remote").With("operation", "write_capability").Wrap(ErrFrameTooLarge)
 	}
 
-	if err := writeFileAtomic(dir, name, encoded); err != nil {
+	if err := writeFileAtomic(s.dir, name, encoded); err != nil {
 		return oops.In("remote").With("operation", "write_capability").Wrap(err)
 	}
 
 	return nil
 }
 
-func ReadCapability(
-	dir *privatefs.Dir,
-	attachmentID string,
-	now time.Time,
-) (StoredCapability, error) {
+func (s CapabilityStore) Read(attachmentID string, now time.Time) (StoredCapability, error) {
 	name, err := CapabilityName(attachmentID)
 	if err != nil {
 		return StoredCapability{}, oops.In("remote").With("operation", "read_capability").Wrap(err)
 	}
 
-	content, err := dir.Read(name, int64(MaxCapabilityBytes))
+	content, err := s.dir.Read(name, int64(MaxCapabilityBytes))
 	if err != nil {
 		return StoredCapability{}, oops.In("remote").With("operation", "read_capability").Wrap(err)
 	}
@@ -212,26 +216,26 @@ func ReadCapability(
 	return record, nil
 }
 
-func RemoveCapability(dir *privatefs.Dir, attachmentID string) error {
+func (s CapabilityStore) Remove(attachmentID string) error {
 	name, err := CapabilityName(attachmentID)
 	if err != nil {
 		return oops.In("remote").With("operation", "remove_capability").Wrap(err)
 	}
 
-	if err := removeFile(dir, name); err != nil {
+	if err := removeFile(s.dir, name); err != nil {
 		return oops.In("remote").With("operation", "remove_capability").Wrap(err)
 	}
 
 	return nil
 }
 
-func CheckSocketAbsent(dir *privatefs.Dir, attachmentID string) error {
+func (s CapabilityStore) CheckSocketAbsent(attachmentID string) error {
 	name, err := BridgeSocketName(attachmentID)
 	if err != nil {
 		return oops.In("remote").With("operation", "check_socket_absent").Wrap(err)
 	}
 
-	names, err := dir.Names()
+	names, err := s.dir.Names()
 	if err != nil {
 		return oops.In("remote").With("operation", "check_socket_absent").Wrap(err)
 	}

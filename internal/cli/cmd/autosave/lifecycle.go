@@ -64,14 +64,14 @@ func acquireStartupRestore(
 	cmd *cobra.Command,
 	env Env,
 ) (*heldStartupRestore, error) {
-	reportUnsavedShutdownSinceBoot(ctx, env)
+	env.reportUnsavedShutdownSinceBoot(ctx)
 
 	repo, err := env.workspace.OpenExistingRepository(ctx)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			missing := newOutcome(statusSkipped, automation.ReasonRepositoryMissing)
 			missing.repository = repositoryMissing
-			missing.history = historyState(env)
+			missing.history = env.historyState()
 
 			return nil, renderAutosaveResult(ctx, cmd, env, missing)
 		}
@@ -85,7 +85,7 @@ func acquireStartupRestore(
 
 		if errors.Is(err, automation.ErrSaveLockBusy) {
 			busy := newOutcome(statusSkipped, reasonLockBusy)
-			busy.history = historyState(env)
+			busy.history = env.historyState()
 
 			return nil, errors.Join(renderAutosaveResult(ctx, cmd, env, busy), closeErr)
 		}
@@ -204,8 +204,8 @@ func restoreUnderLockWithClaim(
 	restored.attempt = result.OperationID
 	restored.generation = result.Generation
 	restored.snapshot = string(result.Status)
-	restored.repository = repositoryState(ctx, env)
-	restored.history = historyState(env)
+	restored.repository = env.repositoryState(ctx)
+	restored.history = env.historyState()
 	restored.abandoned = state.Abandoned
 	restored.restore = &restoreCounts{
 		restored: len(result.SessionsRestored),
@@ -232,7 +232,7 @@ func renderDeferredStartupRestore(
 	outcome := newOutcome(statusSkipped, reasonAwaitingLogin)
 	outcome.generation = admission.Generation
 	outcome.repository = repositoryFromState(state)
-	outcome.history = historyState(env)
+	outcome.history = env.historyState()
 	outcome.abandoned = state.Abandoned
 
 	return errors.Join(
@@ -253,7 +253,7 @@ func renderDeniedStartupRestore(
 	outcome := newOutcome(statusSkipped, admission.Reason)
 	outcome.generation = admission.Generation
 	outcome.repository = repositoryFromState(state)
-	outcome.history = historyState(env)
+	outcome.history = env.historyState()
 	outcome.abandoned = state.Abandoned
 
 	renderErr := renderAutosaveResult(ctx, cmd, env, outcome)
@@ -352,7 +352,7 @@ func (h *heldStartupRestore) skip(
 	err error,
 ) error {
 	held := newOutcome(statusSkipped, reasonRestorePending)
-	held.history = historyState(env)
+	held.history = env.historyState()
 
 	return errors.Join(
 		renderAutosaveDegraded(ctx, cmd, env, held, err),

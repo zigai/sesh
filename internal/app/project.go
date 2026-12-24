@@ -84,7 +84,7 @@ func (local *Local) enterProject(
 		return result, action.Wrap(action.CodeUnavailable, ErrServerRequired)
 	}
 
-	opened, err := project.Open(ctx, local.server, p, adopt)
+	opened, err := project.NewSessions(local.server).Open(ctx, p, adopt)
 	if err != nil {
 		return result, oops.In("app").With("operation", "open_project").Wrap(err)
 	}

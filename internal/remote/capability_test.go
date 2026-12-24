@@ -71,8 +71,10 @@ func TestCapabilityRoundTripIsPrivate(t *testing.T) {
 		WrittenAt:    now,
 	}
 
-	if err := WriteCapability(dir, record); err != nil {
-		t.Fatalf("WriteCapability() error = %v", err)
+	store := NewCapabilityStore(dir)
+
+	if err := store.Write(record); err != nil {
+		t.Fatalf("Write() error = %v", err)
 	}
 
 	name, err := CapabilityName(grant.AttachmentID)
@@ -89,9 +91,9 @@ func TestCapabilityRoundTripIsPrivate(t *testing.T) {
 		t.Fatalf("capability mode = %o, want 0600", info.Mode().Perm())
 	}
 
-	loaded, err := ReadCapability(dir, grant.AttachmentID, now)
+	loaded, err := store.Read(grant.AttachmentID, now)
 	if err != nil {
-		t.Fatalf("ReadCapability() error = %v", err)
+		t.Fatalf("Read() error = %v", err)
 	}
 
 	if loaded.Grant.Token != grant.Token || loaded.Target.SessionID != record.Target.SessionID ||
@@ -99,21 +101,22 @@ func TestCapabilityRoundTripIsPrivate(t *testing.T) {
 		t.Fatalf("loaded capability = %#v, want the stored record", loaded)
 	}
 
-	if err := RemoveCapability(dir, grant.AttachmentID); err != nil {
-		t.Fatalf("RemoveCapability() error = %v", err)
+	if err := store.Remove(grant.AttachmentID); err != nil {
+		t.Fatalf("Remove() error = %v", err)
 	}
 
-	if _, err := ReadCapability(dir, grant.AttachmentID, now); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("ReadCapability() after removal error = %v, want not-exist", err)
+	if _, err := store.Read(grant.AttachmentID, now); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Read() after removal error = %v, want not-exist", err)
 	}
 
-	if err := RemoveCapability(dir, grant.AttachmentID); err != nil {
-		t.Fatalf("repeated RemoveCapability() error = %v", err)
+	if err := store.Remove(grant.AttachmentID); err != nil {
+		t.Fatalf("repeated Remove() error = %v", err)
 	}
 }
 
 func TestCapabilityRejectsExpiredAndMismatchedRecords(t *testing.T) {
 	dir, path := openTestBridgeDir(t)
+	store := NewCapabilityStore(dir)
 
 	grant := validGrant(t)
 	now := time.Unix(1000, 0).UTC()
@@ -126,19 +129,18 @@ func TestCapabilityRejectsExpiredAndMismatchedRecords(t *testing.T) {
 		WrittenAt:    now,
 	}
 
-	if err := WriteCapability(dir, record); err != nil {
+	if err := store.Write(record); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := ReadCapability(
-		dir,
+	if _, err := store.Read(
 		grant.AttachmentID,
 		grant.ExpiresAt,
 	); !errors.Is(
 		err,
 		ErrCapabilityExpired,
 	) {
-		t.Fatalf("ReadCapability(expired) error = %v, want %v", err, ErrCapabilityExpired)
+		t.Fatalf("Read(expired) error = %v, want %v", err, ErrCapabilityExpired)
 	}
 
 	other, err := NewAttachmentID()
@@ -146,12 +148,12 @@ func TestCapabilityRejectsExpiredAndMismatchedRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := ReadCapability(dir, other, now); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("ReadCapability(other attachment) error = %v, want not-exist", err)
+	if _, err := store.Read(other, now); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Read(other attachment) error = %v, want not-exist", err)
 	}
 
-	if _, err := ReadCapability(dir, "short", now); !errors.Is(err, ErrUnsafePath) {
-		t.Fatalf("ReadCapability(invalid ID) error = %v, want %v", err, ErrUnsafePath)
+	if _, err := store.Read("short", now); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("Read(invalid ID) error = %v, want %v", err, ErrUnsafePath)
 	}
 }
 
@@ -212,8 +214,8 @@ func TestCapabilityValidationRejectsUnsafeRecords(t *testing.T) {
 			record := valid
 			test.mutate(&record)
 
-			if err := WriteCapability(dir, record); !errors.Is(err, test.want) {
-				t.Fatalf("WriteCapability() error = %v, want %v", err, test.want)
+			if err := NewCapabilityStore(dir).Write(record); !errors.Is(err, test.want) {
+				t.Fatalf("Write() error = %v, want %v", err, test.want)
 			}
 		})
 	}
@@ -279,7 +281,9 @@ func TestCheckSocketAbsentNeverAdoptsExistingEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckSocketAbsent(dir, attachmentID); err != nil {
+	store := NewCapabilityStore(dir)
+
+	if err := store.CheckSocketAbsent(attachmentID); err != nil {
 		t.Fatalf("CheckSocketAbsent() error = %v, want an empty directory", err)
 	}
 
@@ -294,7 +298,7 @@ func TestCheckSocketAbsentNeverAdoptsExistingEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckSocketAbsent(dir, attachmentID); !errors.Is(err, ErrForeignSocketPath) {
+	if err := store.CheckSocketAbsent(attachmentID); !errors.Is(err, ErrForeignSocketPath) {
 		t.Fatalf("CheckSocketAbsent(existing) error = %v, want %v", err, ErrForeignSocketPath)
 	}
 
@@ -360,7 +364,7 @@ func TestRemoveCapabilityInvalidAttachmentIDErrorWrapping(t *testing.T) {
 
 	dir, _ := openTestBridgeDir(t)
 
-	err := RemoveCapability(dir, "invalid-attachment-id")
+	err := NewCapabilityStore(dir).Remove("invalid-attachment-id")
 	if !errors.Is(err, ErrUnsafePath) {
 		t.Fatalf("expected ErrUnsafePath, got %v", err)
 	}
@@ -391,9 +395,9 @@ func TestRemoveCapabilityClosedDirErrorWrapping(t *testing.T) {
 
 	_ = dir.Close()
 
-	err = RemoveCapability(dir, attachmentID)
+	err = NewCapabilityStore(dir).Remove(attachmentID)
 	if err == nil {
-		t.Fatal("expected RemoveCapability to fail on closed dir")
+		t.Fatal("expected Remove to fail on closed dir")
 	}
 
 	oopsErr, ok := oops.AsOops(err)
@@ -425,9 +429,9 @@ func TestWriteCapabilityWriteFailureErrorWrapping(t *testing.T) {
 
 	_ = dir.Close()
 
-	err := WriteCapability(dir, record)
+	err := NewCapabilityStore(dir).Write(record)
 	if err == nil {
-		t.Fatal("expected WriteCapability to fail on closed dir")
+		t.Fatal("expected Write to fail on closed dir")
 	}
 
 	oopsErr, ok := oops.AsOops(err)

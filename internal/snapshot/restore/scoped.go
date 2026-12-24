@@ -47,6 +47,15 @@ type ImportReport struct {
 	Missing     []MissingRequirement `json:"missingRequirements"`
 }
 
+type scopedImporter struct {
+	server       *gotmux.Server
+	plan         Plan
+	identities   RuntimeIdentities
+	ownership    Ownership
+	targetGlobal map[environmentKey]environmentShape
+	report       ImportReport
+}
+
 func ImportScopedState(
 	ctx context.Context,
 	server *gotmux.Server,
@@ -54,41 +63,50 @@ func ImportScopedState(
 	receipts map[string]string,
 	ownership Ownership,
 ) (ImportReport, error) {
-	report := ImportReport{
-		Sessions:    0,
-		Windows:     0,
-		Panes:       0,
-		Options:     0,
-		Environment: 0,
-		Missing:     nil,
-	}
-
 	if server == nil {
-		return report, oops.In("snapshot.restore").
+		return ImportReport{}, oops.In("snapshot.restore").
 			Code("endpoint_required").
 			Wrap(tmuxserver.ErrEndpoint)
 	}
 
-	report.Missing = ScopedStateRequirements(plan)
+	missing := ScopedStateRequirements(plan)
 
 	identities, err := ResolveRuntimeIdentities(ctx, server, plan, receipts)
 	if err != nil {
-		return report, err
+		return ImportReport{Missing: missing}, err
 	}
 
-	if err := importSessionScopes(ctx, server, plan, identities, &report); err != nil {
-		return report, err
+	importer := &scopedImporter{
+		server:       server,
+		plan:         plan,
+		identities:   identities,
+		ownership:    ownership,
+		targetGlobal: nil,
+		report: ImportReport{
+			Sessions:    0,
+			Windows:     0,
+			Panes:       0,
+			Options:     0,
+			Environment: 0,
+			Missing:     missing,
+		},
 	}
 
-	if err := importWindowScopes(ctx, server, plan, identities, ownership, &report); err != nil {
-		return report, err
+	err = importer.run(ctx)
+
+	return importer.report, err
+}
+
+func (s *scopedImporter) run(ctx context.Context) error {
+	if err := s.importSessionScopes(ctx); err != nil {
+		return err
 	}
 
-	if err := importPaneScopes(ctx, server, plan, identities, &report); err != nil {
-		return report, err
+	if err := s.importWindowScopes(ctx); err != nil {
+		return err
 	}
 
-	return report, nil
+	return s.importPaneScopes(ctx)
 }
 
 func ObserveScopedStateConflicts(
@@ -103,22 +121,10 @@ func ObserveScopedStateConflicts(
 		return nil, err
 	}
 
-	report := VerificationReport{
-		Verified:      false,
-		Sessions:      0,
-		Windows:       0,
-		Panes:         0,
-		Links:         0,
-		Mismatches:    nil,
-		Advisories:    nil,
-		VerifiedSteps: nil,
-		RuntimePanes:  nil,
-	}
+	v := newVerifier(server, plan, identities, ownership)
+	v.verifyScopedState(ctx)
 
-	state := newVerifiedState()
-	verifyScopedState(ctx, server, plan, identities, ownership, state, &report)
-
-	return report.Mismatches, nil
+	return v.report.Mismatches, nil
 }
 
 func ScopedStateRequirements(plan Plan) []MissingRequirement {
@@ -148,28 +154,16 @@ func ScopedStateRequirements(plan Plan) []MissingRequirement {
 	return slices.Clone(report.Missing)
 }
 
-func importSessionScopes(
-	ctx context.Context,
-	server *gotmux.Server,
-	plan Plan,
-	identities RuntimeIdentities,
-	report *ImportReport,
-) error {
-	targetGlobal, err := environmentTable(ctx, server.Environment())
+func (s *scopedImporter) importSessionScopes(ctx context.Context) error {
+	targetGlobal, err := environmentTable(ctx, s.server.Environment())
 	if err != nil {
 		return err
 	}
 
-	for _, session := range plan.SourceGraph.Sessions {
-		if err := importSessionScope(
-			ctx,
-			server,
-			session,
-			plan.SourceGraph.Source.Environment,
-			identities,
-			targetGlobal,
-			report,
-		); err != nil {
+	s.targetGlobal = targetGlobal
+
+	for _, session := range s.plan.SourceGraph.Sessions {
+		if err := s.importSessionScope(ctx, session); err != nil {
 			return err
 		}
 	}
@@ -177,21 +171,16 @@ func importSessionScopes(
 	return nil
 }
 
-func importSessionScope(
+func (s *scopedImporter) importSessionScope(
 	ctx context.Context,
-	server *gotmux.Server,
 	session model.Session,
-	sourceGlobal []model.Variable,
-	identities RuntimeIdentities,
-	targetGlobal map[environmentKey]environmentShape,
-	report *ImportReport,
 ) error {
-	runtimeID, ok := identities.Sessions[session.ID]
+	runtimeID, ok := s.identities.Sessions[session.ID]
 	if !ok {
 		return missingReceipt(session.ID)
 	}
 
-	handle, err := server.Session(ctx, runtimeID)
+	handle, err := s.server.Session(ctx, runtimeID)
 	if err != nil {
 		return resolveFailure("session", err)
 	}
@@ -207,12 +196,13 @@ func importSessionScope(
 		return err
 	}
 
+	sourceGlobal := s.plan.SourceGraph.Source.Environment
 	expectedEnvironment := effectiveEnvironmentVariables(sourceGlobal, session.Environment)
 
 	variables, masked, err := applyEnvironment(
 		ctx,
 		expectedEnvironment,
-		targetGlobal,
+		s.targetGlobal,
 		handle.Environment(),
 	)
 	if err != nil {
@@ -220,12 +210,12 @@ func importSessionScope(
 	}
 
 	if masked {
-		report.note("environment", model.ReasonTargetEnvironmentMaskedLocally)
+		s.report.note("environment", model.ReasonTargetEnvironmentMaskedLocally)
 	}
 
 	environmentMatch, err := effectiveEnvironmentMatch(
 		ctx,
-		targetGlobal,
+		s.targetGlobal,
 		handle.Environment(),
 		sourceGlobal,
 		session.Environment,
@@ -235,31 +225,24 @@ func importSessionScope(
 	}
 
 	if !environmentMatch {
-		report.note("environment", model.ReasonTargetEnvironmentUnmasked)
+		s.report.note("environment", model.ReasonTargetEnvironmentUnmasked)
 	}
 
-	report.Sessions++
-	report.Options += applied
-	report.Environment += variables
+	s.report.Sessions++
+	s.report.Options += applied
+	s.report.Environment += variables
 
 	return nil
 }
 
-func importWindowScopes(
-	ctx context.Context,
-	server *gotmux.Server,
-	plan Plan,
-	identities RuntimeIdentities,
-	ownership Ownership,
-	report *ImportReport,
-) error {
-	for _, window := range plan.SourceGraph.Windows {
-		runtimeID, ok := identities.Windows[window.ID]
+func (s *scopedImporter) importWindowScopes(ctx context.Context) error {
+	for _, window := range s.plan.SourceGraph.Windows {
+		runtimeID, ok := s.identities.Windows[window.ID]
 		if !ok {
 			return missingReceipt(window.ID)
 		}
 
-		handle, err := server.Window(ctx, runtimeID)
+		handle, err := s.server.Window(ctx, runtimeID)
 		if err != nil {
 			return resolveFailure("window", err)
 		}
@@ -270,7 +253,7 @@ func importWindowScopes(
 			ctx,
 			handle.Options(),
 			window.Options,
-			ownership,
+			s.ownership,
 		); err != nil {
 			return err
 		}
@@ -286,8 +269,8 @@ func importWindowScopes(
 			return err
 		}
 
-		report.Windows++
-		report.Options += applied
+		s.report.Windows++
+		s.report.Options += applied
 	}
 
 	return nil
@@ -415,20 +398,14 @@ func releaseTrackerOptions(
 	return nil
 }
 
-func importPaneScopes(
-	ctx context.Context,
-	server *gotmux.Server,
-	plan Plan,
-	identities RuntimeIdentities,
-	report *ImportReport,
-) error {
-	for _, pane := range plan.SourceGraph.Panes {
-		runtimeID, ok := identities.Panes[pane.ID]
+func (s *scopedImporter) importPaneScopes(ctx context.Context) error {
+	for _, pane := range s.plan.SourceGraph.Panes {
+		runtimeID, ok := s.identities.Panes[pane.ID]
 		if !ok {
 			return missingReceipt(pane.ID)
 		}
 
-		handle, err := server.Pane(ctx, runtimeID)
+		handle, err := s.server.Pane(ctx, runtimeID)
 		if err != nil {
 			return resolveFailure("pane", err)
 		}
@@ -438,8 +415,8 @@ func importPaneScopes(
 			return err
 		}
 
-		report.Panes++
-		report.Options += applied
+		s.report.Panes++
+		s.report.Options += applied
 	}
 
 	return nil

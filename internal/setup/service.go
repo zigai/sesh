@@ -162,7 +162,7 @@ func ServiceDirectory(platform string) (string, error) {
 	}
 }
 
-func Definitions(inputs ServiceInputs) ([]ServiceDefinition, error) {
+func (inputs ServiceInputs) Definitions() ([]ServiceDefinition, error) {
 	platform := inputs.Platform
 	if platform == "" {
 		platform = runtime.GOOS
@@ -170,7 +170,7 @@ func Definitions(inputs ServiceInputs) ([]ServiceDefinition, error) {
 
 	inputs.Platform = platform
 
-	if err := validateServiceInputs(inputs); err != nil {
+	if err := inputs.validate(); err != nil {
 		return nil, oops.In("setup").
 			Code("setup_service_failed").
 			With("operation", "render_definitions").
@@ -187,9 +187,9 @@ func Definitions(inputs ServiceInputs) ([]ServiceDefinition, error) {
 
 	switch platform {
 	case PlatformLinux:
-		return systemdDefinitions(root, inputs)
+		return inputs.systemdDefinitions(root)
 	case PlatformDarwin:
-		return launchdDefinitions(root, inputs)
+		return inputs.launchdDefinitions(root)
 	default:
 		return nil, oops.In("setup").
 			Code("setup_service_failed").
@@ -209,16 +209,16 @@ func Relocate(definitions []ServiceDefinition, directory string) []ServiceDefini
 	return relocated
 }
 
-func RemoteMonitorArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) RemoteMonitorArgs() []string {
 	return []string{"daemon", "remote-monitor", "--socket", inputs.SocketPath}
 }
 
-func RemoteMonitorDefinition(inputs ServiceInputs, available bool) (ServiceDefinition, error) {
+func (inputs ServiceInputs) RemoteMonitorDefinition(available bool) (ServiceDefinition, error) {
 	if inputs.Platform == "" {
 		inputs.Platform = runtime.GOOS
 	}
 
-	if err := validateServiceInputs(inputs); err != nil {
+	if err := inputs.validate(); err != nil {
 		return ServiceDefinition{}, oops.In("setup").
 			Code("setup_service_failed").
 			With("operation", "render_remote_definition").
@@ -245,7 +245,7 @@ func RemoteMonitorDefinition(inputs ServiceInputs, available bool) (ServiceDefin
 	switch inputs.Platform {
 	case PlatformLinux:
 		definition.Kind = KindSystemdService
-		definition.Content = renderSystemdRemoteMonitor(inputs)
+		definition.Content = inputs.renderSystemdRemoteMonitor()
 	case PlatformDarwin:
 		definition.Kind = KindLaunchdAgent
 		definition.Name = RemoteAgentName
@@ -254,7 +254,7 @@ func RemoteMonitorDefinition(inputs ServiceInputs, available bool) (ServiceDefin
 			"com.zigai.sesh.remote-monitor",
 			"sesh remote session monitor",
 			inputs.Program,
-			RemoteMonitorArgs(inputs),
+			inputs.RemoteMonitorArgs(),
 			0,
 			false,
 		)
@@ -272,13 +272,12 @@ func RemoteMonitorDefinition(inputs ServiceInputs, available bool) (ServiceDefin
 	return definition, nil
 }
 
-func AgentStatusArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) AgentStatusArgs() []string {
 	return []string{"daemon", "agent-window-status", "--socket", inputs.SocketPath}
 }
 
-func AgentStatusDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
-	return renderSocketDaemonDefinition(
-		inputs,
+func (inputs ServiceInputs) AgentStatusDefinition() (ServiceDefinition, error) {
+	return inputs.renderSocketDaemonDefinition(
 		socketDaemonSpec{
 			operation:      "render_agent_status_definition",
 			serviceName:    AgentStatusServiceName,
@@ -286,19 +285,18 @@ func AgentStatusDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
 			purpose:        "agent window status tracker",
 			launchdLabel:   "com.zigai.sesh.agent-status",
 			launchdComment: "sesh agent window status tracker",
-			args:           AgentStatusArgs,
-			renderSystemd:  renderSystemdAgentStatus,
+			args:           ServiceInputs.AgentStatusArgs,
+			renderSystemd:  ServiceInputs.renderSystemdAgentStatus,
 		},
 	)
 }
 
-func PickerArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) PickerArgs() []string {
 	return []string{"daemon", "picker", "--socket", inputs.SocketPath}
 }
 
-func PickerDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
-	return renderSocketDaemonDefinition(
-		inputs,
+func (inputs ServiceInputs) PickerDefinition() (ServiceDefinition, error) {
+	return inputs.renderSocketDaemonDefinition(
 		socketDaemonSpec{
 			operation:      "render_picker_definition",
 			serviceName:    PickerServiceName,
@@ -306,13 +304,13 @@ func PickerDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
 			purpose:        "warm picker popup server",
 			launchdLabel:   "com.zigai.sesh.picker",
 			launchdComment: "sesh warm picker popup server",
-			args:           PickerArgs,
-			renderSystemd:  renderSystemdPicker,
+			args:           ServiceInputs.PickerArgs,
+			renderSystemd:  ServiceInputs.renderSystemdPicker,
 		},
 	)
 }
 
-func CoordinatorArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) CoordinatorArgs() []string {
 	args := []string{
 		"daemon", "coordinator",
 		"--socket", inputs.SocketPath,
@@ -327,12 +325,12 @@ func CoordinatorArgs(inputs ServiceInputs) []string {
 	return args
 }
 
-func CoordinatorDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
+func (inputs ServiceInputs) CoordinatorDefinition() (ServiceDefinition, error) {
 	if inputs.Platform == "" {
 		inputs.Platform = runtime.GOOS
 	}
 
-	if err := validateServiceInputs(inputs); err != nil {
+	if err := inputs.validate(); err != nil {
 		return ServiceDefinition{}, oops.In("setup").
 			Code("setup_service_failed").
 			With("operation", "render_coordinator_definition").
@@ -359,7 +357,7 @@ func CoordinatorDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
 	switch inputs.Platform {
 	case PlatformLinux:
 		definition.Kind = KindSystemdService
-		definition.Content = renderSystemdCoordinatorService(inputs)
+		definition.Content = inputs.renderSystemdCoordinatorService()
 	case PlatformDarwin:
 		definition.Kind = KindLaunchdAgent
 		definition.Name = CoordinatorAgentName
@@ -368,7 +366,7 @@ func CoordinatorDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
 			"com.zigai.sesh.coordinator",
 			"sesh lifecycle coordinator daemon",
 			inputs.Program,
-			CoordinatorArgs(inputs),
+			inputs.CoordinatorArgs(),
 			0,
 			false,
 		)
@@ -383,15 +381,14 @@ func CoordinatorDefinition(inputs ServiceInputs) (ServiceDefinition, error) {
 	return definition, nil
 }
 
-func renderSocketDaemonDefinition(
-	inputs ServiceInputs,
+func (inputs ServiceInputs) renderSocketDaemonDefinition(
 	spec socketDaemonSpec,
 ) (ServiceDefinition, error) {
 	if inputs.Platform == "" {
 		inputs.Platform = runtime.GOOS
 	}
 
-	if err := validateServiceInputs(inputs); err != nil {
+	if err := inputs.validate(); err != nil {
 		return ServiceDefinition{}, oops.In("setup").
 			Code("setup_service_failed").
 			With("operation", spec.operation).
@@ -440,18 +437,18 @@ func renderSocketDaemonDefinition(
 	return definition, nil
 }
 
-func renderSystemdCoordinatorService(inputs ServiceInputs) string {
+func (inputs ServiceInputs) renderSystemdCoordinatorService() string {
 	var content strings.Builder
 
 	content.WriteString(managedComment())
 	content.WriteString("[Unit]\n")
 	content.WriteString("Description=sesh sleep and shutdown save coordinator\n")
 	content.WriteString("Documentation=man:sesh(1)\n")
-	content.WriteString(managedTmuxOrdering(inputs, false) + "\n")
+	content.WriteString(inputs.managedTmuxOrdering(false) + "\n")
 	content.WriteString("[Service]\n")
 	content.WriteString("Type=exec\n")
 	content.WriteString(
-		"ExecStart=" + systemdCommand(inputs.Program, CoordinatorArgs(inputs)) + "\n",
+		"ExecStart=" + systemdCommand(inputs.Program, inputs.CoordinatorArgs()) + "\n",
 	)
 	content.WriteString(
 		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
@@ -464,18 +461,18 @@ func renderSystemdCoordinatorService(inputs ServiceInputs) string {
 	return content.String()
 }
 
-func renderSystemdRemoteMonitor(inputs ServiceInputs) string {
+func (inputs ServiceInputs) renderSystemdRemoteMonitor() string {
 	var content strings.Builder
 
 	content.WriteString(managedComment())
 	content.WriteString("[Unit]\n")
 	content.WriteString("Description=sesh remote session monitor\n")
 	content.WriteString("Documentation=man:sesh(1)\n")
-	content.WriteString(managedTmuxOrdering(inputs, false) + "\n")
+	content.WriteString(inputs.managedTmuxOrdering(false) + "\n")
 	content.WriteString("[Service]\n")
 	content.WriteString("Type=exec\n")
 	content.WriteString(
-		"ExecStart=" + systemdCommand(inputs.Program, RemoteMonitorArgs(inputs)) + "\n",
+		"ExecStart=" + systemdCommand(inputs.Program, inputs.RemoteMonitorArgs()) + "\n",
 	)
 	content.WriteString(
 		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
@@ -488,18 +485,18 @@ func renderSystemdRemoteMonitor(inputs ServiceInputs) string {
 	return content.String()
 }
 
-func renderSystemdAgentStatus(inputs ServiceInputs) string {
+func (inputs ServiceInputs) renderSystemdAgentStatus() string {
 	var content strings.Builder
 
 	content.WriteString(managedComment())
 	content.WriteString("[Unit]\n")
 	content.WriteString("Description=sesh agent window status tracker\n")
 	content.WriteString("Documentation=man:sesh(1)\n")
-	content.WriteString(managedTmuxOrdering(inputs, false) + "\n")
+	content.WriteString(inputs.managedTmuxOrdering(false) + "\n")
 	content.WriteString("[Service]\n")
 	content.WriteString("Type=exec\n")
 	content.WriteString(
-		"ExecStart=" + systemdCommand(inputs.Program, AgentStatusArgs(inputs)) + "\n",
+		"ExecStart=" + systemdCommand(inputs.Program, inputs.AgentStatusArgs()) + "\n",
 	)
 	content.WriteString(
 		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
@@ -512,18 +509,18 @@ func renderSystemdAgentStatus(inputs ServiceInputs) string {
 	return content.String()
 }
 
-func renderSystemdPicker(inputs ServiceInputs) string {
+func (inputs ServiceInputs) renderSystemdPicker() string {
 	var content strings.Builder
 
 	content.WriteString(managedComment())
 	content.WriteString("[Unit]\n")
 	content.WriteString("Description=sesh warm picker popup server\n")
 	content.WriteString("Documentation=man:sesh(1)\n")
-	content.WriteString(managedTmuxOrdering(inputs, false) + "\n")
+	content.WriteString(inputs.managedTmuxOrdering(false) + "\n")
 	content.WriteString("[Service]\n")
 	content.WriteString("Type=exec\n")
 	content.WriteString(
-		"ExecStart=" + systemdCommand(inputs.Program, PickerArgs(inputs)) + "\n",
+		"ExecStart=" + systemdCommand(inputs.Program, inputs.PickerArgs()) + "\n",
 	)
 	content.WriteString(
 		"SuccessExitStatus=" + strconv.Itoa(action.ExitCodeCanceled) +
@@ -536,22 +533,22 @@ func renderSystemdPicker(inputs ServiceInputs) string {
 	return content.String()
 }
 
-func renderSystemdAutosaveService(inputs ServiceInputs) string {
+func (inputs ServiceInputs) renderSystemdAutosaveService() string {
 	var content strings.Builder
 
 	content.WriteString(managedComment())
 	content.WriteString("[Unit]\n")
 	content.WriteString("Description=sesh periodic tmux snapshot autosave\n")
 	content.WriteString("Documentation=man:sesh(1)\n")
-	content.WriteString(managedTmuxOrdering(inputs, true) + "\n")
+	content.WriteString(inputs.managedTmuxOrdering(true) + "\n")
 	content.WriteString("[Service]\n")
 	content.WriteString("Type=oneshot\n")
-	content.WriteString("ExecStart=" + systemdCommand(inputs.Program, autosaveArgs(inputs)) + "\n")
+	content.WriteString("ExecStart=" + systemdCommand(inputs.Program, inputs.autosaveArgs()) + "\n")
 
 	return content.String()
 }
 
-func managedTmuxOrdering(inputs ServiceInputs, partOf bool) string {
+func (inputs ServiceInputs) managedTmuxOrdering(partOf bool) string {
 	unit := inputs.tmuxOrderingUnit()
 	if unit == "" {
 		return ""
@@ -590,7 +587,7 @@ func formatSystemdDuration(d time.Duration) string {
 	}
 }
 
-func renderSystemdAutosaveTimer(inputs ServiceInputs) string {
+func (inputs ServiceInputs) renderSystemdAutosaveTimer() string {
 	interval := formatSystemdDuration(inputs.Interval)
 
 	var content strings.Builder
@@ -617,7 +614,7 @@ func renderSystemdAutosaveTimer(inputs ServiceInputs) string {
 	return content.String()
 }
 
-func renderSystemdTmuxService(inputs ServiceInputs) string {
+func (inputs ServiceInputs) renderSystemdTmuxService() string {
 	stopBudget := inputs.FinalSaveDeadline + stopBudgetGrace
 
 	var content strings.Builder
@@ -629,11 +626,11 @@ func renderSystemdTmuxService(inputs ServiceInputs) string {
 	content.WriteString("Wants=" + RestoreServiceName + "\n\n")
 	content.WriteString("[Service]\n")
 	content.WriteString("Type=exec\n")
-	content.WriteString("ExecStart=" + systemdCommand(inputs.Program, daemonArgs(inputs)) + "\n")
+	content.WriteString("ExecStart=" + systemdCommand(inputs.Program, inputs.daemonArgs()) + "\n")
 	content.WriteString(
-		"ExecStartPost=" + systemdCommand(inputs.Program, daemonReadyArgs(inputs)) + "\n",
+		"ExecStartPost=" + systemdCommand(inputs.Program, inputs.daemonReadyArgs()) + "\n",
 	)
-	content.WriteString("ExecStop=" + systemdCommand(inputs.Program, finalSaveArgs(inputs)) + "\n")
+	content.WriteString("ExecStop=" + systemdCommand(inputs.Program, inputs.finalSaveArgs()) + "\n")
 	content.WriteString(
 		"TimeoutStopSec=" + strconv.FormatInt(int64(stopBudget/time.Second), 10) + "s\n",
 	)
@@ -651,7 +648,7 @@ func renderSystemdTmuxService(inputs ServiceInputs) string {
 	return content.String()
 }
 
-func renderSystemdRestoreService(inputs ServiceInputs) string {
+func (inputs ServiceInputs) renderSystemdRestoreService() string {
 	var content strings.Builder
 
 	content.WriteString(managedComment())
@@ -663,14 +660,14 @@ func renderSystemdRestoreService(inputs ServiceInputs) string {
 	// A separate oneshot keeps a long restore from delaying or timing out the server's start.
 	content.WriteString("Type=oneshot\n")
 	content.WriteString(
-		"ExecStart=" + systemdCommand(inputs.Program, restoreOnStartArgs(inputs)) + "\n",
+		"ExecStart=" + systemdCommand(inputs.Program, inputs.restoreOnStartArgs()) + "\n",
 	)
 	content.WriteString("TimeoutStartSec=" + restoreStartTimeout + "\n")
 
 	return content.String()
 }
 
-func restoreOnStartArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) restoreOnStartArgs() []string {
 	return []string{
 		"autosave", "restore-on-start",
 		"--socket", inputs.SocketPath,
@@ -680,7 +677,7 @@ func restoreOnStartArgs(inputs ServiceInputs) []string {
 	}
 }
 
-func launchdDefinitions(root string, inputs ServiceInputs) ([]ServiceDefinition, error) {
+func (inputs ServiceInputs) launchdDefinitions(root string) ([]ServiceDefinition, error) {
 	autosave := ServiceDefinition{
 		Name:    AutosaveAgentName,
 		Kind:    KindLaunchdAgent,
@@ -690,7 +687,7 @@ func launchdDefinitions(root string, inputs ServiceInputs) ([]ServiceDefinition,
 			"com.zigai.sesh.autosave",
 			"sesh periodic tmux snapshot autosave",
 			inputs.Program,
-			autosaveArgs(inputs),
+			inputs.autosaveArgs(),
 			int(inputs.Interval/time.Second),
 			false,
 		),
@@ -711,7 +708,7 @@ func launchdDefinitions(root string, inputs ServiceInputs) ([]ServiceDefinition,
 				"com.zigai.sesh.tmux",
 				"sesh-managed foreground tmux server",
 				inputs.Program,
-				daemonArgs(inputs),
+				inputs.daemonArgs(),
 				0,
 				false,
 			),
@@ -725,7 +722,7 @@ func launchdDefinitions(root string, inputs ServiceInputs) ([]ServiceDefinition,
 	}
 
 	if inputs.WithCoordinator {
-		coord, err := CoordinatorDefinition(inputs)
+		coord, err := inputs.CoordinatorDefinition()
 		if err != nil {
 			return nil, oops.In("setup").
 				Code("setup_service_failed").
@@ -872,7 +869,7 @@ func xmlEscape(value string) string {
 	).Replace(value)
 }
 
-func validateServiceInputs(inputs ServiceInputs) error {
+func (inputs ServiceInputs) validate() error {
 	if inputs.Program == "" {
 		return oops.In("setup").
 			Code("setup_service_failed").
@@ -925,7 +922,7 @@ func validateServiceInputs(inputs ServiceInputs) error {
 	return nil
 }
 
-func autosaveArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) autosaveArgs() []string {
 	return []string{
 		"autosave", "save-if-due",
 		"--socket", inputs.SocketPath,
@@ -935,7 +932,7 @@ func autosaveArgs(inputs ServiceInputs) []string {
 	}
 }
 
-func finalSaveArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) finalSaveArgs() []string {
 	args := []string{
 		"autosave", "final-save",
 		"--socket", inputs.SocketPath,
@@ -952,7 +949,7 @@ func finalSaveArgs(inputs ServiceInputs) []string {
 	return args
 }
 
-func daemonArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) daemonArgs() []string {
 	return []string{
 		"daemon", "tmux",
 		"--socket", inputs.SocketPath,
@@ -961,7 +958,7 @@ func daemonArgs(inputs ServiceInputs) []string {
 	}
 }
 
-func daemonReadyArgs(inputs ServiceInputs) []string {
+func (inputs ServiceInputs) daemonReadyArgs() []string {
 	return []string{
 		"daemon",
 		"wait-ready",
@@ -972,14 +969,14 @@ func daemonReadyArgs(inputs ServiceInputs) []string {
 	}
 }
 
-func systemdDefinitions(root string, inputs ServiceInputs) ([]ServiceDefinition, error) {
+func (inputs ServiceInputs) systemdDefinitions(root string) ([]ServiceDefinition, error) {
 	definitions := []ServiceDefinition{
 		{
 			Name:     AutosaveServiceName,
 			Kind:     KindSystemdService,
 			Purpose:  "periodic tmux snapshot autosave",
 			Path:     filepath.Join(root, AutosaveServiceName),
-			Content:  renderSystemdAutosaveService(inputs),
+			Content:  inputs.renderSystemdAutosaveService(),
 			Requires: nil,
 		},
 		{
@@ -987,7 +984,7 @@ func systemdDefinitions(root string, inputs ServiceInputs) ([]ServiceDefinition,
 			Kind:     KindSystemdTimer,
 			Purpose:  "run the autosave service at the configured interval",
 			Path:     filepath.Join(root, AutosaveTimerName),
-			Content:  renderSystemdAutosaveTimer(inputs),
+			Content:  inputs.renderSystemdAutosaveTimer(),
 			Requires: nil,
 		},
 	}
@@ -1003,7 +1000,7 @@ func systemdDefinitions(root string, inputs ServiceInputs) ([]ServiceDefinition,
 			Kind:     KindSystemdService,
 			Purpose:  "managed foreground tmux server with a bounded final save",
 			Path:     filepath.Join(root, TmuxServiceName),
-			Content:  renderSystemdTmuxService(inputs),
+			Content:  inputs.renderSystemdTmuxService(),
 			Requires: requires,
 		}
 
@@ -1012,13 +1009,13 @@ func systemdDefinitions(root string, inputs ServiceInputs) ([]ServiceDefinition,
 			Kind:     KindSystemdService,
 			Purpose:  "restore the newest snapshot once the managed tmux server starts",
 			Path:     filepath.Join(root, RestoreServiceName),
-			Content:  renderSystemdRestoreService(inputs),
+			Content:  inputs.renderSystemdRestoreService(),
 			Requires: requires,
 		})
 	}
 
 	if inputs.WithCoordinator {
-		coord, err := CoordinatorDefinition(inputs)
+		coord, err := inputs.CoordinatorDefinition()
 		if err != nil {
 			return nil, oops.In("setup").
 				Code("setup_service_failed").

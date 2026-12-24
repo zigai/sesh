@@ -81,20 +81,20 @@ func decidePendingRestore(
 	}
 
 	// A marker read failure holds the save; the hold path reports it when it claims the episode.
-	if unhandled, err := pendingEpisodeUnhandled(env, pending); err == nil && unhandled {
+	if unhandled, err := env.pendingEpisodeUnhandled(pending); err == nil && unhandled {
 		return pendingRestoreRun
 	}
 
 	return pendingRestoreHold
 }
 
-func pendingEpisodeUnhandled(env Env, pending pendingRestore) (bool, error) {
-	if env.workspace.History == "" {
+func (e Env) pendingEpisodeUnhandled(pending pendingRestore) (bool, error) {
+	if e.workspace.History == "" {
 		return false, nil
 	}
 
 	unhandled, err := automation.EpisodeUnreported(
-		automation.RestorePendingMarkerPath(env.workspace.History),
+		automation.RestorePendingMarkerPath(e.workspace.History),
 		pending.serverStarted.Unix(),
 	)
 	if err != nil {
@@ -104,14 +104,14 @@ func pendingEpisodeUnhandled(env Env, pending pendingRestore) (bool, error) {
 	return unhandled, nil
 }
 
-func claimPendingEpisode(env Env, pending pendingRestore) (bool, error) {
-	unhandled, err := pendingEpisodeUnhandled(env, pending)
+func (e Env) claimPendingEpisode(pending pendingRestore) (bool, error) {
+	unhandled, err := e.pendingEpisodeUnhandled(pending)
 	if err != nil || !unhandled {
 		return false, err
 	}
 
 	if err := automation.RecordEpisodeReported(
-		automation.RestorePendingMarkerPath(env.workspace.History),
+		automation.RestorePendingMarkerPath(e.workspace.History),
 		pending.serverStarted.Unix(),
 	); err != nil {
 		return false, oops.In("cli").With("operation", "record_restore_pending_marker").Wrap(err)
@@ -120,8 +120,8 @@ func claimPendingEpisode(env Env, pending pendingRestore) (bool, error) {
 	return true, nil
 }
 
-func claimPendingReport(ctx context.Context, env Env, pending pendingRestore) bool {
-	claimed, err := claimPendingEpisode(env, pending)
+func (e Env) claimPendingReport(ctx context.Context, pending pendingRestore) bool {
+	claimed, err := e.claimPendingEpisode(pending)
 	if err != nil {
 		logPendingRestoreFailure(ctx, reasonEpisodeMarker, err)
 	}
@@ -129,8 +129,8 @@ func claimPendingReport(ctx context.Context, env Env, pending pendingRestore) bo
 	return claimed
 }
 
-func reportRestoreIncomplete(ctx context.Context, env Env, pending pendingRestore) {
-	if !claimPendingReport(ctx, env, pending) {
+func (e Env) reportRestoreIncomplete(ctx context.Context, pending pendingRestore) {
+	if !e.claimPendingReport(ctx, pending) {
 		return
 	}
 
@@ -143,8 +143,8 @@ func reportRestoreIncomplete(ctx context.Context, env Env, pending pendingRestor
 		Msg("autosave resumed after a restore with saved sessions missing")
 }
 
-func reportPendingRestore(ctx context.Context, env Env, pending pendingRestore) {
-	if !claimPendingReport(ctx, env, pending) {
+func (e Env) reportPendingRestore(ctx context.Context, pending pendingRestore) {
+	if !e.claimPendingReport(ctx, pending) {
 		return
 	}
 
