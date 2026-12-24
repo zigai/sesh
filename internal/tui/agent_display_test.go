@@ -176,7 +176,7 @@ func TestCtrlArrowKeySelectsSessionWithOpenAgentsAndEnterSwitchesSession(t *test
 	dependenciesForTest(model).PrepareEntry = func(_ context.Context, target session.Session) (Result, error) {
 		prepared = true
 
-		return Result{Action: SwitchSession, Target: target}, nil
+		return Result{Action: ExitActionSwitchSession, Target: target}, nil
 	}
 
 	model.mode = modePopup
@@ -246,7 +246,7 @@ func TestCtrlPQuitsWithFloatingTerminalReplayKey(t *testing.T) {
 		t.Fatal("ctrl+p returned no quit command")
 	}
 
-	if got := model.Result(); got.Action != ReplayKey || got.Key != ReplayKeyFloatingTerminal {
+	if got := model.Result(); got.Action != ExitActionReplayKey || got.Key != ReplayKeyFloatingTerminal {
 		t.Fatalf("Result() = %+v, want replay of %q", got, ReplayKeyFloatingTerminal)
 	}
 }

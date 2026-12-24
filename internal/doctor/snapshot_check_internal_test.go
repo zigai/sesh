@@ -120,7 +120,7 @@ type snapshotReaderStub struct {
 	readErr    error
 }
 
-func (s *snapshotReaderStub) Inspect(context.Context) (store.Catalog, error) {
+func (s *snapshotReaderStub) ReadCatalog(context.Context) (store.Catalog, error) {
 	return s.catalog, s.inspectErr
 }
 

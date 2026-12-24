@@ -67,14 +67,14 @@ func ValidatePlan(p Plan) error {
 		groupNames[grp.ID] = cloneBytes(grp.Name)
 	}
 
-	ctx := validationContext{
+	validationCtx := validationContext{
 		graph:      p.SourceGraph,
 		tracker:    &tracker,
 		seenSteps:  seenSteps,
 		groupNames: groupNames,
 	}
 
-	if err := validatePlanSteps(p.Steps, ctx); err != nil {
+	if err := validatePlanSteps(p.Steps, validationCtx); err != nil {
 		return err
 	}
 
@@ -163,23 +163,23 @@ func validatePlanningBudget(g model.Manifest) error {
 	return nil
 }
 
-func validatePlanSteps(steps []Step, ctx validationContext) error {
+func validatePlanSteps(steps []Step, validationCtx validationContext) error {
 	for i, step := range steps {
 		if step.ID() == "" {
 			return planFailure("validation", "empty_step_id", ErrInvalid)
 		}
 
-		if _, exists := ctx.seenSteps[step.ID()]; exists {
+		if _, exists := validationCtx.seenSteps[step.ID()]; exists {
 			return planFailure("validation", "duplicate_step_id", ErrInvalid)
 		}
 
-		ctx.seenSteps[step.ID()] = i
+		validationCtx.seenSteps[step.ID()] = i
 
-		if err := validateDAGDependencies(step, ctx.seenSteps, i); err != nil {
+		if err := validateDAGDependencies(step, validationCtx.seenSteps, i); err != nil {
 			return err
 		}
 
-		if err := ctx.tracker.recordAndValidateStep(step, ctx); err != nil {
+		if err := validationCtx.tracker.recordAndValidateStep(step, validationCtx); err != nil {
 			return err
 		}
 	}
@@ -388,30 +388,30 @@ func validateDAGDependencies(step Step, seenSteps map[string]int, currentIndex i
 	return nil
 }
 
-func (t *planTracker) recordAndValidateStep(step Step, ctx validationContext) error {
+func (t *planTracker) recordAndValidateStep(step Step, validationCtx validationContext) error {
 	switch step := step.(type) {
 	case *CreateSessionStep:
-		return t.recordCreateSession(step, ctx)
+		return t.recordCreateSession(step, validationCtx)
 	case *PlaceInitialWindowStep:
 		return t.validateInitialPlacement(step)
 	case *CreateWindowStep:
-		return t.recordCreateWindow(step, ctx)
+		return t.recordCreateWindow(step, validationCtx)
 	case *SplitPaneStep:
-		return t.recordSplitPane(step, ctx)
+		return t.recordSplitPane(step, validationCtx)
 	case *LinkWindowStep:
-		return t.recordLinkWindow(step, ctx)
+		return t.recordLinkWindow(step, validationCtx)
 	case *CloseBootstrapWindowStep:
-		return t.recordCloseBootstrap(step, ctx)
+		return t.recordCloseBootstrap(step, validationCtx)
 	case *ApplyLayoutStep:
-		return t.recordApplyLayout(step, ctx)
+		return t.recordApplyLayout(step, validationCtx)
 	case *SetPaneTitleStep:
-		return t.recordSetPaneTitle(step, ctx)
+		return t.recordSetPaneTitle(step, validationCtx)
 	case *SelectPaneStep:
-		return t.recordSelectPane(step, ctx)
+		return t.recordSelectPane(step, validationCtx)
 	case *ApplyZoomStep:
-		return t.recordApplyZoom(step, ctx)
+		return t.recordApplyZoom(step, validationCtx)
 	case *SelectWindowStep:
-		return t.recordSelectWindow(step, ctx)
+		return t.recordSelectWindow(step, validationCtx)
 	}
 
 	return planFailure("validation", "unknown_step_kind", ErrInvalid)
@@ -425,7 +425,10 @@ func (t *planTracker) validateInitialPlacement(step *PlaceInitialWindowStep) err
 	return nil
 }
 
-func (t *planTracker) recordCreateSession(cs *CreateSessionStep, ctx validationContext) error {
+func (t *planTracker) recordCreateSession(
+	cs *CreateSessionStep,
+	validationCtx validationContext,
+) error {
 	if !model.ValidID(cs.SessionID) {
 		return planFailure("validation", "invalid_create_session", ErrInvalid)
 	}
@@ -434,7 +437,11 @@ func (t *planTracker) recordCreateSession(cs *CreateSessionStep, ctx validationC
 		return planFailure("validation", "duplicate_session_creation", ErrInvalid)
 	}
 
-	if err := validateCreateSessionPayload(cs, ctx.graph.Sessions, ctx.groupNames); err != nil {
+	if err := validateCreateSessionPayload(
+		cs,
+		validationCtx.graph.Sessions,
+		validationCtx.groupNames,
+	); err != nil {
 		return err
 	}
 
@@ -444,7 +451,7 @@ func (t *planTracker) recordCreateSession(cs *CreateSessionStep, ctx validationC
 
 	t.createdSessions[cs.SessionID] = cs.ID()
 
-	return t.recordCreateSessionInitialWindow(cs, ctx)
+	return t.recordCreateSessionInitialWindow(cs, validationCtx)
 }
 
 func validateCreateSessionPayload(
@@ -541,7 +548,7 @@ func validateInitialWindowMetadata(cs *CreateSessionStep, windows []model.Window
 
 func (t *planTracker) recordCreateSessionInitialWindow(
 	cs *CreateSessionStep,
-	ctx validationContext,
+	validationCtx validationContext,
 ) error {
 	switch {
 	case cs.InitialWindowID != "":
@@ -553,7 +560,7 @@ func (t *planTracker) recordCreateSessionInitialWindow(
 			return planFailure("validation", "duplicate_window_creation", ErrInvalid)
 		}
 
-		if err := validateInitialWindowMetadata(cs, ctx.graph.Windows); err != nil {
+		if err := validateInitialWindowMetadata(cs, validationCtx.graph.Windows); err != nil {
 			return err
 		}
 
@@ -612,7 +619,10 @@ func validateCreateWindowPayload(cw *CreateWindowStep, windows []model.Window) e
 	return planFailure("validation", "unknown_window_in_create_step", ErrInvalid)
 }
 
-func (t *planTracker) recordCreateWindow(cw *CreateWindowStep, ctx validationContext) error {
+func (t *planTracker) recordCreateWindow(
+	cw *CreateWindowStep,
+	validationCtx validationContext,
+) error {
 	if !model.ValidID(cw.WindowID) || !model.ValidID(cw.OwnerSessionID) {
 		return planFailure("validation", "invalid_create_window", ErrInvalid)
 	}
@@ -630,7 +640,7 @@ func (t *planTracker) recordCreateWindow(cw *CreateWindowStep, ctx validationCon
 		return planFailure("validation", "create_window_missing_owner_dep", ErrInvalid)
 	}
 
-	if err := validateCreateWindowPayload(cw, ctx.graph.Windows); err != nil {
+	if err := validateCreateWindowPayload(cw, validationCtx.graph.Windows); err != nil {
 		return err
 	}
 
@@ -646,7 +656,7 @@ func (t *planTracker) recordCreateWindow(cw *CreateWindowStep, ctx validationCon
 	return nil
 }
 
-func (t *planTracker) recordSplitPane(sp *SplitPaneStep, ctx validationContext) error {
+func (t *planTracker) recordSplitPane(sp *SplitPaneStep, validationCtx validationContext) error {
 	if !model.ValidID(sp.PaneID) || !model.ValidID(sp.TargetPaneID) || !model.ValidID(sp.WindowID) {
 		return planFailure("validation", "invalid_split_pane", ErrInvalid)
 	}
@@ -664,7 +674,7 @@ func (t *planTracker) recordSplitPane(sp *SplitPaneStep, ctx validationContext) 
 		return planFailure("validation", "split_missing_target_dep", ErrInvalid)
 	}
 
-	if err := validateSplitDimensionsAndTarget(sp, ctx.graph); err != nil {
+	if err := validateSplitDimensionsAndTarget(sp, validationCtx.graph); err != nil {
 		return err
 	}
 
@@ -707,7 +717,7 @@ func validateSplitDimensionsAndTarget(sp *SplitPaneStep, g model.Manifest) error
 	return nil
 }
 
-func (t *planTracker) recordLinkWindow(lw *LinkWindowStep, ctx validationContext) error {
+func (t *planTracker) recordLinkWindow(lw *LinkWindowStep, validationCtx validationContext) error {
 	if !model.ValidID(lw.SessionID) || !model.ValidID(lw.WindowID) {
 		return planFailure("validation", "invalid_link_window", ErrInvalid)
 	}
@@ -731,7 +741,7 @@ func (t *planTracker) recordLinkWindow(lw *LinkWindowStep, ctx validationContext
 		return planFailure("validation", "link_missing_prereq_deps", ErrInvalid)
 	}
 
-	if err := validateLinkStepMatch(lw, ctx.graph.Links); err != nil {
+	if err := validateLinkStepMatch(lw, validationCtx.graph.Links); err != nil {
 		return err
 	}
 
@@ -776,7 +786,10 @@ func (t *planTracker) recordCloseBootstrap(
 	return nil
 }
 
-func (t *planTracker) recordApplyLayout(al *ApplyLayoutStep, ctx validationContext) error {
+func (t *planTracker) recordApplyLayout(
+	al *ApplyLayoutStep,
+	validationCtx validationContext,
+) error {
 	if !model.ValidID(al.WindowID) {
 		return planFailure("validation", "invalid_apply_layout", ErrInvalid)
 	}
@@ -796,9 +809,9 @@ func (t *planTracker) recordApplyLayout(al *ApplyLayoutStep, ctx validationConte
 
 	var win *model.Window
 
-	for i := range ctx.graph.Windows {
-		if ctx.graph.Windows[i].ID == al.WindowID {
-			win = &ctx.graph.Windows[i]
+	for i := range validationCtx.graph.Windows {
+		if validationCtx.graph.Windows[i].ID == al.WindowID {
+			win = &validationCtx.graph.Windows[i]
 			break
 		}
 	}
@@ -881,7 +894,7 @@ func validateSelectPaneActive(panes []model.Pane, windowID string, paneID string
 	return planFailure("validation", "select_pane_not_active_in_source", ErrInvalid)
 }
 
-func (t *planTracker) recordSelectPane(sp *SelectPaneStep, ctx validationContext) error {
+func (t *planTracker) recordSelectPane(sp *SelectPaneStep, validationCtx validationContext) error {
 	if !model.ValidID(sp.WindowID) || !model.ValidID(sp.PaneID) {
 		return planFailure("validation", "invalid_select_pane", ErrInvalid)
 	}
@@ -890,15 +903,23 @@ func (t *planTracker) recordSelectPane(sp *SelectPaneStep, ctx validationContext
 		return planFailure("validation", "duplicate_select_pane", ErrInvalid)
 	}
 
-	if err := t.validateSelectPaneDeps(sp, sp.WindowID, ctx.graph.Windows); err != nil {
+	if err := t.validateSelectPaneDeps(sp, sp.WindowID, validationCtx.graph.Windows); err != nil {
 		return err
 	}
 
-	if err := validateSelectPaneActive(ctx.graph.Panes, sp.WindowID, sp.PaneID); err != nil {
+	if err := validateSelectPaneActive(
+		validationCtx.graph.Panes,
+		sp.WindowID,
+		sp.PaneID,
+	); err != nil {
 		return err
 	}
 
-	if err := validateSelectPaneLast(ctx.graph.Panes, sp.WindowID, sp.LastPaneID); err != nil {
+	if err := validateSelectPaneLast(
+		validationCtx.graph.Panes,
+		sp.WindowID,
+		sp.LastPaneID,
+	); err != nil {
 		return err
 	}
 
@@ -922,7 +943,10 @@ func validateSetPaneTitleMatch(spt *SetPaneTitleStep, panes []model.Pane) error 
 	return planFailure("validation", "unknown_pane_in_set_pane_title_step", ErrInvalid)
 }
 
-func (t *planTracker) recordSetPaneTitle(spt *SetPaneTitleStep, ctx validationContext) error {
+func (t *planTracker) recordSetPaneTitle(
+	spt *SetPaneTitleStep,
+	validationCtx validationContext,
+) error {
 	if !model.ValidID(spt.WindowID) || !model.ValidID(spt.PaneID) {
 		return planFailure("validation", "invalid_set_pane_title", ErrInvalid)
 	}
@@ -945,7 +969,7 @@ func (t *planTracker) recordSetPaneTitle(spt *SetPaneTitleStep, ctx validationCo
 		return planFailure("validation", "set_pane_title_missing_layout_dep", ErrInvalid)
 	}
 
-	if err := validateSetPaneTitleMatch(spt, ctx.graph.Panes); err != nil {
+	if err := validateSetPaneTitleMatch(spt, validationCtx.graph.Panes); err != nil {
 		return err
 	}
 
@@ -955,7 +979,7 @@ func (t *planTracker) recordSetPaneTitle(spt *SetPaneTitleStep, ctx validationCo
 	return nil
 }
 
-func (t *planTracker) recordApplyZoom(az *ApplyZoomStep, ctx validationContext) error {
+func (t *planTracker) recordApplyZoom(az *ApplyZoomStep, validationCtx validationContext) error {
 	if !model.ValidID(az.WindowID) || !model.ValidID(az.PaneID) {
 		return planFailure("validation", "invalid_apply_zoom", ErrInvalid)
 	}
@@ -971,9 +995,9 @@ func (t *planTracker) recordApplyZoom(az *ApplyZoomStep, ctx validationContext) 
 
 	var win *model.Window
 
-	for i := range ctx.graph.Windows {
-		if ctx.graph.Windows[i].ID == az.WindowID {
-			win = &ctx.graph.Windows[i]
+	for i := range validationCtx.graph.Windows {
+		if validationCtx.graph.Windows[i].ID == az.WindowID {
+			win = &validationCtx.graph.Windows[i]
 			break
 		}
 	}
@@ -988,7 +1012,10 @@ func (t *planTracker) recordApplyZoom(az *ApplyZoomStep, ctx validationContext) 
 	return nil
 }
 
-func (t *planTracker) recordSelectWindow(sw *SelectWindowStep, ctx validationContext) error {
+func (t *planTracker) recordSelectWindow(
+	sw *SelectWindowStep,
+	validationCtx validationContext,
+) error {
 	if !model.ValidID(sw.SessionID) || !model.ValidID(sw.ActiveWindowID) {
 		return planFailure("validation", "invalid_select_window", ErrInvalid)
 	}
@@ -997,11 +1024,15 @@ func (t *planTracker) recordSelectWindow(sw *SelectWindowStep, ctx validationCon
 		return planFailure("validation", "duplicate_select_window", ErrInvalid)
 	}
 
-	if err := t.validateSelectWindowPrereqs(sw, sw.SessionID, ctx.graph.Links); err != nil {
+	if err := t.validateSelectWindowPrereqs(
+		sw,
+		sw.SessionID,
+		validationCtx.graph.Links,
+	); err != nil {
 		return err
 	}
 
-	if err := validateSelectWindowLinks(sw, ctx.graph.Links); err != nil {
+	if err := validateSelectWindowLinks(sw, validationCtx.graph.Links); err != nil {
 		return err
 	}
 

@@ -378,7 +378,7 @@ func (c *daemonCache) observePanes(
 		observeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()
 
-		panes, observeErr := agents.ObservePanes(observeCtx, server)
+		panes, observeErr := agents.ReadPanes(observeCtx, server)
 		if observeErr != nil {
 			return nil, observeErr
 		}

@@ -3,25 +3,25 @@ package tui
 import "github.com/zigai/sesh/internal/session"
 
 const (
-	// NoAction leaves nothing for the host: the picker was canceled, or the selection already
+	// ExitActionNone leaves nothing for the host: the picker was canceled, or the selection already
 	// finished inside the model.
-	NoAction ExitAction = iota
-	// SwitchSession switches the invoking client to the local Target and, when PaneID is set,
+	ExitActionNone ExitAction = iota
+	// ExitActionSwitchSession switches the invoking client to the local Target and, when PaneID is set,
 	// selects that pane.
-	SwitchSession
-	// AttachLocal attaches the picker's terminal to the local Target, used when the picker runs
+	ExitActionSwitchSession
+	// ExitActionAttachLocal attaches the picker's terminal to the local Target, used when the picker runs
 	// outside tmux and has no client to switch.
-	AttachLocal
-	// AttachRemote runs the attach to the remote Target in the picker's terminal, focusing PaneID
+	ExitActionAttachLocal
+	// ExitActionAttachRemote runs the attach to the remote Target in the picker's terminal, focusing PaneID
 	// when set.
-	AttachRemote
-	// DetachOrigin detaches the invoking client so control returns to the origin host that
+	ExitActionAttachRemote
+	// ExitActionDetachOrigin detaches the invoking client so control returns to the origin host that
 	// opened this picker over the origin bridge.
-	DetachOrigin
-	// ReplayKey sends Key to the popup's client after the popup closes.
-	ReplayKey
-	// OpenTaskProject opens the task picker for the project directory Project.
-	OpenTaskProject
+	ExitActionDetachOrigin
+	// ExitActionReplayKey sends Key to the popup's client after the popup closes.
+	ExitActionReplayKey
+	// ExitActionOpenTaskProject opens the task picker for the project directory Project.
+	ExitActionOpenTaskProject
 )
 
 // ExitAction names the follow-up the host runs after the picker program exits.

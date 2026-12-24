@@ -447,7 +447,7 @@ func TestExecutorCancellationDuringReceiptKeepsUncertainty(t *testing.T) {
 
 	createStep := createSessionStep(t, plan)
 
-	canceled, cancelCtx := context.WithCancel(ctx)
+	canceledCtx, cancelCtx := context.WithCancel(ctx)
 
 	journal := newFaultJournal(newPlanJournal(t, ctx, repo, operation))
 	journal.beforeConfirmed = func(step Step) error {
@@ -464,7 +464,7 @@ func TestExecutorCancellationDuringReceiptKeepsUncertainty(t *testing.T) {
 
 	executor := NewExecutor(server, manifest, cfg)
 
-	_, err = executor.Execute(canceled, plan, journal)
+	_, err = executor.Execute(canceledCtx, plan, journal)
 	assertCanceledReceiptOutcome(t, ctx, server, repo, operation, createStep, err)
 
 	_, err = NewExecutor(

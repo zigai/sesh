@@ -94,7 +94,7 @@ func announcedStopStatus(completed time.Time) automation.FinalSaveStatus {
 		Bookkeeping:     true,
 		Incomplete:      false,
 		ServerPID:       4242,
-		ServerStarted:   1700000000,
+		ServerStartedUnix:   1700000000,
 		Announcement:    true,
 	}
 }

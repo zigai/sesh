@@ -27,7 +27,7 @@ func TestResourceRowsAggregateSubtreesAndRejectPIDReuse(t *testing.T) {
 	}
 
 	rows := ResourceRows(current, previous, targets)
-	if got := rows["%1"][display.FieldPaneCPU]; got.Text != "200%" || got.State != layout.Present {
+	if got := rows["%1"][display.FieldPaneCPU]; got.Text != "200%" || got.State != layout.StatePresent {
 		t.Fatalf("pane cpu = %+v", got)
 	}
 
@@ -39,12 +39,12 @@ func TestResourceRowsAggregateSubtreesAndRejectPIDReuse(t *testing.T) {
 		t.Fatalf("session cpu = %q", got)
 	}
 
-	if got := rows["%3"][display.FieldPaneCPU].State; got != layout.Unsupported {
+	if got := rows["%3"][display.FieldPaneCPU].State; got != layout.StateUnsupported {
 		t.Fatalf("remote cpu state = %v", got)
 	}
 
 	current.Processes[101] = ProcessSample{PID: 101, ParentPID: 100, StartTime: 999, CPUTicks: 5}
-	if got := ResourceRows(current, previous, targets)["%1"][display.FieldPaneCPU].State; got != layout.Pending {
+	if got := ResourceRows(current, previous, targets)["%1"][display.FieldPaneCPU].State; got != layout.StatePending {
 		t.Fatalf("reused pid cpu state = %v", got)
 	}
 }

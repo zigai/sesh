@@ -48,7 +48,7 @@ func findPendingRestore(
 
 	// Saving every session now would replace the newest snapshot with the new server's scratch
 	// state. An inspection failure is logged by the engine and lets the save go ahead.
-	unrestored := engine.FindUnrestored(ctx, server, repo)
+	unrestored := engine.UnrestoredSessions(ctx, server, repo)
 
 	return pendingRestore{
 		sessions:      len(unrestored.Sessions),
@@ -58,7 +58,7 @@ func findPendingRestore(
 
 func decidePendingRestore(
 	ctx context.Context,
-	env Env,
+	env commandState,
 	server *gotmux.Server,
 	repo *store.Repository,
 	pending pendingRestore,
@@ -88,7 +88,7 @@ func decidePendingRestore(
 	return pendingRestoreHold
 }
 
-func (e Env) pendingEpisodeUnhandled(pending pendingRestore) (bool, error) {
+func (e commandState) pendingEpisodeUnhandled(pending pendingRestore) (bool, error) {
 	if e.workspace.History == "" {
 		return false, nil
 	}
@@ -104,7 +104,7 @@ func (e Env) pendingEpisodeUnhandled(pending pendingRestore) (bool, error) {
 	return unhandled, nil
 }
 
-func (e Env) claimPendingEpisode(pending pendingRestore) (bool, error) {
+func (e commandState) claimPendingEpisode(pending pendingRestore) (bool, error) {
 	unhandled, err := e.pendingEpisodeUnhandled(pending)
 	if err != nil || !unhandled {
 		return false, err
@@ -120,7 +120,7 @@ func (e Env) claimPendingEpisode(pending pendingRestore) (bool, error) {
 	return true, nil
 }
 
-func (e Env) claimPendingReport(ctx context.Context, pending pendingRestore) bool {
+func (e commandState) claimPendingReport(ctx context.Context, pending pendingRestore) bool {
 	claimed, err := e.claimPendingEpisode(pending)
 	if err != nil {
 		logPendingRestoreFailure(ctx, reasonEpisodeMarker, err)
@@ -129,7 +129,7 @@ func (e Env) claimPendingReport(ctx context.Context, pending pendingRestore) boo
 	return claimed
 }
 
-func (e Env) reportRestoreIncomplete(ctx context.Context, pending pendingRestore) {
+func (e commandState) reportRestoreIncomplete(ctx context.Context, pending pendingRestore) {
 	if !e.claimPendingReport(ctx, pending) {
 		return
 	}
@@ -143,7 +143,7 @@ func (e Env) reportRestoreIncomplete(ctx context.Context, pending pendingRestore
 		Msg("autosave resumed after a restore with saved sessions missing")
 }
 
-func (e Env) reportPendingRestore(ctx context.Context, pending pendingRestore) {
+func (e commandState) reportPendingRestore(ctx context.Context, pending pendingRestore) {
 	if !e.claimPendingReport(ctx, pending) {
 		return
 	}

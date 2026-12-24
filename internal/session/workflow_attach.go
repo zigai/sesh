@@ -120,7 +120,7 @@ func (w *Workflow) prepareAttachTarget(
 
 	sess, findErr := w.server.FindSession(ctx, name)
 	if findErr != nil {
-		return gotmux.Session{}, gotmux.Streams{}, "", lookupSessionError(findErr)
+		return gotmux.Session{}, gotmux.Streams{}, "", classifySessionError(findErr)
 	}
 
 	streams := w.terminalStreams()

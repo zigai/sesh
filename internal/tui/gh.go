@@ -348,8 +348,8 @@ func (s ghScanner) settle(result ghQueryResult, key ghKey) (bool, ghEntry) {
 	default:
 		return false, ghEntry{
 			at:  time.Time{},
-			pr:  ghCell("", "", layout.Pending),
-			ci:  ghCell("", "", layout.Pending),
+			pr:  ghCell("", "", layout.StatePending),
+			ci:  ghCell("", "", layout.StatePending),
 			err: nil,
 		}
 	}
@@ -399,14 +399,14 @@ func (s ghScanner) rows(targets []ghTarget, resolved map[ghKey]ghEntry) provider
 	for _, target := range targets {
 		entry := ghEntry{
 			at:  time.Time{},
-			pr:  ghCell("", "", layout.Absent),
-			ci:  ghCell("", "", layout.Absent),
+			pr:  ghCell("", "", layout.StateAbsent),
+			ci:  ghCell("", "", layout.StateAbsent),
 			err: nil,
 		}
 
 		switch {
 		case target.remote || !s.available || !target.hasRemote:
-			entry.pr.State, entry.ci.State = layout.Unsupported, layout.Unsupported
+			entry.pr.State, entry.ci.State = layout.StateUnsupported, layout.StateUnsupported
 		case s.queryable(target):
 			entry = resolved[target.key]
 		}
@@ -444,7 +444,7 @@ func (s ghScanner) staleEntry(key ghKey) (ghEntry, bool) {
 	)
 
 	for _, entry := range []ghEntry{s.previous[key], s.cache.get(key)} {
-		if entry.at.IsZero() || entry.pr.State == layout.Pending {
+		if entry.at.IsZero() || entry.pr.State == layout.StatePending {
 			continue
 		}
 
@@ -504,8 +504,8 @@ func queryGH(
 ) (ghEntry, error) {
 	entry := ghEntry{
 		at:  now,
-		pr:  ghCell("", "", layout.Absent),
-		ci:  ghCell("", "", layout.Absent),
+		pr:  ghCell("", "", layout.StateAbsent),
+		ci:  ghCell("", "", layout.StateAbsent),
 		err: nil,
 	}
 
@@ -537,7 +537,7 @@ func queryGH(
 	command.Stdout = output
 
 	if err := command.Run(); err != nil {
-		entry.pr.State, entry.ci.State = layout.Pending, layout.Pending
+		entry.pr.State, entry.ci.State = layout.StatePending, layout.StatePending
 
 		if commandCtx.Err() != nil {
 			err = commandCtx.Err()
@@ -552,7 +552,7 @@ func queryGH(
 
 	var results []ghPullRequest
 	if err := json.Unmarshal([]byte(output.String()), &results); err != nil {
-		entry.pr.State, entry.ci.State = layout.Pending, layout.Pending
+		entry.pr.State, entry.ci.State = layout.StatePending, layout.StatePending
 
 		return entry, ghFailure("gh_output_invalid", target, err)
 	}
@@ -562,7 +562,7 @@ func queryGH(
 	}
 
 	result := results[0]
-	entry.pr = ghCell("#"+strconv.Itoa(result.Number), "", layout.Present)
+	entry.pr = ghCell("#"+strconv.Itoa(result.Number), "", layout.StatePresent)
 	entry.ci = classifyGHChecks(result.Checks)
 
 	return entry, nil
@@ -585,14 +585,14 @@ func (e *ghCommandError) Unwrap() error {
 
 func classifyGHChecks(checks []ghCheck) layout.Cell {
 	if len(checks) == 0 {
-		return ghCell("", "", layout.Absent)
+		return ghCell("", "", layout.StateAbsent)
 	}
 
 	pending := false
 
 	for _, check := range checks {
 		if ghCheckFailed(check) {
-			return ghCell("failing", "error", layout.Present)
+			return ghCell("failing", "error", layout.StatePresent)
 		}
 
 		if ghCheckPending(check) {
@@ -601,10 +601,10 @@ func classifyGHChecks(checks []ghCheck) layout.Cell {
 	}
 
 	if pending {
-		return ghCell("pending", "warn", layout.Present)
+		return ghCell("pending", "warn", layout.StatePresent)
 	}
 
-	return ghCell("passing", "success", layout.Present)
+	return ghCell("passing", "success", layout.StatePresent)
 }
 
 func ghCheckFailed(check ghCheck) bool {

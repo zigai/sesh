@@ -194,7 +194,7 @@ func TestConfirmDialogEnterUsesSelectedButtonAndShortcutsStillWork(t *testing.T)
 				Sessions: []session.Session{
 					{Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 	})

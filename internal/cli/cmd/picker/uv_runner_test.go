@@ -28,7 +28,7 @@ type uvStubServices struct {
 func (c uvStubServices) LoadCatalog(context.Context) (session.CatalogResult, error) {
 	return session.CatalogResult{
 		Sessions: c.sessions,
-		Status:   session.StatusComplete,
+		Status:   session.CatalogStatusComplete,
 		LiveErr:  nil,
 		SavedErr: nil,
 	}, nil
@@ -39,7 +39,7 @@ func (uvStubServices) FinishFirstLoad() {}
 func (uvStubServices) InsideTmux() bool { return true }
 
 func (uvStubServices) PrepareEntry(context.Context, session.Session) (tui.Result, error) {
-	return tui.Result{Action: tui.NoAction}, nil
+	return tui.Result{Action: tui.ExitActionNone}, nil
 }
 
 func (uvStubServices) WorkingDirectory() (string, error) { return "/tmp", nil }

@@ -18,19 +18,19 @@ import (
 
 func reportPendingRestoreRecords(
 	t *testing.T,
-	env Env,
+	env commandState,
 	pending pendingRestore,
 	runs int,
 ) []map[string]any {
 	t.Helper()
 
-	return reportRecords(t, Env.reportPendingRestore, env, pending, runs)
+	return reportRecords(t, commandState.reportPendingRestore, env, pending, runs)
 }
 
 func reportRecords(
 	t *testing.T,
-	report func(Env, context.Context, pendingRestore),
-	env Env,
+	report func(commandState, context.Context, pendingRestore),
+	env commandState,
 	pending pendingRestore,
 	runs int,
 ) []map[string]any {
@@ -63,7 +63,7 @@ func reportRecords(
 
 func TestPendingRestoreIsReportedOncePerServerStart(t *testing.T) {
 	historyPath := filepath.Join(t.TempDir(), "state", "history.json")
-	env := Env{workspace: app.Workspace{History: historyPath}}
+	env := commandState{workspace: app.Workspace{History: historyPath}}
 	pending := pendingRestore{sessions: 8, serverStarted: time.Unix(2_000, 0)}
 
 	records := reportPendingRestoreRecords(t, env, pending, 3)
@@ -116,17 +116,17 @@ func assertPendingRestoreRecord(t *testing.T, record map[string]any, historyPath
 func TestPendingRestoreStaysSilentWithoutHistoryPath(t *testing.T) {
 	pending := pendingRestore{sessions: 1, serverStarted: time.Unix(2_000, 0)}
 
-	if records := reportPendingRestoreRecords(t, Env{}, pending, 2); len(records) != 0 {
+	if records := reportPendingRestoreRecords(t, commandState{}, pending, 2); len(records) != 0 {
 		t.Fatalf("without a marker location the report must stay silent, got %+v", records)
 	}
 }
 
 func TestRestoreIncompleteIsReportedOncePerServerStart(t *testing.T) {
 	historyPath := filepath.Join(t.TempDir(), "state", "history.json")
-	env := Env{workspace: app.Workspace{History: historyPath}}
+	env := commandState{workspace: app.Workspace{History: historyPath}}
 	pending := pendingRestore{sessions: 3, serverStarted: time.Unix(2_000, 0)}
 
-	records := reportRecords(t, Env.reportRestoreIncomplete, env, pending, 3)
+	records := reportRecords(t, commandState.reportRestoreIncomplete, env, pending, 3)
 	if len(records) != 1 {
 		t.Fatalf(
 			"expected exactly one record across repeated intervals, got %d: %+v",
@@ -140,7 +140,7 @@ func TestRestoreIncompleteIsReportedOncePerServerStart(t *testing.T) {
 	restarted := pendingRestore{sessions: 3, serverStarted: time.Unix(3_000, 0)}
 	if records := reportRecords(
 		t,
-		Env.reportRestoreIncomplete,
+		commandState.reportRestoreIncomplete,
 		env,
 		restarted,
 		2,
@@ -185,8 +185,8 @@ func TestRestoreIncompleteStaysSilentWithoutHistoryPath(t *testing.T) {
 
 	if records := reportRecords(
 		t,
-		Env.reportRestoreIncomplete,
-		Env{},
+		commandState.reportRestoreIncomplete,
+		commandState{},
 		pending,
 		2,
 	); len(
@@ -202,7 +202,7 @@ func TestPendingRestoreWarnsWhenMarkerCannotBeWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env := Env{workspace: app.Workspace{History: filepath.Join(stateFile, "history.json")}}
+	env := commandState{workspace: app.Workspace{History: filepath.Join(stateFile, "history.json")}}
 	pending := pendingRestore{sessions: 2, serverStarted: time.Unix(2_000, 0)}
 
 	records := reportPendingRestoreRecords(t, env, pending, 1)

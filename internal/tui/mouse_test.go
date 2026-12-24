@@ -236,7 +236,7 @@ func TestMouseClickPopupRowSelectsAndSubmits(t *testing.T) {
 		t.Fatalf("row click command returned %T, want sessionActionResultMsg", msg)
 	}
 
-	if msg.sessionName != "beta" || msg.exit.Action != SwitchSession ||
+	if msg.sessionName != "beta" || msg.exit.Action != ExitActionSwitchSession ||
 		msg.exit.Target.Name != "beta" || !msg.quit {
 		t.Fatalf("row click msg = %#v, want deferred popup switch to beta", msg)
 	}

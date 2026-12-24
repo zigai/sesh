@@ -15,10 +15,10 @@ type testResolver map[string]string
 
 func (r testResolver) ResolveSessionFormatCell(field string) (string, layout.State) {
 	if r[field] == "" {
-		return "", layout.Absent
+		return "", layout.StateAbsent
 	}
 
-	return r[field], layout.Present
+	return r[field], layout.StatePresent
 }
 
 func (testResolver) WidgetWorking() bool {
@@ -148,7 +148,7 @@ func TestCompileRendersFieldsAlignmentAndEscapedBraces(t *testing.T) {
 			Width:       0,
 			MaxWidth:    0,
 			HasMaxWidth: false,
-			State:       layout.Present,
+			State:       layout.StatePresent,
 			StateKnown:  true,
 		},
 		{
@@ -166,7 +166,7 @@ func TestCompileRendersFieldsAlignmentAndEscapedBraces(t *testing.T) {
 			Width:       0,
 			MaxWidth:    0,
 			HasMaxWidth: false,
-			State:       layout.Present,
+			State:       layout.StatePresent,
 			StateKnown:  true,
 		},
 	}
@@ -178,7 +178,7 @@ func TestCompileRendersFieldsAlignmentAndEscapedBraces(t *testing.T) {
 			Width:       0,
 			MaxWidth:    0,
 			HasMaxWidth: false,
-			State:       layout.Present,
+			State:       layout.StatePresent,
 			StateKnown:  true,
 		},
 		{

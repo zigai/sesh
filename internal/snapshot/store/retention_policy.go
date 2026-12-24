@@ -375,7 +375,7 @@ func evaluateByteBudget(
 		return 0, 0, false, nil
 	}
 
-	retainedBytes, protectedBytes, err := calculateCandidateBytes(
+	retainedBytes, protectedBytes, err := candidateBytes(
 		ordered,
 		removedSet,
 		protectedMap,
@@ -411,7 +411,7 @@ func evaluateByteBudget(
 	return retainedBytes, protectedBytes, retainedBytes > maxBytes, nil
 }
 
-func calculateCandidateBytes(
+func candidateBytes(
 	ordered []Generation,
 	removedSet map[string]bool,
 	protectedMap map[string]bool,
@@ -499,7 +499,7 @@ func shouldPrune(
 }
 
 func validateManifestMetadata(manifest model.Manifest, generation Generation) error {
-	if manifest.Started <= 0 || manifest.Finished < manifest.Started {
+	if manifest.StartedUnixNano <= 0 || manifest.FinishedUnixNano < manifest.StartedUnixNano {
 		return ErrCorrupt
 	}
 

@@ -18,7 +18,7 @@ type Unrestored struct {
 	ServerStarted time.Time
 }
 
-func FindUnrestored(
+func UnrestoredSessions(
 	ctx context.Context,
 	server *gotmux.Server,
 	repository *store.Repository,
@@ -66,7 +66,7 @@ func FindUnrestored(
 	return Unrestored{
 		Sessions: automation.UnrestoredSessions(
 			started,
-			time.Unix(0, manifest.Finished),
+			time.Unix(0, manifest.FinishedUnixNano),
 			saved,
 			running,
 		),

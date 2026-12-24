@@ -170,7 +170,7 @@ func TestSetupServicesDefaultsToUserTmuxServer(t *testing.T) {
 
 	result := clitest.DecodePayload[servicesResultJSON](t, exec.Envelope.Result)
 	for _, service := range result.Services {
-		if service.Kind == string(setup.KindSystemdTimer) {
+		if service.Kind == string(setup.ServiceKindSystemdTimer) {
 			continue
 		}
 
@@ -212,7 +212,7 @@ func TestSetupServicesWithTmuxServiceDefaultsToManagedSocket(t *testing.T) {
 
 	result := clitest.DecodePayload[servicesResultJSON](t, exec.Envelope.Result)
 	for _, service := range result.Services {
-		if service.Kind == string(setup.KindSystemdService) &&
+		if service.Kind == string(setup.ServiceKindSystemdService) &&
 			!targetsSocket(service.Content, want) {
 			t.Fatalf(
 				"%s does not target the managed server %q:\n%s",
@@ -592,12 +592,12 @@ func TestSetupServicesWithTmuxServiceUsesExistingTmuxServiceWithoutParallelUnits
 			t.Fatalf("unexpected managed unit %s when existing tmux.service is present", svc.Name)
 		}
 
-		if svc.Kind == string(setup.KindSystemdService) &&
+		if svc.Kind == string(setup.ServiceKindSystemdService) &&
 			!targetsSocket(svc.Content, detectedSocket) {
 			t.Fatalf("%s does not target %q:\n%s", svc.Name, detectedSocket, svc.Content)
 		}
 
-		if svc.Kind == string(setup.KindSystemdService) &&
+		if svc.Kind == string(setup.ServiceKindSystemdService) &&
 			!strings.Contains(svc.Content, "After="+setup.ExistingTmuxServiceName+"\n") {
 			t.Fatalf(
 				"%s does not order after %s:\n%s",
@@ -627,7 +627,7 @@ func TestSetupServicesWithTmuxServiceUsesExistingTmuxServiceWithoutParallelUnits
 
 	overrideResult := clitest.DecodePayload[servicesResultJSON](t, overrideExec.Envelope.Result)
 	for _, svc := range overrideResult.Services {
-		if svc.Kind == string(setup.KindSystemdService) &&
+		if svc.Kind == string(setup.ServiceKindSystemdService) &&
 			!targetsSocket(svc.Content, overrideSocket) {
 			t.Fatalf(
 				"%s did not honor CLI --socket override %q:\n%s",
@@ -637,7 +637,7 @@ func TestSetupServicesWithTmuxServiceUsesExistingTmuxServiceWithoutParallelUnits
 			)
 		}
 
-		if svc.Kind == string(setup.KindSystemdService) &&
+		if svc.Kind == string(setup.ServiceKindSystemdService) &&
 			strings.Contains(svc.Content, "After="+setup.ExistingTmuxServiceName+"\n") {
 			t.Fatalf(
 				"%s must not order after %s for another socket:\n%s",

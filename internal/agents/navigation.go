@@ -124,7 +124,7 @@ func beginFocus(
 	return pending
 }
 
-func (n *Navigator) NextIdle(ctx context.Context, scope NavigationScope) (PaneLocation, error) {
+func (n *Navigator) NextAttention(ctx context.Context, scope NavigationScope) (PaneLocation, error) {
 	current, panes, err := n.currentAndLivePanes(ctx)
 	if err != nil {
 		return PaneLocation{}, err
@@ -140,7 +140,7 @@ func (n *Navigator) NextIdle(ctx context.Context, scope NavigationScope) (PaneLo
 		return PaneLocation{}, err
 	}
 
-	target, ok := nextIdlePane(current, panes, agents, scope, sessionWindows)
+	target, ok := nextAttentionPane(current, panes, agents, scope, sessionWindows)
 	if !ok {
 		return PaneLocation{}, oops.In("agents").
 			Code("not_found").
@@ -666,7 +666,7 @@ func (n *Navigator) attentionCandidates(
 	return PruneVanishedPanes(agents, panes), nil
 }
 
-func nextIdlePane(
+func nextAttentionPane(
 	current CurrentContext,
 	panes []PaneLocation,
 	agents []AgentSession,
@@ -685,7 +685,7 @@ func nextIdlePane(
 
 	for offset := 1; offset < len(panes); offset++ {
 		pane := panes[(currentIndex+offset)%len(panes)]
-		if scope == NavigationCurrentSession && !paneInSessionWindows(pane, sessionWindows) {
+		if scope == NavigationScopeCurrentSession && !paneInSessionWindows(pane, sessionWindows) {
 			continue
 		}
 
@@ -1075,7 +1075,7 @@ func logNavigation(
 }
 
 func navigationScopeName(scope NavigationScope) string {
-	if scope == NavigationCurrentSession {
+	if scope == NavigationScopeCurrentSession {
 		return "current_session"
 	}
 

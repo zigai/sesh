@@ -75,7 +75,7 @@ func (local *Local) saveSnapshot(
 		return result, err
 	}
 
-	repo, err := local.repository.Ensure(ctx)
+	repo, err := local.repository.Open(ctx)
 	if err != nil {
 		return result, err
 	}

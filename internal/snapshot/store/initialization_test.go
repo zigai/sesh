@@ -21,7 +21,7 @@ func TestInitializationNormalBrandNew(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "repository")
 	r := openRepository(t, path)
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func testFaultBoundaryPhase(t *testing.T, phase string) {
 
 	reopened := openRepository(t, path)
 
-	catalog, err := reopened.Inspect(t.Context())
+	catalog, err := reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestInitializationRepeatedInterruption(t *testing.T) {
 
 	r := openRepository(t, path)
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestInitializationConcurrentOpen(t *testing.T) {
 			}
 		})
 
-		catalog, err := repos[i].Inspect(t.Context())
+		catalog, err := repos[i].ReadCatalog(t.Context())
 		if err != nil {
 			t.Fatalf("inspect %d failed: %v", i, err)
 		}

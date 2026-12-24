@@ -325,8 +325,8 @@ func drawRandomManifest(rt *rapid.T) model.Manifest {
 	m := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1000,
-		Finished: 2000,
+		StartedUnixNano:  1000,
+		FinishedUnixNano: 2000,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",

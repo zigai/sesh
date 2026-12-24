@@ -172,7 +172,7 @@ func TestSameTimestampSavesKeepTheirOwnContent(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if m.Started != 1 || m.Finished != 2 {
+		if m.StartedUnixNano != 1 || m.FinishedUnixNano != 2 {
 			t.Fatal("fixture did not exercise equal capture timestamps")
 		}
 

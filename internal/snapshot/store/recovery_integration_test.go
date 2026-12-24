@@ -251,7 +251,7 @@ func TestConcurrentRepositoryProcesses(t *testing.T) {
 
 	workers.Wait()
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

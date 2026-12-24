@@ -20,7 +20,7 @@ func (m *Model) handleNavigationKeys(msg tea.KeyPressMsg) func() (tea.Model, tea
 
 		return func() (tea.Model, tea.Cmd) { return m, tea.Quit }
 	case bubbleskey.Matches(pressed, keys.handoff):
-		m.result = Result{Action: ReplayKey, Key: ReplayKeyFloatingTerminal}
+		m.result = Result{Action: ExitActionReplayKey, Key: ReplayKeyFloatingTerminal}
 
 		return func() (tea.Model, tea.Cmd) { return m, tea.Quit }
 	case m.popupStartup != popupStartupContent:

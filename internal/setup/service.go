@@ -22,9 +22,9 @@ const (
 )
 
 const (
-	KindSystemdService ServiceKind = "systemd-service"
-	KindSystemdTimer   ServiceKind = "systemd-timer"
-	KindLaunchdAgent   ServiceKind = "launchd-agent"
+	ServiceKindSystemdService ServiceKind = "systemd-service"
+	ServiceKindSystemdTimer   ServiceKind = "systemd-timer"
+	ServiceKindLaunchdAgent   ServiceKind = "launchd-agent"
 )
 
 const (
@@ -235,7 +235,7 @@ func (inputs ServiceInputs) RemoteMonitorDefinition(available bool) (ServiceDefi
 
 	definition := ServiceDefinition{
 		Name:     RemoteServiceName,
-		Kind:     KindSystemdService,
+		Kind:     ServiceKindSystemdService,
 		Purpose:  "remote session monitor and inventory stream",
 		Path:     filepath.Join(root, RemoteServiceName),
 		Content:  "",
@@ -244,10 +244,10 @@ func (inputs ServiceInputs) RemoteMonitorDefinition(available bool) (ServiceDefi
 
 	switch inputs.Platform {
 	case PlatformLinux:
-		definition.Kind = KindSystemdService
+		definition.Kind = ServiceKindSystemdService
 		definition.Content = inputs.renderSystemdRemoteMonitor()
 	case PlatformDarwin:
-		definition.Kind = KindLaunchdAgent
+		definition.Kind = ServiceKindLaunchdAgent
 		definition.Name = RemoteAgentName
 		definition.Path = filepath.Join(root, RemoteAgentName)
 		definition.Content = renderLaunchdAgent(
@@ -347,7 +347,7 @@ func (inputs ServiceInputs) CoordinatorDefinition() (ServiceDefinition, error) {
 
 	definition := ServiceDefinition{
 		Name:     CoordinatorServiceName,
-		Kind:     KindSystemdService,
+		Kind:     ServiceKindSystemdService,
 		Purpose:  "sleep and shutdown save coordinator",
 		Path:     filepath.Join(root, CoordinatorServiceName),
 		Content:  "",
@@ -356,10 +356,10 @@ func (inputs ServiceInputs) CoordinatorDefinition() (ServiceDefinition, error) {
 
 	switch inputs.Platform {
 	case PlatformLinux:
-		definition.Kind = KindSystemdService
+		definition.Kind = ServiceKindSystemdService
 		definition.Content = inputs.renderSystemdCoordinatorService()
 	case PlatformDarwin:
-		definition.Kind = KindLaunchdAgent
+		definition.Kind = ServiceKindLaunchdAgent
 		definition.Name = CoordinatorAgentName
 		definition.Path = filepath.Join(root, CoordinatorAgentName)
 		definition.Content = renderLaunchdAgent(
@@ -405,7 +405,7 @@ func (inputs ServiceInputs) renderSocketDaemonDefinition(
 
 	definition := ServiceDefinition{
 		Name:     spec.serviceName,
-		Kind:     KindSystemdService,
+		Kind:     ServiceKindSystemdService,
 		Purpose:  spec.purpose,
 		Path:     filepath.Join(root, spec.serviceName),
 		Content:  "",
@@ -416,7 +416,7 @@ func (inputs ServiceInputs) renderSocketDaemonDefinition(
 	case PlatformLinux:
 		definition.Content = spec.renderSystemd(inputs)
 	case PlatformDarwin:
-		definition.Kind = KindLaunchdAgent
+		definition.Kind = ServiceKindLaunchdAgent
 		definition.Name = spec.agentName
 		definition.Path = filepath.Join(root, spec.agentName)
 		definition.Content = renderLaunchdAgent(
@@ -680,7 +680,7 @@ func (inputs ServiceInputs) restoreOnStartArgs() []string {
 func (inputs ServiceInputs) launchdDefinitions(root string) ([]ServiceDefinition, error) {
 	autosave := ServiceDefinition{
 		Name:    AutosaveAgentName,
-		Kind:    KindLaunchdAgent,
+		Kind:    ServiceKindLaunchdAgent,
 		Purpose: "periodic tmux snapshot autosave",
 		Path:    filepath.Join(root, AutosaveAgentName),
 		Content: renderLaunchdAgent(
@@ -701,7 +701,7 @@ func (inputs ServiceInputs) launchdDefinitions(root string) ([]ServiceDefinition
 	if inputs.WithTmuxService {
 		tmux := ServiceDefinition{
 			Name:    TmuxAgentName,
-			Kind:    KindLaunchdAgent,
+			Kind:    ServiceKindLaunchdAgent,
 			Purpose: "managed foreground tmux server",
 			Path:    filepath.Join(root, TmuxAgentName),
 			Content: renderLaunchdAgent(
@@ -973,7 +973,7 @@ func (inputs ServiceInputs) systemdDefinitions(root string) ([]ServiceDefinition
 	definitions := []ServiceDefinition{
 		{
 			Name:     AutosaveServiceName,
-			Kind:     KindSystemdService,
+			Kind:     ServiceKindSystemdService,
 			Purpose:  "periodic tmux snapshot autosave",
 			Path:     filepath.Join(root, AutosaveServiceName),
 			Content:  inputs.renderSystemdAutosaveService(),
@@ -981,7 +981,7 @@ func (inputs ServiceInputs) systemdDefinitions(root string) ([]ServiceDefinition
 		},
 		{
 			Name:     AutosaveTimerName,
-			Kind:     KindSystemdTimer,
+			Kind:     ServiceKindSystemdTimer,
 			Purpose:  "run the autosave service at the configured interval",
 			Path:     filepath.Join(root, AutosaveTimerName),
 			Content:  inputs.renderSystemdAutosaveTimer(),
@@ -997,7 +997,7 @@ func (inputs ServiceInputs) systemdDefinitions(root string) ([]ServiceDefinition
 
 		definition := ServiceDefinition{
 			Name:     TmuxServiceName,
-			Kind:     KindSystemdService,
+			Kind:     ServiceKindSystemdService,
 			Purpose:  "managed foreground tmux server with a bounded final save",
 			Path:     filepath.Join(root, TmuxServiceName),
 			Content:  inputs.renderSystemdTmuxService(),
@@ -1006,7 +1006,7 @@ func (inputs ServiceInputs) systemdDefinitions(root string) ([]ServiceDefinition
 
 		definitions = append(definitions, definition, ServiceDefinition{
 			Name:     RestoreServiceName,
-			Kind:     KindSystemdService,
+			Kind:     ServiceKindSystemdService,
 			Purpose:  "restore the newest snapshot once the managed tmux server starts",
 			Path:     filepath.Join(root, RestoreServiceName),
 			Content:  inputs.renderSystemdRestoreService(),

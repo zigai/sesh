@@ -19,9 +19,9 @@ const (
 )
 
 const (
-	OpenedExisting Opening = iota
-	OpenedCreated
-	OpenedAdopted
+	OpeningExisting Opening = iota
+	OpeningCreated
+	OpeningAdopted
 )
 
 var (
@@ -55,7 +55,7 @@ func (s Sessions) SessionOf(
 	ctx context.Context,
 	root string,
 ) (gotmux.SessionInfo, bool, error) {
-	sessions, err := s.taggedSessions(ctx)
+	sessions, err := s.allSessions(ctx)
 	if err != nil {
 		return emptySessionInfo(), false, err
 	}
@@ -73,7 +73,7 @@ func (s Sessions) RootOfSession(
 	ctx context.Context,
 	id gotmux.SessionID,
 ) (string, error) {
-	sessions, err := s.taggedSessions(ctx)
+	sessions, err := s.allSessions(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -91,7 +91,7 @@ func (s Sessions) NameConflict(
 	ctx context.Context,
 	p Project,
 ) (gotmux.SessionInfo, bool, error) {
-	sessions, err := s.taggedSessions(ctx)
+	sessions, err := s.allSessions(ctx)
 	if err != nil {
 		return emptySessionInfo(), false, err
 	}
@@ -108,7 +108,7 @@ func (s Sessions) NameConflict(
 // CreateSession adds a numeric suffix when another project's session holds the name. An untagged
 // session with the name is never renamed or replaced; the caller gets ErrNameTaken.
 func (s Sessions) CreateSession(ctx context.Context, p Project) (gotmux.Session, error) {
-	sessions, err := s.taggedSessions(ctx)
+	sessions, err := s.allSessions(ctx)
 	if err != nil {
 		return gotmux.Session{}, err
 	}
@@ -190,12 +190,12 @@ func (s Sessions) Open(ctx context.Context, p Project, adopt bool) (Opened, erro
 	}
 
 	if found {
-		return Opened{Session: existing, How: OpenedExisting}, nil
+		return Opened{Session: existing, How: OpeningExisting}, nil
 	}
 
-	open, how := s.CreateSession, OpenedCreated
+	open, how := s.CreateSession, OpeningCreated
 	if adopt {
-		open, how = s.adoptNamesake, OpenedAdopted
+		open, how = s.adoptNamesake, OpeningAdopted
 	}
 
 	opened, err := open(ctx, p)
@@ -211,8 +211,8 @@ func (s Sessions) Open(ctx context.Context, p Project, adopt bool) (Opened, erro
 	return Opened{Session: info, How: how}, nil
 }
 
-func (s Sessions) LiveSessions(ctx context.Context) ([]LiveSession, error) {
-	sessions, err := s.taggedSessions(ctx)
+func (s Sessions) Live(ctx context.Context) ([]LiveSession, error) {
+	sessions, err := s.allSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (s Sessions) LiveSessions(ctx context.Context) ([]LiveSession, error) {
 	return live, nil
 }
 
-func (s Sessions) taggedSessions(ctx context.Context) ([]gotmux.SessionInfo, error) {
+func (s Sessions) allSessions(ctx context.Context) ([]gotmux.SessionInfo, error) {
 	sessions, err := s.server.SessionsWith(
 		ctx,
 		gotmux.QueryOptions{Filter: "", ExtraFields: []string{OptionProject}},

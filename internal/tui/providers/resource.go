@@ -60,13 +60,13 @@ func ResourceRows(sample ResourceSample, previous ResourceSample, targets []Reso
 		}
 
 		if target.Remote {
-			rows[target.PaneID] = resourceFields(layout.Unsupported)
+			rows[target.PaneID] = resourceFields(layout.StateUnsupported)
 			continue
 		}
 
 		pane, ok := paneTotals[target.PaneID]
 		if !ok {
-			rows[target.PaneID] = resourceFields(layout.Absent)
+			rows[target.PaneID] = resourceFields(layout.StateAbsent)
 			continue
 		}
 
@@ -174,7 +174,7 @@ func measurePaneSubtree(
 
 func resourceFields(state layout.State) map[string]layout.Cell {
 	fields := make(map[string]layout.Cell)
-	for _, field := range display.FieldsByProvider(display.ProviderResource) {
+	for _, field := range display.FieldsByProvider(display.FieldProviderResource) {
 		fields[field] = layout.Cell{Text: "", State: state, Role: "", Variants: nil}
 	}
 
@@ -183,12 +183,12 @@ func resourceFields(state layout.State) map[string]layout.Cell {
 
 func cpuCell(total resourceTotals) layout.Cell {
 	if total.pending {
-		return layout.Cell{Text: "", State: layout.Pending, Role: "", Variants: nil}
+		return layout.Cell{Text: "", State: layout.StatePending, Role: "", Variants: nil}
 	}
 
 	return layout.Cell{
 		Text:     strconv.FormatFloat(total.cpu, 'f', 0, 64) + "%",
-		State:    layout.Present,
+		State:    layout.StatePresent,
 		Role:     "",
 		Variants: nil,
 	}
@@ -197,7 +197,7 @@ func cpuCell(total resourceTotals) layout.Cell {
 func memoryCell(total resourceTotals) layout.Cell {
 	return layout.Cell{
 		Text:     strconv.FormatUint(total.memory/bytesPerMiB, 10) + "MiB",
-		State:    layout.Present,
+		State:    layout.StatePresent,
 		Role:     "",
 		Variants: nil,
 	}

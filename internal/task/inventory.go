@@ -67,7 +67,7 @@ func InventoryFromLedgerAndRecords(
 	return buildInventory(ctx, ledger, locateTasksFromRecords(records))
 }
 
-func WindowPanes(ctx context.Context, server *gotmux.Server) (PaneTasks, error) {
+func ReadPaneTasks(ctx context.Context, server *gotmux.Server) (PaneTasks, error) {
 	found := PaneTasks{Socket: "", TaskByPane: map[string]string{}}
 
 	records, err := server.QueryRecords(

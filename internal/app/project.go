@@ -90,8 +90,8 @@ func (local *Local) enterProject(
 	}
 
 	result.Session = opened.Session.Name
-	result.Created = opened.How == project.OpenedCreated
-	result.Adopted = opened.How == project.OpenedAdopted
+	result.Created = opened.How == project.OpeningCreated
+	result.Adopted = opened.How == project.OpeningAdopted
 
 	req := session.SwitchRequest{Name: opened.Session.Name, Target: nil, Client: nil}
 	if client, ok := invokingClient(caller); ok {

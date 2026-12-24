@@ -159,7 +159,7 @@ func TestPopupInitialCatalogRendersWithoutLoadingFrame(t *testing.T) {
 		sessions: []session.Session{
 			{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 		},
-		status: session.StatusComplete,
+		status: session.CatalogStatusComplete,
 	})
 
 	view := stripANSI(viewString(model.View()))
@@ -202,7 +202,7 @@ func TestPopupStartupLoadingHidesIncompleteOriginRows(t *testing.T) {
 		}
 	}
 
-	model.handleSessionLoadResult(sessionLoadResultMsg{status: session.StatusComplete})
+	model.handleSessionLoadResult(sessionLoadResultMsg{status: session.CatalogStatusComplete})
 
 	view := stripANSI(viewString(model.View()))
 	if !strings.Contains(view, "origin-agent-session") ||
@@ -219,7 +219,7 @@ func TestPopupInitialCatalogFailureReplacesBlankView(t *testing.T) {
 	model.Init()
 
 	model.handleSessionLoadResult(sessionLoadResultMsg{
-		status:     session.StatusFailed,
+		status:     session.CatalogStatusFailed,
 		catalogErr: errTmuxUnavailable,
 	})
 

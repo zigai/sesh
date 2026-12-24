@@ -73,7 +73,7 @@ func SameServerSocket(left string, right string) bool {
 	return filepath.Base(left) == filepath.Base(right)
 }
 
-func ObservePanes(ctx context.Context, server *gotmux.Server) ([]PaneLocation, error) {
+func ReadPanes(ctx context.Context, server *gotmux.Server) ([]PaneLocation, error) {
 	if server == nil {
 		return nil, oops.In("agents").
 			Code("endpoint_required").

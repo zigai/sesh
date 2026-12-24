@@ -70,7 +70,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(Subject, Values) (ReturnToAgent, error) { return ReturnToAgent{}, nil }, reportFocusedPane)
@@ -86,7 +86,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, _ Values) (FocusAgent, error) {
@@ -104,7 +104,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	},
@@ -129,7 +129,7 @@ var AgentMerge = define(Descriptor{
 	NeedsClient: false,
 	Interactive: false,
 	Destructive: true,
-	Remote:      RemoteNever,
+	Remote:      RemoteAccessNever,
 	InPicker:    false,
 	check:       nil,
 }, func(subject Subject, _ Values) (MergeAgentBranch, error) {
@@ -151,7 +151,7 @@ var AgentResume = define(Descriptor{
 	NeedsClient: false,
 	Interactive: false,
 	Destructive: false,
-	Remote:      RemoteOnByDefault,
+	Remote:      RemoteAccessOnByDefault,
 	InPicker:    false,
 	check:       nil,
 }, func(_ Subject, values Values) (ResumeAgent, error) {
@@ -289,7 +289,7 @@ func defineAgentNavigation(
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (NavigateAgents, error) {
@@ -316,7 +316,7 @@ func defineWorkAction(
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (ChangeWork, error) {

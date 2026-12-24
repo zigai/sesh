@@ -138,7 +138,7 @@ func rankedAgentPane(
 	}
 
 	for _, pane := range panes {
-		if scope == NavigationCurrentSession && !paneInSessionWindows(pane, windows) {
+		if scope == NavigationScopeCurrentSession && !paneInSessionWindows(pane, windows) {
 			continue
 		}
 

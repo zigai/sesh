@@ -118,7 +118,7 @@ func TestTryAcquireSaveLock_ReportsBusyAsAnError(t *testing.T) {
 		t.Fatalf("holder acquisition = (%v, %t), want a held lock", err, acquired)
 	}
 
-	if _, err := automation.TryAcquireSaveLock(
+	if _, err := automation.AcquireSaveLockNonBlocking(
 		ctx,
 		path,
 	); !errors.Is(
@@ -132,7 +132,7 @@ func TestTryAcquireSaveLock_ReportsBusyAsAnError(t *testing.T) {
 		t.Fatalf("holder Release failed: %v", err)
 	}
 
-	lock, err := automation.TryAcquireSaveLock(ctx, path)
+	lock, err := automation.AcquireSaveLockNonBlocking(ctx, path)
 	if err != nil {
 		t.Fatalf("TryAcquireSaveLock after release failed: %v", err)
 	}
@@ -187,12 +187,12 @@ func TestSaveLockHelperProcess(t *testing.T) {
 	}
 }
 
-type lockHelper struct {
+type lockHolderProcess struct {
 	command *exec.Cmd
 	stdin   io.WriteCloser
 }
 
-func startLockHelper(t *testing.T, path string) *lockHelper {
+func startLockHelper(t *testing.T, path string) *lockHolderProcess {
 	t.Helper()
 
 	executable, err := os.Executable()
@@ -223,7 +223,7 @@ func startLockHelper(t *testing.T, path string) *lockHelper {
 		t.Fatalf("helper Start failed: %v", err)
 	}
 
-	helper := &lockHelper{command: command, stdin: stdin}
+	helper := &lockHolderProcess{command: command, stdin: stdin}
 
 	if !waitForHelperLock(stdout) {
 		_ = stdin.Close()
@@ -260,7 +260,7 @@ func waitForHelperLock(stdout io.Reader) bool {
 	}
 }
 
-func (h *lockHelper) stop(t *testing.T) {
+func (h *lockHolderProcess) stop(t *testing.T) {
 	t.Helper()
 
 	if err := h.stdin.Close(); err != nil {
@@ -280,7 +280,7 @@ func TestSaveLockContentionAcrossProcesses(t *testing.T) {
 
 	helper := startLockHelper(t, path)
 
-	if _, err := automation.TryAcquireSaveLock(
+	if _, err := automation.AcquireSaveLockNonBlocking(
 		ctx,
 		path,
 	); !errors.Is(
@@ -292,7 +292,7 @@ func TestSaveLockContentionAcrossProcesses(t *testing.T) {
 
 	helper.stop(t)
 
-	lock, err := automation.TryAcquireSaveLock(ctx, path)
+	lock, err := automation.AcquireSaveLockNonBlocking(ctx, path)
 	if err != nil {
 		t.Fatalf("acquisition after helper exit failed: %v", err)
 	}

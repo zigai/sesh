@@ -42,7 +42,7 @@ func acquireSaveLockFile(
 			Wrap(err)
 	}
 
-	acquired, err := flockSaveLockContext(ctx, file, mode)
+	acquired, err := flockSaveLock(ctx, file, mode)
 	if err != nil || !acquired {
 		return nil, false, errors.Join(err, closeSaveLockFile(file))
 	}
@@ -91,7 +91,7 @@ func closeSaveLockDir(dir *privatefs.Dir) error {
 	return nil
 }
 
-func flockSaveLockContext(ctx context.Context, file *os.File, mode SaveLockMode) (bool, error) {
+func flockSaveLock(ctx context.Context, file *os.File, mode SaveLockMode) (bool, error) {
 	for {
 		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {

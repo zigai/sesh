@@ -75,7 +75,7 @@ func TestPopupStartupShowsLoadingWhileInitialLoadIsBlocked(t *testing.T) {
 					Sessions: []session.Session{
 						{ID: "$1", Name: "loaded-agent-session", Kind: session.KindLive},
 					},
-					Status: session.StatusComplete,
+					Status: session.CatalogStatusComplete,
 				}, nil
 			},
 			LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -215,7 +215,7 @@ func TestPopupStartupKeepsHiddenRowsInactiveUntilLoadingCompletes(t *testing.T) 
 				}
 			}
 
-			model.handleSessionLoadResult(sessionLoadResultMsg{status: session.StatusComplete})
+			model.handleSessionLoadResult(sessionLoadResultMsg{status: session.CatalogStatusComplete})
 
 			_, cmd := model.Update(keyCode(tea.KeyEnter))
 			if cmd == nil {

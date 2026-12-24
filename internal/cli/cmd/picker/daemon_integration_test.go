@@ -53,7 +53,7 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 	daemonCtx, cancelDaemon := context.WithCancel(ctx)
 	defer cancelDaemon()
 
-	d, err := newPickerDaemon(
+	d, err := openPickerDaemon(
 		daemonCtx,
 		nil,
 		workspace,
@@ -353,7 +353,7 @@ func TestPickerDaemonServesPopupAndRejectsMismatchedBuild(t *testing.T) {
 		taskCtx, cancelTask := context.WithCancel(ctx)
 		defer cancelTask()
 
-		td, err := newPickerDaemon(
+		td, err := openPickerDaemon(
 			taskCtx,
 			nil,
 			taskWorkspace,
@@ -783,7 +783,7 @@ func TestPickerDaemonPropagatesInvokingClientToOriginBridge(t *testing.T) {
 	daemonCtx, cancelDaemon := context.WithCancel(ctx)
 	defer cancelDaemon()
 
-	d, err := newPickerDaemon(
+	d, err := openPickerDaemon(
 		daemonCtx,
 		nil,
 		workspace,
@@ -900,7 +900,7 @@ func TestPickerDaemonDrainsActivePopupAcrossShutdown(t *testing.T) {
 
 		daemonCtx, cancelDaemon := context.WithCancel(ctx)
 
-		d, err := newPickerDaemon(
+		d, err := openPickerDaemon(
 			daemonCtx,
 			nil,
 			workspace,
@@ -1087,7 +1087,7 @@ func TestPickerDaemonSupersedesStalePopupForSameClient(t *testing.T) {
 	daemonCtx, cancelDaemon := context.WithCancel(ctx)
 	defer cancelDaemon()
 
-	d, err := newPickerDaemon(
+	d, err := openPickerDaemon(
 		daemonCtx,
 		nil,
 		workspace,

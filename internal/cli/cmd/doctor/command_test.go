@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/zigai/sesh/internal/cli/clibase"
-	checks "github.com/zigai/sesh/internal/doctor"
+	"github.com/zigai/sesh/internal/doctor"
 )
 
 func TestReportsShareApplicableChecksAndCounts(test *testing.T) {
@@ -31,7 +31,7 @@ func TestReportsShareApplicableChecksAndCounts(test *testing.T) {
 			report := newApplicableChecksReport(test, scenario)
 			text, decoded := renderReportConsumers(test, report)
 
-			byID := make(map[string]checks.Result)
+			byID := make(map[string]doctor.Result)
 			for _, result := range decoded.Checks {
 				byID[result.ID] = result
 			}
@@ -48,17 +48,17 @@ func newApplicableChecksReport(tb testing.TB, scenario string) Report {
 
 	root := tb.TempDir()
 	dir := filepath.Join(root, "units")
-	opts := checks.Options{
+	opts := doctor.Options{
 		SnapshotDir: filepath.Join(root, "snapshots"),
 		HistoryPath: filepath.Join(root, "history.json"),
 		LogPath:     filepath.Join(root, "sesh.log"),
 		Executable:  filepath.Join(root, "bin", "sesh"),
-		ConfigFiles: []checks.ConfigFile{
-			{Path: filepath.Join(root, "config.toml"), Status: checks.ConfigSkipped},
+		ConfigFiles: []doctor.ConfigFile{
+			{Path: filepath.Join(root, "config.toml"), Status: doctor.ConfigSkipped},
 		},
 		Flags:           map[string]string{"--no-config": ""},
 		ServiceDirs:     []string{dir},
-		Daemon:          checks.Daemon{State: checks.DaemonAbsent},
+		Daemon:          doctor.Daemon{State: doctor.DaemonAbsent},
 		UnitActiveState: func(context.Context, string) (string, error) { return "inactive", nil },
 		ValidateCommand: func([]string) error { return clibase.ErrDoctorChecksFailed },
 	}
@@ -87,7 +87,7 @@ func newApplicableChecksReport(tb testing.TB, scenario string) Report {
 		opts.AutosaveEnabled = true
 	}
 
-	results, err := checks.Run(tb.Context(), opts)
+	results, err := doctor.Run(tb.Context(), opts)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func renderReportConsumers(tb testing.TB, report Report) (string, Report) {
 	var encoded bytes.Buffer
 	cmd.SetOut(&encoded)
 
-	failure := clibase.NewExitError(clibase.ExitCodeGeneral, ErrDoctorChecksFailed)
+	failure := clibase.NewExitError(clibase.ExitCodeGeneral, clibase.ErrDoctorChecksFailed)
 	if err := clibase.WriteJSONResultError(
 		cmd,
 		report,
@@ -156,16 +156,16 @@ func applicableReportChecks(scenario string) map[string]bool {
 		(scenario == "autosave enabled" || scenario == "installed coordinator" || scenario == "inspection error")
 
 	return map[string]bool{
-		checks.CheckServiceUnits:     units,
-		checks.CheckAutosaveDaemon:   coordinator,
-		checks.CheckServiceOOMPolicy: runtime.GOOS == "linux" && scenario != "unsupported",
+		doctor.CheckServiceUnits:     units,
+		doctor.CheckAutosaveDaemon:   coordinator,
+		doctor.CheckServiceOOMPolicy: runtime.GOOS == "linux" && scenario != "unsupported",
 	}
 }
 
 func assertReportApplicability(
 	tb testing.TB,
 	scenario string, text string,
-	byID map[string]checks.Result,
+	byID map[string]doctor.Result,
 ) {
 	tb.Helper()
 
@@ -184,12 +184,12 @@ func assertReportApplicability(
 		tb.Errorf("empty services group rendered: %s", text)
 	}
 
-	if !applicable[checks.CheckAutosaveDaemon] && strings.Contains(text, "\nAutosave\n") {
+	if !applicable[doctor.CheckAutosaveDaemon] && strings.Contains(text, "\nAutosave\n") {
 		tb.Errorf("empty autosave group rendered: %s", text)
 	}
 
 	if runtime.GOOS == "linux" && scenario == "stale unit" &&
-		byID[checks.CheckServiceUnits].Status != checks.StatusFail {
+		byID[doctor.CheckServiceUnits].Status != doctor.StatusFail {
 		tb.Errorf("stale unit failure lost: %+v", byID)
 	}
 }
@@ -216,15 +216,15 @@ func assertReportOutcomes(
 	tb testing.TB,
 	report Report, decoded Report,
 	text string,
-	byID map[string]checks.Result,
+	byID map[string]doctor.Result,
 ) {
 	tb.Helper()
 
-	if report.Summary.Fail == 0 || byID[checks.CheckTmuxClient].Status != checks.StatusFail {
+	if report.Summary.Fail == 0 || byID[doctor.CheckTmuxClient].Status != doctor.StatusFail {
 		tb.Errorf("required missing dependency failure lost: %+v", report)
 	}
 
-	if byID[checks.CheckConfigFile].Status != checks.StatusSkip ||
+	if byID[doctor.CheckConfigFile].Status != doctor.StatusSkip ||
 		!strings.Contains(text, "skipped, --no-config") {
 		tb.Errorf("explicit configuration skip lost: %s", text)
 	}
@@ -235,10 +235,10 @@ func assertReportOutcomes(
 	}
 }
 
-func assertReportRepairs(tb testing.TB, text string, byID map[string]checks.Result) {
+func assertReportRepairs(tb testing.TB, text string, byID map[string]doctor.Result) {
 	tb.Helper()
 
-	for _, id := range []string{checks.CheckServiceUnits, checks.CheckAutosaveDaemon} {
+	for _, id := range []string{doctor.CheckServiceUnits, doctor.CheckAutosaveDaemon} {
 		result, found := byID[id]
 		if !found {
 			continue

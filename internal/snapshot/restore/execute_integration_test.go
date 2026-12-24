@@ -20,8 +20,8 @@ func newIntegrationManifest() model.Manifest {
 	return model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1000,
-		Finished: 1001,
+		StartedUnixNano:  1000,
+		FinishedUnixNano: 1001,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "0.3.0",

@@ -246,13 +246,13 @@ func parseOptionEntries(data []byte) []gotmux.OptionEntry {
 		}
 
 		s := string(line)
-		key, valueStr, hasVal := strings.Cut(s, " ")
+		key, value, hasVal := strings.Cut(s, " ")
 		inherited := strings.HasSuffix(key, "*")
 		name := strings.TrimSuffix(key, "*")
 
 		var val gotmux.Value[string]
 		if hasVal {
-			val = gotmux.PresentValue(parseOptionValue(valueStr))
+			val = gotmux.PresentValue(parseOptionValue(value))
 		} else {
 			val = gotmux.UnavailableValue[string]()
 		}
@@ -267,8 +267,8 @@ func parseOptionEntries(data []byte) []gotmux.OptionEntry {
 	return out
 }
 
-func parseOptionValue(valueStr string) string {
-	if seq, err := gotmux.ParseSequence("x " + valueStr); err == nil {
+func parseOptionValue(value string) string {
+	if seq, err := gotmux.ParseSequence("x " + value); err == nil {
 		if cmds := seq.Commands(); len(cmds) == 1 {
 			if args := cmds[0].Args(); len(args) == 1 {
 				return args[0]
@@ -276,7 +276,7 @@ func parseOptionValue(valueStr string) string {
 		}
 	}
 
-	return valueStr
+	return value
 }
 
 func parseShellEnvironmentEntries(data []byte, hidden bool) ([]gotmux.EnvironmentEntry, error) {

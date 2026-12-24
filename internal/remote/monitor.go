@@ -945,7 +945,7 @@ func (supervisor *streamSupervisor) start(
 ) streamWorkerHandle {
 	supervisor.nextGeneration++
 
-	workerContext, cancel := context.WithCancel(ctx)
+	workerCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 
 	handle := streamWorkerHandle{
@@ -964,13 +964,13 @@ func (supervisor *streamSupervisor) start(
 		for _, priorDone := range waitFor {
 			select {
 			case <-priorDone:
-			case <-workerContext.Done():
+			case <-workerCtx.Done():
 				return
 			}
 		}
 
 		runStreamWorker(
-			workerContext,
+			workerCtx,
 			remote,
 			connection,
 			supervisor.command,
@@ -1087,8 +1087,8 @@ func runStreamWorker(
 			}
 
 			var attemptDone <-chan struct{}
-			if actx, ok := attemptContext.Load().(context.Context); ok {
-				attemptDone = actx.Done()
+			if attemptCtx, ok := attemptContext.Load().(context.Context); ok {
+				attemptDone = attemptCtx.Done()
 			}
 
 			return forwardFrame(ctx, attemptDone, updates, workerUpdate{

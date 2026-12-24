@@ -302,7 +302,7 @@ func (s *Service) startLoose(
 		record.Directory = place.Dir
 		record.Title = cmp.Or(request.Title, filepath.Base(place.Dir))
 		record.WindowName = windowTitle(record.Title)
-		record.CreatedAt = time.Now().Unix()
+		record.CreatedAtUnix = time.Now().Unix()
 
 		return record, nil
 	})
@@ -378,7 +378,7 @@ func (s *Service) reserveProjectTask(
 		record.OwnsBranch = location.createsBranch()
 		record.Title = cmp.Or(request.Title, filepath.Base(directory))
 		record.WindowName = windowTitle(record.Title)
-		record.CreatedAt = time.Now().Unix()
+		record.CreatedAtUnix = time.Now().Unix()
 
 		switch {
 		case location.Where == WhereNew:

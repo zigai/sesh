@@ -44,7 +44,7 @@ func TestTabMoveDestinationClickMovesRatherThanAttaches(t *testing.T) {
 
 				_ = cmd()
 
-				if calls != 1 || !model.tabMove.pending || model.Result().Action != NoAction ||
+				if calls != 1 || !model.tabMove.pending || model.Result().Action != ExitActionNone ||
 					model.menu != nil {
 					t.Fatal("destination click attached, opened menu, or did not move exactly once")
 				}
@@ -140,15 +140,15 @@ func TestTabMoveSuccessMigratesReadTimestampWithoutMarkingUnseenPanes(t *testing
 		},
 	})
 
-	if got := model.state.GetLastAgentView(
+	if got := model.state.LastAgentViewUnixNano(
 		destination.HistoryIdentity(),
 		"%1",
 	); got != viewed.UnixNano() {
 		t.Fatalf("view timestamp = %d, want %d", got, viewed.UnixNano())
 	}
 
-	if model.state.GetLastAgentView(source.HistoryIdentity(), "%1") != 0 ||
-		model.state.GetLastAgentView(destination.HistoryIdentity(), "%99") != 0 {
+	if model.state.LastAgentViewUnixNano(source.HistoryIdentity(), "%1") != 0 ||
+		model.state.LastAgentViewUnixNano(destination.HistoryIdentity(), "%99") != 0 {
 		t.Fatal("move retained stale ownership or marked an unseen pane viewed")
 	}
 }

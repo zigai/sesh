@@ -228,7 +228,7 @@ func (o *Observation) finalize(
 	enriched bool,
 ) error {
 	o.Manifest.Format, o.Manifest.Version = "sesh", model.Schema
-	o.Manifest.Started, o.Manifest.Finished = started, time.Now().UnixNano()
+	o.Manifest.StartedUnixNano, o.Manifest.FinishedUnixNano = started, time.Now().UnixNano()
 	o.Manifest.Source.TmuxVersion = fmt.Sprint(info.Version)
 	o.Manifest.Source.LibraryVersion, o.Manifest.Source.Consistency = tmuxserver.LibraryVersion, "observed"
 

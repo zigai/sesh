@@ -201,7 +201,7 @@ func ValidateTasksConfig(tasks TasksConfig) error {
 	return nil
 }
 
-func ValidHarnessName(name string) bool {
+func ValidConfigName(name string) bool {
 	if name == "" {
 		return false
 	}
@@ -225,7 +225,7 @@ func SupportedHarness(name string) bool {
 }
 
 func validateHarness(entry HarnessConfig) error {
-	if !ValidHarnessName(entry.Name) {
+	if !ValidConfigName(entry.Name) {
 		return errHarnessNameInvalid
 	}
 

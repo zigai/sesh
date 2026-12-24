@@ -21,7 +21,7 @@ func renderHistoryForTest(t *testing.T, repoPath string, args ...string) string 
 
 	defer func() { _ = repo.Close() }()
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func renderHistoryJSONForTest(
 
 	defer func() { _ = repo.Close() }()
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

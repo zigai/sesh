@@ -72,7 +72,7 @@ func loadHistoryEntries(
 					Func(logging.Cause(err)).
 					Msg("snapshot generation unreadable; history row omits its time and sessions")
 			} else {
-				entry.savedAt = time.Unix(0, manifest.Finished)
+				entry.savedAt = time.Unix(0, manifest.FinishedUnixNano)
 				entry.sessions = len(manifest.Sessions)
 			}
 		}

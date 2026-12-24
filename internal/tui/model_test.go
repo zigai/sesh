@@ -92,10 +92,10 @@ func TestModelRestoresPersistedDisplayMode(t *testing.T) {
 func TestModelCloseCancelsOperationContext(t *testing.T) {
 	model := newTestModel()
 
-	operationContext := model.operationContext()
+	operationCtx := model.operationContext()
 
 	select {
-	case <-operationContext.Done():
+	case <-operationCtx.Done():
 		t.Fatal("operation context was canceled before Close()")
 	default:
 	}
@@ -103,13 +103,13 @@ func TestModelCloseCancelsOperationContext(t *testing.T) {
 	model.Close(t.Context())
 
 	select {
-	case <-operationContext.Done():
+	case <-operationCtx.Done():
 	default:
 		t.Fatal("Close() did not cancel the operation context")
 	}
 
-	if !errors.Is(operationContext.Err(), context.Canceled) {
-		t.Fatalf("operation context error = %v, want context.Canceled", operationContext.Err())
+	if !errors.Is(operationCtx.Err(), context.Canceled) {
+		t.Fatalf("operation context error = %v, want context.Canceled", operationCtx.Err())
 	}
 
 	model.Close(t.Context())

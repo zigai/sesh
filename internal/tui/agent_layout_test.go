@@ -67,7 +67,7 @@ func TestAgentRowsPreserveProviderStyleRole(t *testing.T) {
 				Text:     "failing",
 				Role:     "error",
 				Variants: nil,
-				State:    rowlayout.Present,
+				State:    rowlayout.StatePresent,
 			},
 		},
 	})
@@ -103,14 +103,14 @@ func TestSpinnerTracksAgentStatusAcrossStatusStyles(t *testing.T) {
 			var values sessionFormatValues
 
 			left, _ := model.agentLayoutCells(table, row, agent, true, &values)
-			if len(left) != 1 || left[0].Value == "" || left[0].State != rowlayout.Present {
+			if len(left) != 1 || left[0].Value == "" || left[0].State != rowlayout.StatePresent {
 				t.Fatalf("running spinner = %+v", left)
 			}
 
 			agent.Status = session.AgentStatusIdle
 
 			left, _ = model.agentLayoutCells(table, row, agent, true, &values)
-			if len(left) != 1 || left[0].Value != "" || left[0].State != rowlayout.Absent {
+			if len(left) != 1 || left[0].Value != "" || left[0].State != rowlayout.StateAbsent {
 				t.Fatalf("idle spinner = %+v", left)
 			}
 		})

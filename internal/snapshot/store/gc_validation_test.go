@@ -179,7 +179,7 @@ func TestPublishedAttemptRetainsDigestAfterCollection(t *testing.T) {
 	collectGenerations(t, r)
 	reopened := openRepository(t, path)
 
-	catalog, err := reopened.Inspect(t.Context())
+	catalog, err := reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestCatalogRejectsMissingAttemptDigest(t *testing.T) {
 
 	writeCatalogCorruption(t, path, missing)
 
-	if _, err := r.Inspect(t.Context()); !errors.Is(err, ErrCorrupt) {
+	if _, err := r.ReadCatalog(t.Context()); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("catalog inferred a missing digest: %v", err)
 	}
 }

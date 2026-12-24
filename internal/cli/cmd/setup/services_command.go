@@ -506,10 +506,10 @@ func resolveServiceTiming(
 }
 
 func runSetupServices(cmd *cobra.Command, _ []string) error {
-	return runSetupServicesWithManager(cmd, setup.ServiceManager{Inspect: nil, Run: nil})
+	return runSetupServicesWithManager(cmd, setup.ServiceCommands{Inspect: nil, Run: nil})
 }
 
-func runSetupServicesWithManager(cmd *cobra.Command, manager setup.ServiceManager) error {
+func runSetupServicesWithManager(cmd *cobra.Command, manager setup.ServiceCommands) error {
 	withTmux, err := cmd.Flags().GetBool("with-tmux-service")
 	if err != nil {
 		return oops.In("cli").With("operation", "read_setup_flag").Wrap(err)
@@ -573,7 +573,7 @@ func applySetupDefinitionsWithManager(
 	cmd *cobra.Command,
 	definitions []setup.ServiceDefinition,
 	operation string,
-	manager setup.ServiceManager,
+	manager setup.ServiceCommands,
 ) error {
 	directory, err := resolveSetupServiceDirectory(cmd)
 	if err != nil {
@@ -672,7 +672,7 @@ func applyServiceChanges(
 	retired []setup.ArtifactPlan,
 	force bool,
 	operation string,
-	manager setup.ServiceManager,
+	manager setup.ServiceCommands,
 ) (setup.ApplyResult, *setup.ServiceRefreshResult, error) {
 	if refreshesServiceManager(cmd, definitions, operation) {
 		removed, err := setup.RetireDefinitions(cmd.Context(), retired, manager)
@@ -755,7 +755,7 @@ func retiredServiceEntries(retired []setup.ArtifactPlan) []serviceJSON {
 	for _, plan := range retired {
 		entries = append(entries, serviceJSON{
 			Name:     plan.Name,
-			Kind:     string(setup.KindSystemdService),
+			Kind:     string(setup.ServiceKindSystemdService),
 			Purpose:  "managed tmux server unit that this setup leaves out",
 			Path:     plan.Path,
 			State:    string(plan.State),
@@ -919,7 +919,7 @@ func writeSetupServiceRefresh(out *strings.Builder, result *setup.ServiceRefresh
 
 func automaticSaveStates(
 	ctx context.Context,
-	manager setup.ServiceManager,
+	manager setup.ServiceCommands,
 	definitions []setup.ServiceDefinition,
 	refreshed *setup.ServiceRefreshResult,
 ) []setup.UnitState {
@@ -1186,9 +1186,9 @@ func managedTmuxSocket() string {
 func inputsPlatform(definitions []setup.ServiceDefinition) string {
 	for _, definition := range definitions {
 		switch definition.Kind {
-		case setup.KindSystemdService, setup.KindSystemdTimer:
+		case setup.ServiceKindSystemdService, setup.ServiceKindSystemdTimer:
 			return setup.PlatformLinux
-		case setup.KindLaunchdAgent:
+		case setup.ServiceKindLaunchdAgent:
 			return setup.PlatformDarwin
 		}
 	}

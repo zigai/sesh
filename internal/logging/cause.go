@@ -88,8 +88,8 @@ func Cause(err error) func(*zerolog.Event) {
 			event.Str("error_step", step)
 		}
 
-		if context := loggableContext(diagnostic.Context()); len(context) > 0 {
-			event.Dict("error_context", zerolog.Dict().Fields(context))
+		if fields := loggableContext(diagnostic.Context()); len(fields) > 0 {
+			event.Dict("error_context", zerolog.Dict().Fields(fields))
 		}
 	}
 }
@@ -106,10 +106,10 @@ func deepestStep(diagnostic oops.OopsError) string {
 	return step
 }
 
-func loggableContext(context map[string]any) map[string]any {
-	loggable := make(map[string]any, len(context))
+func loggableContext(fields map[string]any) map[string]any {
+	loggable := make(map[string]any, len(fields))
 
-	for key, value := range context {
+	for key, value := range fields {
 		if loggableContextKeys[key] {
 			loggable[key] = value
 		}

@@ -188,7 +188,7 @@ func (m *Model) seededCustomFieldCell(target customFieldTarget) *customFieldCell
 		cancel:    nil,
 		changeKey: "",
 		text:      "",
-		state:     layout.Pending,
+		state:     layout.StatePending,
 		err:       nil,
 		exitCode:  0,
 	}
@@ -209,8 +209,8 @@ func (m *Model) startCustomFieldRun(cell *customFieldCell, target customFieldTar
 	ctx, cancel := context.WithCancel(m.operationContext())
 
 	cell.request, cell.cancel, cell.changeKey = request, cancel, target.changeKey
-	if cell.state != layout.Present {
-		cell.state = layout.Pending
+	if cell.state != layout.StatePresent {
+		cell.state = layout.StatePending
 	}
 
 	command := m.customFields.commands[target.key.field]
@@ -256,16 +256,16 @@ func (m *Model) handleCustomFieldResult(msg customFieldResultMsg) {
 	}
 
 	if msg.result.Failed() {
-		cell.state = layout.Pending
+		cell.state = layout.StatePending
 
 		return
 	}
 
 	cell.text = SanitizeTerminalTextKeepSGR(msg.result.Text)
 
-	cell.state = layout.Absent
+	cell.state = layout.StateAbsent
 	if cell.text != "" {
-		cell.state = layout.Present
+		cell.state = layout.StatePresent
 	}
 
 	entries := m.customFields.cache[msg.key.field]
@@ -508,7 +508,7 @@ func customFieldAgentContext(agent session.AgentSession) *fields.Agent {
 func (v sessionFormatValues) resolveCustomCell(field string) (string, layout.State) {
 	name, ok := display.CustomFieldName(field)
 	if !ok {
-		return "", layout.Absent
+		return "", layout.StateAbsent
 	}
 
 	row := customFieldSessionRowKey(v.row)
@@ -518,7 +518,7 @@ func (v sessionFormatValues) resolveCustomCell(field string) (string, layout.Sta
 
 	cell, ok := v.model.customFields.cells[customFieldKey{field: name, row: row}]
 	if !ok {
-		return "", layout.Pending
+		return "", layout.StatePending
 	}
 
 	text := cell.text

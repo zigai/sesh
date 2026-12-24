@@ -33,7 +33,7 @@ func generatedTable(t *rapid.T) ([]ColumnSpec, [][]Cell, int) {
 		cells[i] = make([]Cell, count)
 		for j := range cells[i] {
 			value := rapid.StringMatching(`[a-z]{0,12}`).Draw(t, "value")
-			cells[i][j] = Cell{Text: value, State: Present, Variants: []string{"x"}}
+			cells[i][j] = Cell{Text: value, State: StatePresent, Variants: []string{"x"}}
 		}
 	}
 
@@ -172,9 +172,9 @@ func TestTruncationKeepsGraphemesWhole(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		width := rapid.IntRange(1, 20).Draw(t, "width")
 		value := rapid.SampledFrom(values).Draw(t, "value")
-		side := rapid.SampledFrom([]TruncateSide{TruncateRight, TruncateLeft}).Draw(t, "side")
+		side := rapid.SampledFrom([]TruncateSide{TruncateSideRight, TruncateSideLeft}).Draw(t, "side")
 		specs := []ColumnSpec{{ID: "value", Min: width, Max: width, TruncateSide: side}}
-		rows := [][]Cell{{{Text: value, State: Present}}}
+		rows := [][]Cell{{{Text: value, State: StatePresent}}}
 		plan := Plan(specs, Measure(specs, rows), width, nil, time.Time{})
 		painted, _ := Paint(plan, rows[0], nil)
 
@@ -204,11 +204,11 @@ func wholeGraphemeTruncation(value string, painted string, side TruncateSide) bo
 	}
 
 	for length := 0; length <= len(parts); length++ {
-		if side == TruncateLeft && painted == mark+strings.Join(parts[len(parts)-length:], "") {
+		if side == TruncateSideLeft && painted == mark+strings.Join(parts[len(parts)-length:], "") {
 			return true
 		}
 
-		if side == TruncateRight && painted == strings.Join(parts[:length], "")+mark {
+		if side == TruncateSideRight && painted == strings.Join(parts[:length], "")+mark {
 			return true
 		}
 	}
@@ -230,9 +230,9 @@ func TestGroupSeparatorsAppearOnlyBetweenPresentFields(t *testing.T) {
 		}
 		rows := [][]Cell{{
 			{Text: "a", State: boolState(first)},
-			{Text: "/", State: Present},
+			{Text: "/", State: StatePresent},
 			{Text: "b", State: boolState(second)},
-			{Text: "/", State: Present},
+			{Text: "/", State: StatePresent},
 			{Text: "c", State: boolState(third)},
 		}}
 		painted, _ := Paint(Plan(specs, Measure(specs, rows), 10, nil, time.Time{}), rows[0], nil)
@@ -273,7 +273,7 @@ func TestColoredCellsPaintLikePlainCellsAndCloseTheirStyles(t *testing.T) {
 			len(words),
 		).Draw(t, "styles")
 		width := rapid.IntRange(1, 16).Draw(t, "width")
-		side := rapid.SampledFrom([]TruncateSide{TruncateRight, TruncateLeft}).Draw(t, "side")
+		side := rapid.SampledFrom([]TruncateSide{TruncateSideRight, TruncateSideLeft}).Draw(t, "side")
 		role := rapid.SampledFrom([]string{"", "success"}).Draw(t, "role")
 
 		var colored strings.Builder
@@ -286,9 +286,9 @@ func TestColoredCellsPaintLikePlainCellsAndCloseTheirStyles(t *testing.T) {
 			{ID: "value", Min: width, Max: width, TruncateSide: side},
 			{ID: "next", Min: 4, Max: 4},
 		}
-		next := Cell{Text: "next", State: Present}
-		coloredRow := []Cell{{Text: colored.String(), Role: role, State: Present}, next}
-		plainRow := []Cell{{Text: ansi.Strip(colored.String()), Role: role, State: Present}, next}
+		next := Cell{Text: "next", State: StatePresent}
+		coloredRow := []Cell{{Text: colored.String(), Role: role, State: StatePresent}, next}
+		plainRow := []Cell{{Text: ansi.Strip(colored.String()), Role: role, State: StatePresent}, next}
 		plan := Plan(specs, Measure(specs, [][]Cell{coloredRow}), width+4, nil, time.Time{})
 
 		plain, _ := PaintColumns(plan, plainRow, Theme{"success": "32"})
@@ -310,7 +310,7 @@ func TestColoredCellsPaintLikePlainCellsAndCloseTheirStyles(t *testing.T) {
 
 func TestRoleColorResumesAfterCellReset(t *testing.T) {
 	specs := []ColumnSpec{{ID: "value", Min: 8, Max: 8}}
-	cells := []Cell{{Text: "\x1b[31mred\x1b[0m tail", Role: "success", State: Present}}
+	cells := []Cell{{Text: "\x1b[31mred\x1b[0m tail", Role: "success", State: StatePresent}}
 
 	painted, _ := Paint(
 		Plan(specs, Measure(specs, [][]Cell{cells}), 8, nil, time.Time{}),
@@ -401,7 +401,7 @@ func TestBaseStyleResumesAfterCombinedSGRReset(t *testing.T) {
 
 func TestRoleColorResumesAfterCombinedCellReset(t *testing.T) {
 	specs := []ColumnSpec{{ID: "value", Min: 8, Max: 8}}
-	cells := []Cell{{Text: "\x1b[0;31mred\x1b[39m tail", Role: "success", State: Present}}
+	cells := []Cell{{Text: "\x1b[0;31mred\x1b[39m tail", Role: "success", State: StatePresent}}
 
 	painted, _ := Paint(
 		Plan(specs, Measure(specs, [][]Cell{cells}), 8, nil, time.Time{}),
@@ -489,8 +489,8 @@ func TestRatchetShrinksOnlyAfterDecayOrReflow(t *testing.T) {
 func TestWidthsUseAllFilteredRows(t *testing.T) {
 	specs := []ColumnSpec{{ID: "name"}, {ID: "status", Reserve: 3}}
 	rows := [][]Cell{
-		{{Text: "a", State: Present}, {Text: "ok", State: Present}},
-		{{Text: "long name", State: Present}, {Text: "idle", State: Present}},
+		{{Text: "a", State: StatePresent}, {Text: "ok", State: StatePresent}},
+		{{Text: "long name", State: StatePresent}, {Text: "idle", State: StatePresent}},
 	}
 
 	plan := Plan(specs, Measure(specs, rows), 40, nil, time.Time{})
@@ -515,16 +515,16 @@ func TestBoundedFrameSequenceKeepsOffsets(t *testing.T) {
 	}
 	frames := [][]Cell{
 		{
-			{Text: "0s", State: Present},
-			{Text: "+0", State: Present},
-			{Text: "0%", State: Present},
-			{Text: "work", State: Present},
+			{Text: "0s", State: StatePresent},
+			{Text: "+0", State: StatePresent},
+			{Text: "0%", State: StatePresent},
+			{Text: "work", State: StatePresent},
 		},
 		{
-			{Text: "3h", State: Present},
-			{Text: "+150", State: Present},
-			{Text: "400%", State: Present},
-			{Text: "work", State: Present},
+			{Text: "3h", State: StatePresent},
+			{Text: "+150", State: StatePresent},
+			{Text: "400%", State: StatePresent},
+			{Text: "work", State: StatePresent},
 		},
 	}
 	state := &RatchetState{}
@@ -566,7 +566,7 @@ func TestUnboundedColumnGrowsOncePerNewMaximum(t *testing.T) {
 
 func TestPendingCellPaintsDeclaredPlaceholder(t *testing.T) {
 	specs := []ColumnSpec{{ID: "bar", Reserve: 4}}
-	rows := [][]Cell{{{Text: "░░░░", Role: "pending", State: Pending}}}
+	rows := [][]Cell{{{Text: "░░░░", Role: "pending", State: StatePending}}}
 	plan := Plan(specs, Measure(specs, rows), 4, nil, time.Time{})
 
 	painted, _ := Paint(plan, rows[0], Theme{"pending": "2"})
@@ -587,9 +587,9 @@ func TestGrowingSpacerAnchorsRightColumns(t *testing.T) {
 		}
 		rows := [][]Cell{
 			{
-				{Text: strings.Repeat("l", left), State: Present},
-				{Text: " ", State: Present},
-				{Text: strings.Repeat("r", right), State: Present},
+				{Text: strings.Repeat("l", left), State: StatePresent},
+				{Text: " ", State: StatePresent},
+				{Text: strings.Repeat("r", right), State: StatePresent},
 			},
 		}
 		plan := Plan(specs, Measure(specs, rows), width, nil, time.Time{})
@@ -615,10 +615,10 @@ func TestLowerPriorityColumnsHideBeforeHigherPriorityFlexShrinks(t *testing.T) {
 		{ID: "git_branch", HidePriority: 30, ShrinkPriority: 30},
 	}
 	rows := [][]Cell{{
-		{Text: "core-worker-long-name", State: Present},
-		{Text: " ", State: Present},
-		{Text: " * ", State: Present},
-		{Text: "feature/grid", State: Present},
+		{Text: "core-worker-long-name", State: StatePresent},
+		{Text: " ", State: StatePresent},
+		{Text: " * ", State: StatePresent},
+		{Text: "feature/grid", State: StatePresent},
 	}}
 
 	plan := Plan(specs, Measure(specs, rows), 24, nil, time.Time{})
@@ -652,9 +652,9 @@ func TestFlexMinAllowsPaddedColumnToShrinkAtItsTier(t *testing.T) {
 		},
 	}
 	rows := [][]Cell{{
-		{Text: "very-long-directory", State: Present},
-		{Text: " ", State: Present},
-		{Text: "important-session", State: Present},
+		{Text: "very-long-directory", State: StatePresent},
+		{Text: " ", State: StatePresent},
+		{Text: "important-session", State: StatePresent},
 	}}
 
 	plan := Plan(specs, Measure(specs, rows), 28, nil, time.Time{})
@@ -669,10 +669,10 @@ func TestFlexMinAllowsPaddedColumnToShrinkAtItsTier(t *testing.T) {
 
 func boolState(present bool) State {
 	if present {
-		return Present
+		return StatePresent
 	}
 
-	return Absent
+	return StateAbsent
 }
 
 func Paint(plan ColumnPlan, cells []Cell, theme Theme) (string, []Span) {

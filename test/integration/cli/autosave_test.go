@@ -317,7 +317,7 @@ func TestAutosaveFinalSaveSkipsAServerTheShutdownSaveCovered(t *testing.T) {
 		Recorded:        true,
 		Bookkeeping:     true,
 		ServerPID:       probe.Identity.PID,
-		ServerStarted:   probe.Identity.Started.Unix(),
+		ServerStartedUnix:   probe.Identity.Started.Unix(),
 		Announcement:    true,
 	}
 

@@ -738,11 +738,11 @@ func verifyDeepLayoutAtBorder(t *testing.T, border gotmux.PaneStatus) {
 		t.Fatal(err)
 	}
 
-	expectedRects := computeExpectedBorderRectangles(wantRects, border)
+	expectedRects := expectedBorderRectangles(wantRects, border)
 	verifyDeepLayoutGeometry(t, ctx, win, target.panes["p3"], target, expectedRects)
 }
 
-func computeExpectedBorderRectangles(
+func expectedBorderRectangles(
 	wantRects map[string][4]int,
 	border gotmux.PaneStatus,
 ) map[string][4]int {
@@ -1589,8 +1589,8 @@ func makeBaseManifest() model.Manifest {
 	return model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1000,
-		Finished: 2000,
+		StartedUnixNano:  1000,
+		FinishedUnixNano: 2000,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",

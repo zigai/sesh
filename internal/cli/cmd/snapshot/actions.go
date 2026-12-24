@@ -117,7 +117,7 @@ func renderSnapshotRestore(
 
 	writeRestoreSummary(&out, output)
 
-	if getBoolFlag(cmd, "verbose") {
+	if boolFlag(cmd, "verbose") {
 		out.WriteString("\n")
 		writeRestoreDetails(&out, output)
 	}

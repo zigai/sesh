@@ -328,7 +328,7 @@ func ParseWakeOnRestore(value string) (WakePolicy, error) {
 	return WakePolicy{}, errWakeOnRestoreInvalid
 }
 
-func (p WakePolicy) Resumes(awake int) int {
+func (p WakePolicy) ResumeCount(awake int) int {
 	if p.all {
 		return awake
 	}
@@ -501,7 +501,7 @@ func validateMenuItemSet(prefix string, actions map[string]MenuItemConfig, compl
 }
 
 func validateMenuItem(name string, action MenuItemConfig, complete bool) error {
-	if !ValidHarnessName(name) {
+	if !ValidConfigName(name) {
 		return errMenuItemNameInvalid
 	}
 
@@ -517,7 +517,7 @@ func validateMenuItem(name string, action MenuItemConfig, complete bool) error {
 		return errMenuItemPromptPath
 	}
 
-	if action.Key != "" && !validPickerActionKey(action.Key) {
+	if action.Key != "" && !ValidPickerKey(action.Key) {
 		return errMenuItemKey
 	}
 
@@ -526,8 +526,4 @@ func validateMenuItem(name string, action MenuItemConfig, complete bool) error {
 	}
 
 	return ValidateTaskActionTemplate(action.Prompt)
-}
-
-func validPickerActionKey(key string) bool {
-	return ValidPickerKey(key)
 }

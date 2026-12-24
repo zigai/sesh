@@ -116,8 +116,8 @@ func commitCLIMaintenanceFixturesAt(t *testing.T, path string, at time.Time, cou
 		manifest := model.Manifest{
 			Format:   "sesh",
 			Version:  model.Schema,
-			Started:  base + int64(index*2+1),
-			Finished: base + int64(index*2+2),
+			StartedUnixNano:  base + int64(index*2+1),
+			FinishedUnixNano: base + int64(index*2+2),
 			Source: model.Source{
 				TmuxVersion:    "3.6",
 				LibraryVersion: "v0.3.0",

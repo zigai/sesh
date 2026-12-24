@@ -208,7 +208,7 @@ func verifyJournalAndPinRetained(
 ) {
 	t.Helper()
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

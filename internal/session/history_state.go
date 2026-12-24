@@ -760,7 +760,7 @@ func (s *State) RecordSwitch(ident HistoryIdentity) {
 	}
 }
 
-func (s *State) GetLastSwitch(ident HistoryIdentity) int64 {
+func (s *State) LastSwitchUnix(ident HistoryIdentity) int64 {
 	if ident.Name == "" {
 		return 0
 	}
@@ -815,7 +815,7 @@ func (s *State) RecordRemoteSwitch(ident HistoryIdentity) {
 	s.RecordSwitch(ident)
 }
 
-func (s *State) GetLastRemoteSwitch(ident HistoryIdentity) int64 {
+func (s *State) LastRemoteSwitchUnix(ident HistoryIdentity) int64 {
 	if ident.Name == "" {
 		return 0
 	}
@@ -869,7 +869,7 @@ func (s *State) RecordAgentViewAt(ident HistoryIdentity, paneID string, viewedAt
 	}
 }
 
-func (s *State) GetLastAgentView(ident HistoryIdentity, paneID string) int64 {
+func (s *State) LastAgentViewUnixNano(ident HistoryIdentity, paneID string) int64 {
 	if ident.Name == "" || paneID == "" {
 		return 0
 	}

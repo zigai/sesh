@@ -145,7 +145,7 @@ func (local *Local) Server() *gotmux.Server {
 	return local.server
 }
 
-func (repository *Repository) Ensure(ctx context.Context) (*store.Repository, error) {
+func (repository *Repository) Open(ctx context.Context) (*store.Repository, error) {
 	repo, _, err := repository.open(ctx, true)
 
 	return repo, err

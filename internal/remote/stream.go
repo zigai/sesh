@@ -5,7 +5,7 @@ package remote
 import (
 	"bytes"
 	"context"
-	cryptorand "crypto/rand"
+	"crypto/rand"
 	"errors"
 	"io"
 	"math/big"
@@ -166,7 +166,7 @@ func runStreamAttempt(
 	opts StreamOptions,
 	pending *sync.WaitGroup,
 ) (error, bool) {
-	attemptContext, cancelAttempt := context.WithCancel(ctx)
+	attemptCtx, cancelAttempt := context.WithCancel(ctx)
 	defer cancelAttempt()
 
 	bootstrap, err := EncodeStreamBootstrap(opts.Bootstrap)
@@ -175,7 +175,7 @@ func runStreamAttempt(
 	}
 
 	command, cmdErr := NewSSHCommand(
-		attemptContext,
+		attemptCtx,
 		opts.Remote,
 		opts.Connection,
 		SSHCommandOptions{
@@ -220,11 +220,11 @@ func runStreamAttempt(
 		helloOnce.Do(func() { close(helloAccepted) })
 	}
 
-	helloExpired := watchHelloDeadline(attemptContext, helloAccepted, cancelAttempt,
+	helloExpired := watchHelloDeadline(attemptCtx, helloAccepted, cancelAttempt,
 		positiveDuration(opts.HelloTimeout, defaultConnect))
 
 	streamErr, acceptedSnapshot := consumeFrames(
-		attemptContext,
+		attemptCtx,
 		NewFrameReader(stdout),
 		stdout,
 		opts.Yield,
@@ -369,7 +369,7 @@ func readFrameWithTimeout(
 func retryDelay(backoff time.Duration) (time.Duration, error) {
 	bound := big.NewInt(max(int64(backoff/streamJitterDivisor), 1))
 
-	value, err := cryptorand.Int(cryptorand.Reader, bound)
+	value, err := rand.Int(rand.Reader, bound)
 	if err != nil {
 		return 0, oops.In("remote").With("operation", "retry_jitter").Wrap(err)
 	}

@@ -189,7 +189,7 @@ func newLivePositionModel(
 }
 
 func observePositionPanes(ctx context.Context, server *gotmux.Server) ([]PaneLocation, error) {
-	panes, err := agents.ObservePanes(ctx, server)
+	panes, err := agents.ReadPanes(ctx, server)
 	if err != nil {
 		return nil, fmt.Errorf("observe picker pane positions: %w", err)
 	}

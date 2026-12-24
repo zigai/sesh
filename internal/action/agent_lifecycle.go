@@ -15,7 +15,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: true,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, _ Values) (StopAgent, error) {
@@ -47,7 +47,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: true,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, values Values) (CloseAgent, error) {
@@ -73,7 +73,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, values Values) (RenameWindow, error) {

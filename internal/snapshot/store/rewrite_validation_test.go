@@ -134,7 +134,7 @@ func TestRewriteCatalogRejectsContradictoryHistory(t *testing.T) {
 			source := commitMultiSessionFixture(t, r)
 			other := commitMultiSessionFixture(t, r)
 
-			catalog, err := r.Inspect(t.Context())
+			catalog, err := r.ReadCatalog(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -249,7 +249,7 @@ func TestRewriteSequenceExhaustionHasNoEffects(t *testing.T) {
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestRewriteCatalogSchemaRequiresJournalField(t *testing.T) {
 
 	writeCatalogCorruption(t, path, changed)
 
-	if _, err := r.Inspect(t.Context()); !errors.Is(err, ErrCorrupt) {
+	if _, err := r.ReadCatalog(t.Context()); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("inferred missing native field: %v", err)
 	}
 }
@@ -382,7 +382,7 @@ func TestRewriteDoesNotOvertakeRegisteredSave(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +417,7 @@ func TestLateOlderSaveDoesNotUndoCurrentRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func checkRewriteCapacity(t *testing.T, empty bool) {
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

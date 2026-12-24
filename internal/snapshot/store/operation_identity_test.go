@@ -50,7 +50,7 @@ func TestRegisterOperationExactRetry(t *testing.T) {
 		t.Fatalf("idempotent retry produced different operation (-first +second):\n%s", diff)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestRegisterOperationProgressedActionsPreserved(t *testing.T) {
 
 	assertProgressedOperation(t, retried, opID, runtimeLaunch, runtimeConfig)
 
-	catalog, err := reopened.Inspect(t.Context())
+	catalog, err := reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestRegisterOperationCompletedRetryAfterSourcePruned(t *testing.T) {
 		t.Fatalf("delete source failed: %v", err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestRegisterOperationConcurrentSameID(t *testing.T) {
 		}
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestRegisterOperationCancellation(t *testing.T) {
 		t.Fatalf("expected preserved op.ID %s, got %s", opID, op.ID)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1005,7 +1005,7 @@ func TestRegisterOperationCancellationAfterReconcileBoundaryPreservesUncertainty
 		t.Fatalf("expected preserved op.ID %s, got: %s", opID, retried.ID)
 	}
 
-	ctxReconcile, cancelReconcile := context.WithCancel(t.Context())
+	reconcileCtx, cancelReconcile := context.WithCancel(t.Context())
 	r.fault = func(phase string) error {
 		if phase == faultOperationReconcileSync {
 			cancelReconcile()
@@ -1015,7 +1015,7 @@ func TestRegisterOperationCancellationAfterReconcileBoundaryPreservesUncertainty
 		return nil
 	}
 
-	_, err = r.ReconcileOperation(ctxReconcile, opID)
+	_, err = r.ReconcileOperation(reconcileCtx, opID)
 	assertRepositoryDiagnostic(t, err, "reconcile_operation", "publication_uncertain", ErrUncertain)
 
 	if !errors.Is(err, context.Canceled) {

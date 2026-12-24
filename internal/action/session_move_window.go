@@ -17,7 +17,7 @@ var SessionMoveWindow = define(Descriptor{
 	NeedsClient: false,
 	Interactive: false,
 	Destructive: false,
-	Remote:      RemoteNever,
+	Remote:      RemoteAccessNever,
 	InPicker:    false,
 	check:       nil,
 }, func(subject Subject, values Values) (MoveWindow, error) {

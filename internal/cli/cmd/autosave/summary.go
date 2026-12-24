@@ -29,7 +29,7 @@ var skippedHeadlines = map[string]string{
 	automation.ReasonObservationOnly:   "Not restoring: no finished save to restore from.",
 }
 
-func summary(env Env, outcome outcome) string {
+func summary(env commandState, outcome outcome) string {
 	var out strings.Builder
 
 	out.WriteString(headline(env, outcome))
@@ -44,7 +44,7 @@ func summary(env Env, outcome outcome) string {
 	return out.String()
 }
 
-func headline(env Env, outcome outcome) string {
+func headline(env commandState, outcome outcome) string {
 	if outcome.restore != nil {
 		return restoredHeadline(outcome.generation, outcome.status, *outcome.restore)
 	}
@@ -128,7 +128,7 @@ func skippedSessionReason(reason string) string {
 	return reason
 }
 
-func statusSummary(env Env, outcome outcome) string {
+func statusSummary(env commandState, outcome outcome) string {
 	var out strings.Builder
 
 	fmt.Fprintf(&out, "%-17s%s\n", "Autosave:", scheduleState(env, outcome))
@@ -145,7 +145,7 @@ func statusSummary(env Env, outcome outcome) string {
 	return out.String()
 }
 
-func scheduleState(env Env, outcome outcome) string {
+func scheduleState(env commandState, outcome outcome) string {
 	every := "on, every " + shortDuration(env.interval)
 
 	switch {

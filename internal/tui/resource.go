@@ -173,10 +173,10 @@ func unsupportedResourceRows(targets []providers.ResourceTarget) providers.Rows 
 	rows := make(providers.Rows)
 	for _, target := range targets {
 		fields := make(map[string]layout.Cell)
-		for _, field := range display.FieldsByProvider(display.ProviderResource) {
+		for _, field := range display.FieldsByProvider(display.FieldProviderResource) {
 			fields[field] = layout.Cell{
 				Text:     "",
-				State:    layout.Unsupported,
+				State:    layout.StateUnsupported,
 				Role:     "",
 				Variants: nil,
 			}

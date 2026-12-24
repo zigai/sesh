@@ -207,7 +207,7 @@ func TestPinAndDeleteAreSerialized(t *testing.T) {
 		t.Fatal("unexpected concurrent outcomes", pinErr, deleteErr)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

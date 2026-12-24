@@ -34,21 +34,21 @@ type FocusTarget struct {
 	SessionName string
 }
 
-func (c CurrentContext) Valid() bool {
-	return c.PaneID != "" && c.WindowID != "" && c.SessionID != ""
+func (currentCtx CurrentContext) Valid() bool {
+	return currentCtx.PaneID != "" && currentCtx.WindowID != "" && currentCtx.SessionID != ""
 }
 
-func (c CurrentContext) HistoryKey() string {
-	if c.ClientName != "" {
-		return c.ClientName
+func (currentCtx CurrentContext) HistoryKey() string {
+	if currentCtx.ClientName != "" {
+		return currentCtx.ClientName
 	}
 
-	if c.ClientTTY != "" {
-		return c.ClientTTY
+	if currentCtx.ClientTTY != "" {
+		return currentCtx.ClientTTY
 	}
 
-	if c.SessionID != "" {
-		return c.SessionID
+	if currentCtx.SessionID != "" {
+		return currentCtx.SessionID
 	}
 
 	return "global"

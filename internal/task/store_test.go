@@ -191,7 +191,7 @@ func projectRecord(id string) task.Record {
 	record.ID, record.Kind, record.State, record.Project, record.Number =
 		id, task.KindProject, task.StateActive, "/code/shop", 3
 	record.Harness, record.Directory, record.Branch, record.Base = "pi", "/worktrees/shop/main-3", "wt/main/3", "main"
-	record.CreatedAt = 1700000000
+	record.CreatedAtUnix = 1700000000
 
 	return record
 }

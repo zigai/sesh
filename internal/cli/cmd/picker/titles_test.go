@@ -339,11 +339,11 @@ func TestTitleCacheRefreshesPathlessAndDatabaseBackedTitles(t *testing.T) {
 
 	agyKey := ttlTitleKey(aht.Session{Harness: aht.HarnessAgy, SessionID: "agy-conv-1"})
 
-	cache.mu.Lock()
+	cache.cacheMu.Lock()
 	entry := cache.ttlCache[agyKey]
 	entry.fetchedAt = time.Now().Add(-dynamicTitleTTL - time.Second)
 	cache.ttlCache[agyKey] = entry
-	cache.mu.Unlock()
+	cache.cacheMu.Unlock()
 
 	if !cache.refresh(t.Context(), observed) {
 		t.Fatal("refresh() = false, want true after database title rename")

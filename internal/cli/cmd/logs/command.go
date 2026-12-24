@@ -259,11 +259,11 @@ func newLogsClearCommand() *cobra.Command {
 }
 
 func validateExclusiveFlags(cmd *cobra.Command) error {
-	if getBoolFlag(cmd, "all") && cmd.Flags().Changed("lines") {
+	if boolFlag(cmd, "all") && cmd.Flags().Changed("lines") {
 		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errAllAndLinesExclusive)
 	}
 
-	if getBoolFlag(cmd, "watch") && cmd.Flags().Changed("until") {
+	if boolFlag(cmd, "watch") && cmd.Flags().Changed("until") {
 		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errWatchAndUntilExclusive)
 	}
 
@@ -279,11 +279,11 @@ func validateGrepFlags(cmd *cobra.Command) error {
 		return nil
 	}
 
-	if getBoolFlag(cmd, "ignore-case") {
+	if boolFlag(cmd, "ignore-case") {
 		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errIgnoreCaseRequiresGrep)
 	}
 
-	if getBoolFlag(cmd, "invert-match") {
+	if boolFlag(cmd, "invert-match") {
 		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errInvertMatchRequiresGrep)
 	}
 
@@ -291,12 +291,12 @@ func validateGrepFlags(cmd *cobra.Command) error {
 }
 
 func validateDisplayFlags(cmd *cobra.Command) error {
-	if getBoolFlag(cmd, "relative") && getBoolFlag(cmd, "utc") {
+	if boolFlag(cmd, "relative") && boolFlag(cmd, "utc") {
 		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errRelativeAndUTCExclusive)
 	}
 
-	rawJSON := getBoolFlag(cmd, "json")
-	if getBoolFlag(cmd, "pretty") && !rawJSON {
+	rawJSON := boolFlag(cmd, "json")
+	if boolFlag(cmd, "pretty") && !rawJSON {
 		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errPrettyRequiresJSON)
 	}
 
@@ -304,7 +304,7 @@ func validateDisplayFlags(cmd *cobra.Command) error {
 		return nil
 	}
 
-	if getBoolFlag(cmd, "verbose") || getBoolFlag(cmd, "relative") || getBoolFlag(cmd, "no-wrap") {
+	if boolFlag(cmd, "verbose") || boolFlag(cmd, "relative") || boolFlag(cmd, "no-wrap") {
 		return clibase.NewSafeExitError(clibase.ExitCodeUsage, errJSONIncompatibleDisplay)
 	}
 
@@ -317,14 +317,14 @@ func parseLogsOptions(cmd *cobra.Command) (logview.Options, error) {
 	}
 
 	opts := logview.Options{
-		Raw:               getBoolFlag(cmd, "json"),
-		Pretty:            getBoolFlag(cmd, "pretty"),
-		Watch:             getBoolFlag(cmd, "watch"),
+		Raw:               boolFlag(cmd, "json"),
+		Pretty:            boolFlag(cmd, "pretty"),
+		Watch:             boolFlag(cmd, "watch"),
 		Color:             clibase.ColorOutput(cmd),
-		Verbose:           getBoolFlag(cmd, "verbose"),
-		Relative:          getBoolFlag(cmd, "relative"),
-		UTC:               getBoolFlag(cmd, "utc"),
-		NoWrap:            getBoolFlag(cmd, "no-wrap"),
+		Verbose:           boolFlag(cmd, "verbose"),
+		Relative:          boolFlag(cmd, "relative"),
+		UTC:               boolFlag(cmd, "utc"),
+		NoWrap:            boolFlag(cmd, "no-wrap"),
 		Width:             clibase.CommandOutputWidth(cmd),
 		Lines:             defaultLogLines,
 		All:               false,
@@ -338,7 +338,7 @@ func parseLogsOptions(cmd *cobra.Command) (logview.Options, error) {
 		Until:             time.Time{},
 		HasUntil:          false,
 		Grep:              nil,
-		InvertGrep:        getBoolFlag(cmd, "invert-match"),
+		InvertGrep:        boolFlag(cmd, "invert-match"),
 		BackupCount:       0,
 		HasBackupCount:    false,
 	}
@@ -360,7 +360,7 @@ func parseLogsOptions(cmd *cobra.Command) (logview.Options, error) {
 
 func parseLogsLinesOptions(cmd *cobra.Command, opts *logview.Options) error {
 	switch {
-	case getBoolFlag(cmd, "all"):
+	case boolFlag(cmd, "all"):
 		opts.All = true
 		opts.Lines = 0
 	case cmd.Flags().Changed("lines"):
@@ -405,7 +405,7 @@ func parseLogsFilterOptions(cmd *cobra.Command, opts *logview.Options) error {
 }
 
 func parseLogsLevelOption(cmd *cobra.Command, opts *logview.Options) error {
-	rawLevel := getStringFlag(cmd, "level")
+	rawLevel := stringFlag(cmd, "level")
 	if rawLevel == "" {
 		return nil
 	}
@@ -508,7 +508,7 @@ func parseFieldFilter(raw string) (logging.FieldFilter, error) {
 }
 
 func parseLogsGrepOption(cmd *cobra.Command, opts *logview.Options) error {
-	rawGrep := getStringFlag(cmd, "grep")
+	rawGrep := stringFlag(cmd, "grep")
 	if rawGrep == "" {
 		return nil
 	}
@@ -518,7 +518,7 @@ func parseLogsGrepOption(cmd *cobra.Command, opts *logview.Options) error {
 	}
 
 	pattern := rawGrep
-	if getBoolFlag(cmd, "ignore-case") {
+	if boolFlag(cmd, "ignore-case") {
 		pattern = "(?i)(?:" + rawGrep + ")"
 	}
 
@@ -548,7 +548,7 @@ func parseLogsTimeOptions(cmd *cobra.Command, opts *logview.Options) error {
 		loc = time.UTC
 	}
 
-	rawSince := getStringFlag(cmd, "since")
+	rawSince := stringFlag(cmd, "since")
 	if rawSince != "" {
 		since, err := parseTimeFilter(rawSince, now, loc)
 		if err != nil {
@@ -559,7 +559,7 @@ func parseLogsTimeOptions(cmd *cobra.Command, opts *logview.Options) error {
 		opts.HasSince = true
 	}
 
-	rawUntil := getStringFlag(cmd, "until")
+	rawUntil := stringFlag(cmd, "until")
 	if rawUntil != "" {
 		until, err := parseTimeFilter(rawUntil, now, loc)
 		if err != nil {
@@ -682,7 +682,7 @@ func runLogsClear(cmd *cobra.Command, _ []string) error {
 }
 
 func confirmLogsClear(cmd *cobra.Command) (bool, error) {
-	if getBoolFlag(cmd, "yes") {
+	if boolFlag(cmd, "yes") {
 		return true, nil
 	}
 
@@ -720,7 +720,7 @@ func confirmLogsClear(cmd *cobra.Command) (bool, error) {
 	return false, nil
 }
 
-func getBoolFlag(cmd *cobra.Command, name string) bool {
+func boolFlag(cmd *cobra.Command, name string) bool {
 	if cmd == nil || cmd.Flags().Lookup(name) == nil {
 		return false
 	}
@@ -730,7 +730,7 @@ func getBoolFlag(cmd *cobra.Command, name string) bool {
 	return err == nil && val
 }
 
-func getStringFlag(cmd *cobra.Command, name string) string {
+func stringFlag(cmd *cobra.Command, name string) string {
 	if cmd == nil || cmd.Flags().Lookup(name) == nil {
 		return ""
 	}

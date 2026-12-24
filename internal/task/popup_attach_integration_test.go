@@ -137,7 +137,7 @@ func TestParkedPopupLifecycleAndHiding(t *testing.T) {
 		}
 	}
 
-	observedPanes, err := agents.ObservePanes(ctx, server)
+	observedPanes, err := agents.ReadPanes(ctx, server)
 	if err != nil {
 		t.Fatalf("agents.ObservePanes: %v", err)
 	}

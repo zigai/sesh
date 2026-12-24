@@ -159,7 +159,7 @@ failed = "#aa0000"
 			t.Errorf("Failed = %q, want #aa0000", colors.Failed)
 		}
 
-		palette := cfg.ResolvedPalette()
+		palette := cfg.ResolvedStatusStyles()
 		if !strings.Contains(palette["failed"], "#aa0000") {
 			t.Errorf("palette[failed] = %q, want containing #aa0000", palette["failed"])
 		}

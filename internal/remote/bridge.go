@@ -39,14 +39,14 @@ const (
 )
 
 const (
-	TypeAuthRequest     MessageType = "auth_req"
-	TypeAuthResponse    MessageType = "auth_resp"
-	TypeCatalogRequest  MessageType = "catalog_req"
-	TypeCatalogResponse MessageType = "catalog_resp"
-	TypeSwitchRequest   MessageType = "switch_req"
-	TypeSwitchResponse  MessageType = "switch_resp"
-	TypeOpenRequest     MessageType = "open_req"
-	TypeOpenResponse    MessageType = "open_resp"
+	MessageTypeAuthRequest     MessageType = "auth_req"
+	MessageTypeAuthResponse    MessageType = "auth_resp"
+	MessageTypeCatalogRequest  MessageType = "catalog_req"
+	MessageTypeCatalogResponse MessageType = "catalog_resp"
+	MessageTypeSwitchRequest   MessageType = "switch_req"
+	MessageTypeSwitchResponse  MessageType = "switch_resp"
+	MessageTypeOpenRequest     MessageType = "open_req"
+	MessageTypeOpenResponse    MessageType = "open_resp"
 )
 
 var (
@@ -195,7 +195,7 @@ func ReadMessage(reader *bufio.Reader) (Message, error) {
 	return message, nil
 }
 
-func NewBridgeServer(ctx context.Context, cfg BridgeServerConfig) (*BridgeServer, error) {
+func StartBridgeServer(ctx context.Context, cfg BridgeServerConfig) (*BridgeServer, error) {
 	if cfg.SocketPath == "" || cfg.Token == "" || cfg.ExpiresAt.IsZero() {
 		return nil, oops.In("remote").
 			With("operation", "new_bridge_server").
@@ -505,9 +505,9 @@ func (server *BridgeServer) acceptAuth(connection net.Conn, message Message, rea
 		return false
 	}
 
-	if message.Type != TypeAuthRequest || !server.authenticated(message.Token) {
+	if message.Type != MessageTypeAuthRequest || !server.authenticated(message.Token) {
 		_ = server.reply(connection, nil, Message{
-			Type: TypeAuthResponse, Token: "", OK: false, Error: "unauthorized",
+			Type: MessageTypeAuthResponse, Token: "", OK: false, Error: "unauthorized",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -517,7 +517,7 @@ func (server *BridgeServer) acceptAuth(connection net.Conn, message Message, rea
 	}
 
 	err := server.reply(connection, nil, Message{
-		Type: TypeAuthResponse, Token: "", OK: true, Error: "",
+		Type: MessageTypeAuthResponse, Token: "", OK: true, Error: "",
 		OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 		OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -538,17 +538,17 @@ func (server *BridgeServer) serveRequests(connection net.Conn, reader *bufio.Rea
 		}
 
 		switch message.Type {
-		case TypeCatalogRequest:
+		case MessageTypeCatalogRequest:
 			server.handleCatalogRequest(connection)
-		case TypeSwitchRequest:
+		case MessageTypeSwitchRequest:
 			server.handleSwitchRequest(connection, message)
-		case TypeOpenRequest:
+		case MessageTypeOpenRequest:
 			server.handleOpenRequest(connection, message)
-		case TypeAuthRequest,
-			TypeAuthResponse,
-			TypeCatalogResponse,
-			TypeSwitchResponse,
-			TypeOpenResponse:
+		case MessageTypeAuthRequest,
+			MessageTypeAuthResponse,
+			MessageTypeCatalogResponse,
+			MessageTypeSwitchResponse,
+			MessageTypeOpenResponse:
 			server.logger.Warn().
 				Str("operation", "bridge_request").
 				Str("status", "rejected").
@@ -593,7 +593,7 @@ func (server *BridgeServer) handleCatalogRequest(connection net.Conn) {
 	sessions, err := server.listSessions()
 	if err != nil {
 		_ = server.fail(connection, err, Message{
-			Type: TypeCatalogResponse, Token: "", OK: false, Error: "catalog_failed",
+			Type: MessageTypeCatalogResponse, Token: "", OK: false, Error: "catalog_failed",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -605,7 +605,7 @@ func (server *BridgeServer) handleCatalogRequest(connection net.Conn) {
 	generation := server.generation.Add(1)
 
 	_ = server.reply(connection, nil, Message{
-		Type: TypeCatalogResponse, Token: "", OK: true, Error: "",
+		Type: MessageTypeCatalogResponse, Token: "", OK: true, Error: "",
 		OriginID: server.originID, OriginLabel: server.originLabel, CatalogGeneration: generation,
 		Sessions: sessions, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
@@ -616,7 +616,7 @@ func (server *BridgeServer) handleCatalogRequest(connection net.Conn) {
 func (server *BridgeServer) handleSwitchRequest(connection net.Conn, message Message) {
 	if message.TargetID == "" {
 		_ = server.reply(connection, nil, Message{
-			Type: TypeSwitchResponse, Token: "", OK: false, Error: "empty_target",
+			Type: MessageTypeSwitchResponse, Token: "", OK: false, Error: "empty_target",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -627,7 +627,7 @@ func (server *BridgeServer) handleSwitchRequest(connection net.Conn, message Mes
 
 	if message.CatalogGeneration == 0 || message.CatalogGeneration != server.generation.Load() {
 		_ = server.reply(connection, nil, Message{
-			Type: TypeSwitchResponse, Token: "", OK: false, Error: "catalog_failed",
+			Type: MessageTypeSwitchResponse, Token: "", OK: false, Error: "catalog_failed",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -639,7 +639,7 @@ func (server *BridgeServer) handleSwitchRequest(connection net.Conn, message Mes
 	sessions, err := server.listSessions()
 	if err != nil {
 		_ = server.fail(connection, err, Message{
-			Type: TypeSwitchResponse, Token: "", OK: false, Error: "catalog_failed",
+			Type: MessageTypeSwitchResponse, Token: "", OK: false, Error: "catalog_failed",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -657,7 +657,7 @@ func (server *BridgeServer) handleSwitchRequest(connection net.Conn, message Mes
 			!session.TmuxServerStartedAt.Equal(message.TargetServerStartedAt) ||
 			!session.SessionCreatedAt.Equal(message.TargetCreatedAt) {
 			_ = server.reply(connection, nil, Message{
-				Type:                  TypeSwitchResponse,
+				Type:                  MessageTypeSwitchResponse,
 				Token:                 "",
 				OK:                    false,
 				Error:                 "target_changed",
@@ -682,7 +682,7 @@ func (server *BridgeServer) handleSwitchRequest(connection net.Conn, message Mes
 		server.switchOnce.Do(func() { close(server.switchNotify) })
 
 		_ = server.reply(connection, nil, Message{
-			Type: TypeSwitchResponse, Token: "", OK: true, Error: "",
+			Type: MessageTypeSwitchResponse, Token: "", OK: true, Error: "",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -692,7 +692,7 @@ func (server *BridgeServer) handleSwitchRequest(connection net.Conn, message Mes
 	}
 
 	_ = server.reply(connection, nil, Message{
-		Type: TypeSwitchResponse, Token: "", OK: false, Error: "unknown_target",
+		Type: MessageTypeSwitchResponse, Token: "", OK: false, Error: "unknown_target",
 		OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 		OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -707,7 +707,7 @@ func (server *BridgeServer) handleOpenRequest(connection net.Conn, message Messa
 	}
 	if err := ValidateOpenTarget(target); err != nil {
 		_ = server.reply(connection, err, Message{
-			Type: TypeOpenResponse, Token: "", OK: false, Error: "invalid_request",
+			Type: MessageTypeOpenResponse, Token: "", OK: false, Error: "invalid_request",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -718,7 +718,7 @@ func (server *BridgeServer) handleOpenRequest(connection net.Conn, message Messa
 
 	if server.openTarget == nil {
 		_ = server.reply(connection, nil, Message{
-			Type: TypeOpenResponse, Token: "", OK: false, Error: "open_unsupported",
+			Type: MessageTypeOpenResponse, Token: "", OK: false, Error: "open_unsupported",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -729,7 +729,7 @@ func (server *BridgeServer) handleOpenRequest(connection net.Conn, message Messa
 
 	if err := server.openTarget(target); err != nil {
 		_ = server.fail(connection, err, Message{
-			Type: TypeOpenResponse, Token: "", OK: false, Error: "open_rejected",
+			Type: MessageTypeOpenResponse, Token: "", OK: false, Error: "open_rejected",
 			OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 			TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 			OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -739,7 +739,7 @@ func (server *BridgeServer) handleOpenRequest(connection net.Conn, message Messa
 	}
 
 	_ = server.reply(connection, nil, Message{
-		Type: TypeOpenResponse, Token: "", OK: true, Error: "",
+		Type: MessageTypeOpenResponse, Token: "", OK: true, Error: "",
 		OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 		OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -786,13 +786,13 @@ func (server *BridgeServer) deliver(connection net.Conn, message Message) error 
 
 func bridgeOperation(messageType MessageType) string {
 	switch messageType {
-	case TypeAuthRequest, TypeAuthResponse:
+	case MessageTypeAuthRequest, MessageTypeAuthResponse:
 		return "bridge_auth"
-	case TypeCatalogRequest, TypeCatalogResponse:
+	case MessageTypeCatalogRequest, MessageTypeCatalogResponse:
 		return "bridge_catalog"
-	case TypeSwitchRequest, TypeSwitchResponse:
+	case MessageTypeSwitchRequest, MessageTypeSwitchResponse:
 		return "bridge_switch"
-	case TypeOpenRequest, TypeOpenResponse:
+	case MessageTypeOpenRequest, MessageTypeOpenResponse:
 		return "bridge_open"
 	default:
 		return "bridge_request"
@@ -816,14 +816,14 @@ func bridgeReadFailureReason(err error) string {
 
 func validateMessage(message Message) error {
 	switch message.Type {
-	case TypeAuthRequest,
-		TypeAuthResponse,
-		TypeCatalogRequest,
-		TypeCatalogResponse,
-		TypeSwitchRequest,
-		TypeSwitchResponse,
-		TypeOpenRequest,
-		TypeOpenResponse:
+	case MessageTypeAuthRequest,
+		MessageTypeAuthResponse,
+		MessageTypeCatalogRequest,
+		MessageTypeCatalogResponse,
+		MessageTypeSwitchRequest,
+		MessageTypeSwitchResponse,
+		MessageTypeOpenRequest,
+		MessageTypeOpenResponse:
 	default:
 		return ErrBridgeInvalidFrame
 	}
@@ -832,7 +832,7 @@ func validateMessage(message Message) error {
 		return err
 	}
 
-	if message.Type == TypeOpenRequest {
+	if message.Type == MessageTypeOpenRequest {
 		if err := ValidateOpenTarget(OpenTarget{
 			Target: message.OpenTarget,
 			Line:   message.OpenLine,

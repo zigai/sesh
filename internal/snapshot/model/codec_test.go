@@ -17,8 +17,8 @@ func fixture() Manifest {
 	m := Manifest{
 		Format:   "sesh",
 		Version:  Schema,
-		Started:  1,
-		Finished: 2,
+		StartedUnixNano:  1,
+		FinishedUnixNano: 2,
 		Source:   Source{TmuxVersion: "3.6", LibraryVersion: "v0.3.0", Consistency: "observed"},
 		Sessions: []Session{
 			{ID: "s0", Name: Bytes("work"), Directory: Bytes("/tmp"), Group: "g0"},

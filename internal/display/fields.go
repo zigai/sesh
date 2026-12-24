@@ -6,14 +6,14 @@ import (
 )
 
 const (
-	ProviderSession     FieldProvider = "session"
-	ProviderAgent       FieldProvider = "agent"
-	ProviderClock       FieldProvider = "clock"
-	ProviderGit         FieldProvider = "git"
-	ProviderAHT         FieldProvider = "aht"
-	ProviderResource    FieldProvider = "resource"
-	ProviderGH          FieldProvider = "gh"
-	ProviderCustom      FieldProvider = "custom"
+	FieldProviderSession     FieldProvider = "session"
+	FieldProviderAgent       FieldProvider = "agent"
+	FieldProviderClock       FieldProvider = "clock"
+	FieldProviderGit         FieldProvider = "git"
+	FieldProviderAHT         FieldProvider = "aht"
+	FieldProviderResource    FieldProvider = "resource"
+	FieldProviderGH          FieldProvider = "gh"
+	FieldProviderCustom      FieldProvider = "custom"
 	CustomFieldPrefix                 = "custom."
 	markerCellWidth                   = 2
 	compactAgeCellWidth               = 3
@@ -36,7 +36,7 @@ type FieldMetadata struct {
 func FieldInfo(field string) (FieldMetadata, bool) {
 	if _, ok := CustomFieldName(field); ok {
 		return FieldMetadata{
-			Provider: ProviderCustom, WidthBound: 0, TruncateLeft: false,
+			Provider: FieldProviderCustom, WidthBound: 0, TruncateLeft: false,
 			Flexible: false, SessionRows: true, AgentRows: true, Compact: "",
 		}, true
 	}
@@ -90,7 +90,7 @@ func buildFieldRegistry() map[string]FieldMetadata {
 	}
 	for _, field := range sessionFields {
 		registry[field] = FieldMetadata{
-			Provider: ProviderSession, WidthBound: 0, TruncateLeft: false,
+			Provider: FieldProviderSession, WidthBound: 0, TruncateLeft: false,
 			Flexible: false, SessionRows: true, AgentRows: true, Compact: "",
 		}
 	}
@@ -161,17 +161,17 @@ func buildFieldRegistry() map[string]FieldMetadata {
 	}
 	for _, field := range agentFields {
 		registry[field] = FieldMetadata{
-			Provider: ProviderAgent, WidthBound: 0, TruncateLeft: false,
+			Provider: FieldProviderAgent, WidthBound: 0, TruncateLeft: false,
 			Flexible: false, SessionRows: false, AgentRows: true, Compact: "",
 		}
 	}
 
-	setFieldProvider(registry, ProviderClock, []string{
+	setFieldProvider(registry, FieldProviderClock, []string{
 		FieldActivityAge, FieldAgentAge, FieldAgentDuration, FieldAgentClock,
 		FieldStatusAge, FieldStatusDuration, FieldStatusClock,
 	})
 
-	setFieldProvider(registry, ProviderGit, []string{
+	setFieldProvider(registry, FieldProviderGit, []string{
 		FieldAgentGitBranch, FieldAgentGitGlyph, FieldAgentGitChanges,
 		FieldAgentGitInfo, FieldAgentGitLabel, FieldAgentGitAdded,
 		FieldAgentGitDeleted, FieldAgentGitAhead, FieldAgentGitBehind,
@@ -179,14 +179,14 @@ func buildFieldRegistry() map[string]FieldMetadata {
 		FieldAgentGitConflicts, FieldAgentGitDirty,
 	})
 
-	setFieldProvider(registry, ProviderAHT, []string{
+	setFieldProvider(registry, FieldProviderAHT, []string{
 		FieldAgentModel, FieldAgentWaitingReason, FieldAgentFailureReason, FieldAgentLastTool,
 		FieldAgentTask, FieldAgentContextPct, FieldAgentTokens, FieldAgentCost,
 		FieldAgentTodoDone, FieldAgentTodoTotal, FieldAgentSubagents,
 		FieldSubagentCount, FieldAgentPromptAge,
 	})
 
-	setFieldProvider(registry, ProviderResource, []string{
+	setFieldProvider(registry, FieldProviderResource, []string{
 		FieldPaneCPU, FieldPaneMem, FieldWindowCPU,
 		FieldWindowMem, FieldSessionCPU, FieldSessionMem,
 	})
@@ -197,7 +197,7 @@ func buildFieldRegistry() map[string]FieldMetadata {
 		registry[field] = info
 	}
 
-	setFieldProvider(registry, ProviderGH, []string{FieldAgentPR, FieldAgentCI})
+	setFieldProvider(registry, FieldProviderGH, []string{FieldAgentPR, FieldAgentCI})
 
 	for field, bound := range map[string]int{
 		FieldCurrentMarker: markerCellWidth, FieldAttachedMarker: markerCellWidth, FieldAgentGitGlyph: 1,

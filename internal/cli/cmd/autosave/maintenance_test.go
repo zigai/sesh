@@ -41,7 +41,7 @@ func TestAutosaveMaintenanceRetiresAndReclaimsGenerations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +118,8 @@ func commitMaintenanceObservation(t *testing.T, repo *store.Repository, finished
 	manifest := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  finished.UnixNano() - 1,
-		Finished: finished.UnixNano(),
+		StartedUnixNano:  finished.UnixNano() - 1,
+		FinishedUnixNano: finished.UnixNano(),
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",

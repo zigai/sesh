@@ -66,7 +66,7 @@ func restoreOperationExists(
 		return false, nil
 	}
 
-	catalog, err := repository.Inspect(ctx)
+	catalog, err := repository.ReadCatalog(ctx)
 	if err != nil {
 		return false, fmt.Errorf("inspect operations: %w", err)
 	}

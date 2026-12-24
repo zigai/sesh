@@ -45,13 +45,13 @@ func TestResourceProviderSamplesWithoutBlockingRender(t *testing.T) {
 				{PaneID: "%1", PanePID: pid, Status: session.AgentStatusRunning},
 			},
 		},
-	}, status: session.StatusComplete})
+	}, status: session.CatalogStatusComplete})
 
 	if got := model.providerRunner.Cell(
 		providers.Resource,
 		"%1",
 		display.FieldPaneCPU,
-	).State; got != layout.Pending {
+	).State; got != layout.StatePending {
 		t.Fatalf("initial cpu state = %v", got)
 	}
 
@@ -71,7 +71,7 @@ func TestResourceProviderSamplesWithoutBlockingRender(t *testing.T) {
 		providers.Resource,
 		"%1",
 		display.FieldPaneMem,
-	); got.State != layout.Present ||
+	); got.State != layout.StatePresent ||
 		got.Text == "" {
 		t.Fatalf("memory cell = %+v", got)
 	}
@@ -80,7 +80,7 @@ func TestResourceProviderSamplesWithoutBlockingRender(t *testing.T) {
 		providers.Resource,
 		"%1",
 		display.FieldPaneCPU,
-	).State; got != layout.Pending {
+	).State; got != layout.StatePending {
 		t.Fatalf("first cpu sample state = %v", got)
 	}
 

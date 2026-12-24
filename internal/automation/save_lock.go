@@ -91,7 +91,7 @@ func AcquireSaveLock(ctx context.Context, path string, mode SaveLockMode) (*Save
 	return lock, true, nil
 }
 
-func TryAcquireSaveLock(ctx context.Context, path string) (*SaveLock, error) {
+func AcquireSaveLockNonBlocking(ctx context.Context, path string) (*SaveLock, error) {
 	lock, acquired, err := AcquireSaveLock(ctx, path, SaveLockNonBlocking)
 	if err != nil {
 		return nil, err

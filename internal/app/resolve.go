@@ -73,7 +73,7 @@ func (local *Local) resolvePane(ctx context.Context, paneID string) (session.Ses
 		return session.Session{}, action.Wrap(action.CodeUnavailable, ErrServerRequired)
 	}
 
-	panes, err := agents.ObservePanes(ctx, local.server)
+	panes, err := agents.ReadPanes(ctx, local.server)
 	if err != nil {
 		return session.Session{}, oops.In("app").With("operation", "list_panes").Wrap(err)
 	}
@@ -86,7 +86,7 @@ func (local *Local) resolvePane(ctx context.Context, paneID string) (session.Ses
 		return session.Session{}, action.Wrap(action.CodeNotFound, agents.ErrPaneNotLive)
 	}
 
-	return local.findLive(ctx, panes[index].SessionID)
+	return local.requireLive(ctx, panes[index].SessionID)
 }
 
 func (local *Local) resolveSession(

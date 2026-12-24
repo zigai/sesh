@@ -150,7 +150,7 @@ func (local *Local) finishMergedTask(
 	}
 
 	if err == nil {
-		err = local.finishTaskWork(ctx, record, work.FinishedByPR)
+		err = local.finishTaskWork(ctx, record, work.FinishReasonByPR)
 		if err != nil {
 			err = errors.Join(errWorkNotFinished, err)
 		}

@@ -45,7 +45,7 @@ func (m *Model) activeRowFormatUsesAny(fields ...string) bool {
 	case displayModeAgents:
 		return m.sessionFormats.agentsAgent.UsesAny(fields...)
 	case displayModeInbox:
-		return m.sessionFormats.inbox && m.sessionFormats.inboxAgent.UsesAny(fields...)
+		return m.sessionFormats.inboxMode && m.sessionFormats.inboxAgent.UsesAny(fields...)
 	case displayModeSesh:
 		return m.sessionFormats.seshSession.UsesAny(fields...)
 	default:
@@ -189,9 +189,9 @@ func (m *Model) gitProviderRows(entries map[string]agentGitCacheEntry) providers
 			for _, field := range definition.Fields {
 				value := values.ResolveSessionFormatField(field)
 
-				state := layout.Absent
+				state := layout.StateAbsent
 				if value != "" {
-					state = layout.Present
+					state = layout.StatePresent
 				}
 
 				fields[field] = layout.Cell{Text: value, Role: "", Variants: nil, State: state}

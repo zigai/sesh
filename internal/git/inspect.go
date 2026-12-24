@@ -112,9 +112,9 @@ func (l Location) HeadBranch() (string, bool, bool) {
 	return "", false, false
 }
 
-// HasRemote reports whether l.CommonDir/config defines at least one remote.
+// LookupRemote reports whether l.CommonDir/config defines at least one remote.
 // It returns ok=false if config includes are present and no local remote block was seen.
-func (l Location) HasRemote() (bool, bool) {
+func (l Location) LookupRemote() (bool, bool) {
 	data, err := readSmallFile(filepath.Join(l.CommonDir, "config"), maxGitConfigBytes)
 	if err != nil {
 		return false, false

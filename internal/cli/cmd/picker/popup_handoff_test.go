@@ -61,7 +61,7 @@ func TestPopupPickerDefersAgentViewsInMemory(t *testing.T) {
 	}
 
 	saved, err := session.NewHistoryStore(history).Load()
-	if err != nil || saved.GetLastAgentView(alpha, "%1") == 0 {
+	if err != nil || saved.LastAgentViewUnixNano(alpha, "%1") == 0 {
 		t.Fatalf("inline agent view write saved %+v, %v; want the alpha view", saved, err)
 	}
 

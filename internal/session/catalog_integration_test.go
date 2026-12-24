@@ -60,7 +60,7 @@ func TestCatalogLiveObservationWithDisposableGotmux(t *testing.T) {
 		t.Fatalf("ListCatalog() error = %v", err)
 	}
 
-	if result.Status != session.StatusComplete {
+	if result.Status != session.CatalogStatusComplete {
 		t.Fatalf("result.Status = %v, want complete", result.Status)
 	}
 
@@ -84,7 +84,7 @@ func TestCatalogLiveObservationCanceledContext(t *testing.T) {
 		t.Fatal("expected error on canceled context, got nil")
 	}
 
-	if result.Status != session.StatusFailed {
+	if result.Status != session.CatalogStatusFailed {
 		t.Fatalf("result.Status = %v, want failed", result.Status)
 	}
 }
@@ -105,7 +105,7 @@ func TestCatalogKeepsLiveRowsWhenInvokingPaneDisappears(t *testing.T) {
 		ctx,
 		session.CatalogOptions{Server: server, CurrentPane: "%999999"},
 	)
-	if err == nil || result.Status != session.StatusPartial || len(result.Sessions) < 2 ||
+	if err == nil || result.Status != session.CatalogStatusPartial || len(result.Sessions) < 2 ||
 		result.LiveErr == nil {
 		t.Fatalf(
 			"stale pane catalog = status %s, rows %d, live error %v, error %v",
@@ -145,7 +145,7 @@ func TestCatalogUsesInvokingSessionHintWithoutPaneLookup(t *testing.T) {
 	result, err := session.ListCatalog(ctx, session.CatalogOptions{
 		Server: server, CurrentPane: "%999999", CurrentSessionID: string(first.ID()),
 	})
-	if err != nil || result.Status != session.StatusComplete {
+	if err != nil || result.Status != session.CatalogStatusComplete {
 		t.Fatalf("session hint catalog = status %s, error %v", result.Status, err)
 	}
 
@@ -338,7 +338,7 @@ func TestConcurrentUpdatesUnderLock(t *testing.T) {
 	for w := range workerCount {
 		for i := range iterations {
 			sessName := "sess-" + strconv.Itoa(w) + "-" + strconv.Itoa(i)
-			if final.GetLastSwitch(session.HistoryIdentity{Name: sessName}) == 0 {
+			if final.LastSwitchUnix(session.HistoryIdentity{Name: sessName}) == 0 {
 				t.Fatalf("missing record for %s", sessName)
 			}
 		}
@@ -548,7 +548,7 @@ func TestMultiProcessConcurrentUpdatesUnderLock(t *testing.T) {
 	for p := range processCount {
 		for i := range historyProcessIterations {
 			name := fmt.Sprintf("proc-%d-%d", p, i)
-			if final.GetLastSwitch(session.HistoryIdentity{Name: name}) == 0 {
+			if final.LastSwitchUnix(session.HistoryIdentity{Name: name}) == 0 {
 				t.Fatalf("missing worker update: %s", name)
 			}
 		}
@@ -583,7 +583,7 @@ func TestCatalogSharedPaneDoesNotGuessCurrentSession(t *testing.T) {
 		session.CatalogOptions{Server: server, CurrentPane: string(panes[0].ID)},
 	)
 	if !errors.Is(err, session.ErrCurrentSessionAmbiguous) ||
-		result.Status != session.StatusPartial ||
+		result.Status != session.CatalogStatusPartial ||
 		len(result.Sessions) < 2 {
 		t.Fatalf("shared pane uncertainty hidden: %+v, %v", result, err)
 	}

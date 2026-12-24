@@ -260,7 +260,7 @@ func TestCustomFieldFailureKeepsPreviousValue(t *testing.T) {
 	}
 
 	values := sessionFormatValues{model: model, row: model.displaySessions[0]}
-	if _, state := values.resolveCustomCell("custom.flaky"); state != layout.Pending {
+	if _, state := values.resolveCustomCell("custom.flaky"); state != layout.StatePending {
 		t.Fatalf("state after failure = %v, want pending", state)
 	}
 }

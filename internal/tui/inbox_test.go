@@ -298,16 +298,16 @@ func TestTimedSnoozeEndsAtItsTime(t *testing.T) {
 	model := newInboxTestModel(t, nil, []session.AgentSession{agent})
 	snooze := inbox.Snooze{
 		Key:       conversationKey(agent),
-		Until:     time.Now().Add(time.Hour).Unix(),
-		SnoozedAt: time.Now().UnixNano(),
+		UntilUnix:     time.Now().Add(time.Hour).Unix(),
+		SnoozedAtUnix: time.Now().UnixNano(),
 	}
 
-	model.inbox.Put(snooze)
+	model.inbox.PutSnooze(snooze)
 	refreshInbox(model)
 	assertInboxRows(t, model, map[string][]string{config.InboxSnoozed: {"fresh"}})
 
-	snooze.Until = time.Now().Add(-time.Minute).Unix()
-	model.inbox.Put(snooze)
+	snooze.UntilUnix = time.Now().Add(-time.Minute).Unix()
+	model.inbox.PutSnooze(snooze)
 	refreshInbox(model)
 	assertInboxRows(t, model, map[string][]string{config.InboxReady: {"fresh"}})
 }
@@ -1146,7 +1146,7 @@ func TestInboxListsARecordedConversationOnlyAfterItsAgentCloses(t *testing.T) {
 func TestInboxLeavesOutFinishedAndTaskConversations(t *testing.T) {
 	model := newInboxTestModel(t, nil, nil)
 	finished := closedTestItem("w1", "conversation-finished", time.Now())
-	finished.FinishedAtUnix, finished.FinishedBy = time.Now().Unix(), work.FinishedByPR
+	finished.FinishedAtUnix, finished.FinishedBy = time.Now().Unix(), work.FinishReasonByPR
 	ofTask := closedTestItem("w3", "conversation-task", time.Now())
 	ofTask.Task = "t1"
 	model.work = []work.Item{
@@ -1233,8 +1233,8 @@ func TestUnlinkOffersTheLinkedPullRequestsWhenThereAreSeveral(t *testing.T) {
 
 	linked := closedTestItem("w1", "conversation-one", time.Now())
 	linked.PRs = []work.PRLink{
-		{Number: 4, State: task.PRMerged, URL: "", Issues: []int{}, Source: work.LinkBranch},
-		{Number: 9, State: task.PROpen, URL: "", Issues: []int{}, Source: work.LinkUser},
+		{Number: 4, State: task.PRMerged, URL: "", Issues: []int{}, Source: work.LinkSourceBranch},
+		{Number: 9, State: task.PROpen, URL: "", Issues: []int{}, Source: work.LinkSourceUser},
 	}
 	model.work = []work.Item{linked}
 	refreshInbox(model)
@@ -1330,7 +1330,7 @@ func TestMarkingARemoteClosedConversationUnseenGoesToItsMachine(t *testing.T) {
 
 func finishedTestItem(id string, turnAt time.Time) work.Item {
 	item := closedTestItem(id, "conversation-"+id, turnAt)
-	item.FinishedAtUnix, item.FinishedBy = turnAt.Unix(), work.FinishedByUser
+	item.FinishedAtUnix, item.FinishedBy = turnAt.Unix(), work.FinishReasonByUser
 
 	return item
 }
@@ -1458,7 +1458,7 @@ func TestATaskRowShowsOnlyItsLedgerPullRequestAndRefusesLinking(t *testing.T) {
 			State:         task.PROpen,
 			URL:           "",
 			Issues:        []int{3},
-			Source:        work.LinkUser,
+			Source:        work.LinkSourceUser,
 			CreatedAtUnix: 0,
 			EndedAtUnix:   0,
 		},
@@ -1640,7 +1640,7 @@ func TestNewTaskOnATaskRowClosesThePickerForItsProject(t *testing.T) {
 	_, cmd := model.invokeAction(action.InboxTask.ID, action.Values{})()
 
 	result := model.Result()
-	if result.Action != OpenTaskProject || result.Project != "/work/api" || cmd == nil {
+	if result.Action != ExitActionOpenTaskProject || result.Project != "/work/api" || cmd == nil {
 		t.Fatalf(
 			"Result() = %+v, cmd = %v, want a task project at /work/api and the picker closing",
 			result,
@@ -1663,7 +1663,7 @@ func TestNewTaskIsUnavailableOnAConversationOutsideAProject(t *testing.T) {
 
 	_, cmd := model.invokeAction(action.InboxTask.ID, action.Values{})()
 
-	if result := model.Result(); result.Action != NoAction || cmd != nil {
+	if result := model.Result(); result.Action != ExitActionNone || cmd != nil {
 		t.Fatalf(
 			"Result() = %+v, cmd = %v, want no follow-up and the picker open",
 			result,

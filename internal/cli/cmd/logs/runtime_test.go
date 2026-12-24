@@ -93,7 +93,7 @@ func TestLogsRuntimeEmitsBeforeCancellation(t *testing.T) {
 	defer cancel()
 
 	emitted := false
-	writer := logReviewWriter(func(p []byte) (int, error) {
+	writer := logWriterFunc(func(p []byte) (int, error) {
 		if ctx.Err() != nil || string(p) != record {
 			t.Errorf("record not emitted while running: %q, %v", p, ctx.Err())
 		}

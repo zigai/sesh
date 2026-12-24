@@ -23,7 +23,7 @@ var (
 				ParamPath,
 				"Initial working directory",
 			).withShort("d").
-				suggest(SuggestSessionDirectory).
+				suggest(SuggestionSessionDirectory).
 				createWith("create-dir"),
 			newParam(
 				"create-dir",
@@ -34,7 +34,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, bindCreateSession, func(out CreatedSession) string {
@@ -54,7 +54,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, values Values) (RenameSession, error) {
@@ -74,7 +74,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: true,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       refuseAttached,
 	}, func(subject Subject, values Values) (KillSession, error) {
@@ -97,7 +97,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: true,
-		Remote:      RemoteOffByDefault,
+		Remote:      RemoteAccessOffByDefault,
 		InPicker:    false,
 		check:       refuseAgentPaneOrAttached,
 	}, func(subject Subject, values Values) (DeleteSession, error) {
@@ -124,7 +124,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, _ Values) (SwitchSession, error) {

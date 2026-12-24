@@ -182,7 +182,7 @@ func (f pendingRestoreFixture) generations(t *testing.T) int {
 		}
 	}()
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

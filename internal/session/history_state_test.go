@@ -62,7 +62,7 @@ func TestUpdateStatePreservesChangesFromEarlierWriter(t *testing.T) {
 		t.Fatalf("recording display mode: %v", err)
 	}
 
-	if updated.GetLastAgentView(identity, "%1") == 0 {
+	if updated.LastAgentViewUnixNano(identity, "%1") == 0 {
 		t.Fatal("later update erased the earlier agent view")
 	}
 
@@ -113,7 +113,7 @@ func TestUpdateStateSerializesConcurrentWriters(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	if updated.GetLastSwitch(HistoryIdentity{Name: historyTestSessionName}) == 0 {
+	if updated.LastSwitchUnix(HistoryIdentity{Name: historyTestSessionName}) == 0 {
 		t.Fatal("missing switch history for dev")
 	}
 
@@ -160,7 +160,7 @@ func TestUpdateStatePreservesGeneratedSwitchHistory(t *testing.T) {
 		}
 
 		for name, wantSwitch := range switches {
-			if gotSwitch := updated.GetLastSwitch(
+			if gotSwitch := updated.LastSwitchUnix(
 				HistoryIdentity{Name: name},
 			); gotSwitch != wantSwitch {
 				rt.Fatalf("GetLastSwitch(%q) = %d, want %d", name, gotSwitch, wantSwitch)
@@ -192,12 +192,12 @@ func TestStateSwitchHistory(t *testing.T) {
 	ident := HistoryIdentity{Name: "session1"}
 	st.RecordSwitch(ident)
 
-	lastSwitch := st.GetLastSwitch(ident)
+	lastSwitch := st.LastSwitchUnix(ident)
 	if lastSwitch < before {
 		t.Error("Switch timestamp should be >= current time")
 	}
 
-	if st.GetLastSwitch(HistoryIdentity{Name: "nonexistent"}) != 0 {
+	if st.LastSwitchUnix(HistoryIdentity{Name: "nonexistent"}) != 0 {
 		t.Error("Non-existent session should return 0")
 	}
 }
@@ -209,11 +209,11 @@ func TestStateRemoteSwitchHistoryUsesStructuredIdentity(t *testing.T) {
 
 	st.RecordRemoteSwitch(first)
 
-	if st.GetLastRemoteSwitch(first) == 0 {
+	if st.LastRemoteSwitchUnix(first) == 0 {
 		t.Fatal("recorded remote switch was not found")
 	}
 
-	if st.GetLastRemoteSwitch(second) != 0 {
+	if st.LastRemoteSwitchUnix(second) != 0 {
 		t.Fatal("distinct structured remote identity collided")
 	}
 }
@@ -225,11 +225,11 @@ func TestStateAgentViewHistoryUsesSessionAndPaneIdentity(t *testing.T) {
 
 	st.RecordAgentView(local, "%7")
 
-	if st.GetLastAgentView(local, "%7") == 0 {
+	if st.LastAgentViewUnixNano(local, "%7") == 0 {
 		t.Fatal("recorded agent view was not found")
 	}
 
-	if st.GetLastAgentView(local, "%8") != 0 || st.GetLastAgentView(remote, "%7") != 0 {
+	if st.LastAgentViewUnixNano(local, "%8") != 0 || st.LastAgentViewUnixNano(remote, "%7") != 0 {
 		t.Fatal("distinct agent view identity collided")
 	}
 }
@@ -242,7 +242,7 @@ func TestStateAgentViewAcknowledgesObservedTimestamp(t *testing.T) {
 	st.RecordAgentViewAt(ident, "%7", time.Unix(0, 456))
 	st.RecordAgentViewAt(ident, "%7", time.Unix(0, 123))
 
-	if got := st.GetLastAgentView(ident, "%7"); got != 456 {
+	if got := st.LastAgentViewUnixNano(ident, "%7"); got != 456 {
 		t.Fatalf("GetLastAgentView() = %d, want 456", got)
 	}
 
@@ -286,7 +286,7 @@ func TestAgentViewAcknowledgmentPreservesNewerPersistedTimestamp(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	if got := loaded.GetLastAgentView(ident, "%7"); got != 456 {
+	if got := loaded.LastAgentViewUnixNano(ident, "%7"); got != 456 {
 		t.Fatalf("persisted agent view timestamp = %d, want 456", got)
 	}
 }
@@ -306,11 +306,11 @@ func TestStateRenameSession(t *testing.T) {
 	newIdent := HistoryIdentity{Name: "new"}
 	st.RenameSession(oldIdent, newIdent)
 
-	if st.GetLastSwitch(oldIdent) != 0 || st.GetLastSwitch(newIdent) != 123 {
+	if st.LastSwitchUnix(oldIdent) != 0 || st.LastSwitchUnix(newIdent) != 123 {
 		t.Error("switch history should move to the new session name")
 	}
 
-	if got := st.GetLastAgentView(HistoryIdentity{Name: "new"}, "%7"); got != 456 {
+	if got := st.LastAgentViewUnixNano(HistoryIdentity{Name: "new"}, "%7"); got != 456 {
 		t.Fatalf("agent view history after rename = %d, want 456", got)
 	}
 }
@@ -332,19 +332,19 @@ func TestStateDeleteSession(t *testing.T) {
 	}
 	st.DeleteSession(HistoryIdentity{Name: historyTestSessionName})
 
-	if st.GetLastSwitch(HistoryIdentity{Name: historyTestSessionName}) != 0 {
+	if st.LastSwitchUnix(HistoryIdentity{Name: historyTestSessionName}) != 0 {
 		t.Fatal("dev switch history was not removed")
 	}
 
-	if st.GetLastSwitch(HistoryIdentity{Name: "keep"}) != 456 {
+	if st.LastSwitchUnix(HistoryIdentity{Name: "keep"}) != 456 {
 		t.Fatalf("unrelated state changed: %#v", st)
 	}
 
-	if got := st.GetLastAgentView(HistoryIdentity{Name: historyTestSessionName}, "%7"); got != 0 {
+	if got := st.LastAgentViewUnixNano(HistoryIdentity{Name: historyTestSessionName}, "%7"); got != 0 {
 		t.Fatalf("deleted agent view history = %d, want 0", got)
 	}
 
-	if got := st.GetLastAgentView(HistoryIdentity{Name: "keep"}, "%8"); got != 999 {
+	if got := st.LastAgentViewUnixNano(HistoryIdentity{Name: "keep"}, "%8"); got != 999 {
 		t.Fatalf("unrelated agent view history = %d, want 999", got)
 	}
 }
@@ -383,7 +383,7 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Fatalf("Load failed: %v", err)
 	}
 
-	if loadedState.GetLastSwitch(HistoryIdentity{Name: "session1"}) != 1234567890 {
+	if loadedState.LastSwitchUnix(HistoryIdentity{Name: "session1"}) != 1234567890 {
 		t.Error("Switch history should match after load")
 	}
 
@@ -396,11 +396,11 @@ func TestSaveAndLoad(t *testing.T) {
 		ConnectionID: "work",
 		Name:         historyTestSessionName,
 	}
-	if loadedState.GetLastRemoteSwitch(remoteIdentity) != 1234567891 {
+	if loadedState.LastRemoteSwitchUnix(remoteIdentity) != 1234567891 {
 		t.Error("Remote switch history should match after load")
 	}
 
-	if got := loadedState.GetLastAgentView(
+	if got := loadedState.LastAgentViewUnixNano(
 		HistoryIdentity{Name: "session1"},
 		"%7",
 	); got != 1234567892 {
@@ -654,39 +654,39 @@ func TestCrossSocketSameNameIsolation(t *testing.T) {
 
 	st.RecordSwitch(first)
 
-	if st.GetLastSwitch(first) == 0 {
+	if st.LastSwitchUnix(first) == 0 {
 		t.Fatal("recorded switch for first socket not found")
 	}
 
-	if st.GetLastSwitch(second) != 0 {
+	if st.LastSwitchUnix(second) != 0 {
 		t.Fatal("switch on first socket bled into second socket")
 	}
 
 	localDefault := HistoryIdentity{Name: "shared"}
-	if st.GetLastSwitch(localDefault) != 0 {
+	if st.LastSwitchUnix(localDefault) != 0 {
 		t.Fatal("GetLastSwitch matched socket-bound session without socket identity")
 	}
 
 	st.DeleteSession(localDefault)
 
-	if st.GetLastSwitch(first) == 0 {
+	if st.LastSwitchUnix(first) == 0 {
 		t.Fatal("DeleteSession(localDefault) cross-deleted socket-bound session")
 	}
 
 	st.RenameSession(localDefault, HistoryIdentity{Name: "renamed"})
 
-	if st.GetLastSwitch(first) == 0 {
+	if st.LastSwitchUnix(first) == 0 {
 		t.Fatal("RenameSession(localDefault) cross-renamed socket-bound session")
 	}
 
 	st.RenameSession(first, HistoryIdentity{Socket: "/tmp/tmux-1000/one", Name: "renamed"})
 
-	if st.GetLastSwitch(first) != 0 {
+	if st.LastSwitchUnix(first) != 0 {
 		t.Fatal("old socket identity still present after rename")
 	}
 
 	renamed := HistoryIdentity{Socket: "/tmp/tmux-1000/one", Name: "renamed"}
-	if st.GetLastSwitch(renamed) == 0 {
+	if st.LastSwitchUnix(renamed) == 0 {
 		t.Fatal("renamed socket identity not found")
 	}
 }

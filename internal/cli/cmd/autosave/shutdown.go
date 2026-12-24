@@ -20,7 +20,7 @@ func previousShutdownUnsaved(lastSavedUnix int64, finalSaveUnix int64, bootUnix 
 	return lastSavedUnix > 0 && lastSavedUnix < bootUnix && finalSaveUnix < lastSavedUnix
 }
 
-func (e Env) reportUnsavedShutdownSinceBoot(ctx context.Context) {
+func (e commandState) reportUnsavedShutdownSinceBoot(ctx context.Context) {
 	if e.workspace.History == "" || e.lastSavedUnix <= 0 {
 		return
 	}

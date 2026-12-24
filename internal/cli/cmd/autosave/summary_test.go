@@ -10,8 +10,8 @@ import (
 	"github.com/zigai/sesh/internal/snapshot/restore"
 )
 
-func summaryEnv() Env {
-	return Env{
+func summaryEnv() commandState {
+	return commandState{
 		workspace:    app.Workspace{},
 		interval:     3 * time.Minute,
 		historyKnown: true,

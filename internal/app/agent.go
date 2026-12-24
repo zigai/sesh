@@ -24,7 +24,7 @@ type agentNavigation func(
 ) (agents.PaneLocation, error)
 
 func (local *Local) registerAgentHandlers() {
-	local.handleNavigation(action.AgentNext, (*agents.Navigator).NextIdle)
+	local.handleNavigation(action.AgentNext, (*agents.Navigator).NextAttention)
 	local.handleNavigation(action.AgentLatest, (*agents.Navigator).LatestIdle)
 	local.handleNavigation(action.AgentWaiting, (*agents.Navigator).Waiting)
 	local.handleNavigation(action.AgentFailed, (*agents.Navigator).Failed)
@@ -353,10 +353,10 @@ func localIdentity(socket string, name string) session.HistoryIdentity {
 
 func navigationScope(input action.NavigateAgents) agents.NavigationScope {
 	if input.Local {
-		return agents.NavigationCurrentSession
+		return agents.NavigationScopeCurrentSession
 	}
 
-	return agents.NavigationGlobal
+	return agents.NavigationScopeGlobal
 }
 
 func focusedPane(target agents.PaneLocation) action.FocusedPane {

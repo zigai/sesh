@@ -230,7 +230,7 @@ func TestSubmitCreateDirCreatesSessionWithEditedDirectory(t *testing.T) {
 	trace := runActionTrace(t, model, cmd)
 
 	if trace.entered == nil || trace.entered.err != nil || !trace.entered.quit ||
-		trace.entered.exit.Action != SwitchSession ||
+		trace.entered.exit.Action != ExitActionSwitchSession ||
 		trace.entered.exit.Target.Name != "new-session" {
 		t.Fatalf("create entry = %+v, want a quit that switches to new-session", trace.entered)
 	}

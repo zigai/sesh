@@ -488,8 +488,8 @@ func commitSavedDeleteFixture(
 	manifest := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1,
-		Finished: 2,
+		StartedUnixNano:  1,
+		FinishedUnixNano: 2,
 		Source: model.Source{
 			TmuxVersion:    "3.7c",
 			LibraryVersion: "v0.3.0",

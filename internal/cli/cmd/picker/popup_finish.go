@@ -59,7 +59,7 @@ func finishPopupPicker(
 	handoff := popupHandoff{request: request, project: ""}
 
 	var deferredErr error
-	if completed && result.Action == tui.AttachRemote {
+	if completed && result.Action == tui.ExitActionAttachRemote {
 		// The remote session runs in the popup's terminal.
 		deferredErr = runPickerDeferred(
 			ctx,
@@ -74,7 +74,7 @@ func finishPopupPicker(
 	// Closing the popup signals this process, which outlives it to finish the work.
 	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM)
 
-	switching := result.Action == tui.SwitchSession
+	switching := result.Action == tui.ExitActionSwitchSession
 	if completed && switching && !validPopupTarget(result.Target) {
 		closeErr := closePopupByName(ctx, services.server, request.client)
 
@@ -139,7 +139,7 @@ func finishPopupNonSwitch(
 	closeErr := closePopupByName(ctx, services.server, request.client)
 
 	// The remote attach already ran in the popup's terminal before it closed.
-	if result.Action != tui.AttachRemote {
+	if result.Action != tui.ExitActionAttachRemote {
 		deferredErr = runPickerDeferred(
 			ctx,
 			cmd.InOrStdin(),
@@ -150,13 +150,13 @@ func finishPopupNonSwitch(
 		)
 	}
 
-	if result.Action == tui.OpenTaskProject {
+	if result.Action == tui.ExitActionOpenTaskProject {
 		handoff.project = result.Project
 	}
 
 	// Replay a floating-terminal key immediately after the popup closes so it does not wait on
 	// history fsyncs or background worker shutdown.
-	if result.Action == tui.ReplayKey {
+	if result.Action == tui.ExitActionReplayKey {
 		deferredErr = errors.Join(
 			deferredErr,
 			replayPickerKey(ctx, services.server, result.Key, request.client),

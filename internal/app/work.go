@@ -69,7 +69,7 @@ func (local *Local) resumeAgent(
 		return resumed, oops.In("app").With("operation", "resume_agent").Wrap(err)
 	}
 
-	row, err := local.findLive(ctx, string(place.Session))
+	row, err := local.requireLive(ctx, string(place.Session))
 	if err != nil {
 		return resumed, err
 	}
@@ -98,7 +98,7 @@ func (local *Local) finishWork(
 	}, local.updateWork(
 		ctx,
 		func(state *work.State) error {
-			return state.Finish(input.Item, work.FinishedByUser, time.Now())
+			return state.Finish(input.Item, work.FinishReasonByUser, time.Now())
 		},
 	)
 }
@@ -175,7 +175,7 @@ func (local *Local) linkWork(
 		return changed, err
 	}
 
-	pr, err := work.ViewPR(ctx, item.Directory, input.PR)
+	pr, err := work.FetchPR(ctx, item.Directory, input.PR)
 	if err != nil {
 		return changed, action.Wrap(
 			action.CodeUnavailable,

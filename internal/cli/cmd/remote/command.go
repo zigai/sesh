@@ -765,7 +765,7 @@ func runRemoteLookup(cmd *cobra.Command, args []string) (resultErr error) {
 		)
 	}
 
-	catalog, dir, err := loadRemoteCatalog()
+	catalog, dir, err := openRemoteCatalog()
 	if dir != nil {
 		defer func() { resultErr = errors.Join(resultErr, cliError("close_remote_catalog", dir.Close())) }()
 	}
@@ -807,10 +807,10 @@ func runRemoteLookup(cmd *cobra.Command, args []string) (resultErr error) {
 		return clibase.WriteJSONResult(cmd, output)
 	}
 
-	return clibase.WriteOutput(cmd, "%s\n", lookupReport(result))
+	return clibase.WriteOutput(cmd, "%s\n", formatLookupReport(result))
 }
 
-func lookupReport(result remote.ActionResult) string {
+func formatLookupReport(result remote.ActionResult) string {
 	status := string(result.Code)
 	if result.OK {
 		status = "complete"

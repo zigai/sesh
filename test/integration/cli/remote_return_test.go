@@ -196,7 +196,7 @@ func assertRemoteBridgeAuthentication(t *testing.T, fixture remoteSSHFixture, pe
 
 	record := remoteReturnCapability(t, fixture)
 	if _, err := remote.NewBridgeClient(record.BridgeSocket, "invalid-token").
-		GetCatalog(t.Context()); !errors.Is(
+		FetchCatalog(t.Context()); !errors.Is(
 		err,
 		remote.ErrBridgeAuthFailed,
 	) {

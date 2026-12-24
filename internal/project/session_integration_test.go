@@ -23,7 +23,7 @@ func TestOpenCreatesATaggedSessionWithAMainWindowInTheRoot(t *testing.T) {
 		t.Fatalf("Open() error = %v", err)
 	}
 
-	if opened.How != project.OpenedCreated || opened.Session.Name != "shop" {
+	if opened.How != project.OpeningCreated || opened.Session.Name != "shop" {
 		t.Fatalf("Open() = %+v, want a created session named shop", opened)
 	}
 
@@ -34,7 +34,7 @@ func TestOpenCreatesATaggedSessionWithAMainWindowInTheRoot(t *testing.T) {
 		t.Fatalf("second Open() error = %v", err)
 	}
 
-	if again.How != project.OpenedExisting || again.Session.ID != opened.Session.ID ||
+	if again.How != project.OpeningExisting || again.Session.ID != opened.Session.ID ||
 		len(sessions(t, server)) != before+1 {
 		t.Fatalf("second Open() = %+v, want the existing session", again)
 	}
@@ -79,7 +79,7 @@ func TestOpenLeavesASessionWithTheProjectNameAloneUnlessAdopting(t *testing.T) {
 		t.Fatalf("adopting Open() error = %v", err)
 	}
 
-	if opened.How != project.OpenedAdopted || opened.Session.ID != existing.ID() ||
+	if opened.How != project.OpeningAdopted || opened.Session.ID != existing.ID() ||
 		windowCount(t, existing) != 2 {
 		t.Fatalf(
 			"adopting Open() = %+v, want the existing session with its window kept and main added",
@@ -189,7 +189,7 @@ func newPlainSession(t *testing.T, server *gotmux.Server, name string, dir strin
 func sessions(t *testing.T, server *gotmux.Server) []project.LiveSession {
 	t.Helper()
 
-	live, err := project.NewSessions(server).LiveSessions(t.Context())
+	live, err := project.NewSessions(server).Live(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

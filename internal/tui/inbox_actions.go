@@ -73,12 +73,12 @@ func conversationKey(agent session.AgentSession) string {
 }
 
 func (m *Model) snoozed(item inboxItem) bool {
-	snooze, ok := m.inbox.Find(conversationKey(item.agent))
+	snooze, ok := m.inbox.FindSnooze(conversationKey(item.agent))
 	if !ok || conversationKey(item.agent) == "" {
 		return false
 	}
 
-	if snooze.Timed() && time.Now().Unix() >= snooze.Until {
+	if snooze.Timed() && time.Now().Unix() >= snooze.UntilUnix {
 		return false
 	}
 
@@ -88,7 +88,7 @@ func (m *Model) snoozed(item inboxItem) bool {
 func snoozeHolds(snooze inbox.Snooze, agent session.AgentSession) bool {
 	switch agent.Status.DisplayStatus() {
 	case session.AgentStatusIdle, session.AgentStatusWaiting, session.AgentStatusFailed:
-		return agent.StatusSince.UnixNano() <= snooze.SnoozedAt
+		return agent.StatusSince.UnixNano() <= snooze.SnoozedAtUnix
 	case session.AgentStatusRunning, session.AgentStatusInterrupted, session.AgentStatusUnknown,
 		session.AgentStatusSleeping, session.AgentStatusMerged, session.AgentStatusClosed:
 		return true
@@ -103,7 +103,7 @@ func (m *Model) markedUnseen(item inboxItem) bool {
 		return false
 	}
 
-	return m.state.GetLastAgentView(item.owner.HistoryIdentity(), item.agent.PaneID) < mark.At
+	return m.state.LastAgentViewUnixNano(item.owner.HistoryIdentity(), item.agent.PaneID) < mark.AtUnixNano
 }
 
 func (m *Model) selectedTaskLive() task.Live {
@@ -188,7 +188,7 @@ func (m *Model) snoozeError(id action.ID, item inboxItem) error {
 		return err
 	}
 
-	_, snoozed := m.inbox.Find(conversationKey(item.agent))
+	_, snoozed := m.inbox.FindSnooze(conversationKey(item.agent))
 
 	switch {
 	case item.kind == inboxClosedRow:
@@ -266,7 +266,7 @@ func (m *Model) runPickerAction(request pendingAction) func() (tea.Model, tea.Cm
 	case action.InboxSnooze.ID:
 		return m.snoozeItem(key, request.values.String("until"))
 	case action.InboxUnsnooze.ID:
-		return m.updateInbox(func(state *inbox.State) error { state.Remove(key); return nil })
+		return m.updateInbox(func(state *inbox.State) error { state.RemoveSnooze(key); return nil })
 	case action.InboxSeen.ID, action.InboxUnseen.ID:
 		if item.kind == inboxClosedRow {
 			return m.runWorkAction(id, item, request.values)
@@ -284,7 +284,7 @@ func (m *Model) runPickerAction(request pendingAction) func() (tea.Model, tea.Cm
 		action.InboxUnlink.ID:
 		return m.runWorkAction(id, item, request.values)
 	case action.InboxTask.ID:
-		m.result = Result{Action: OpenTaskProject, Project: rowProject(item)}
+		m.result = Result{Action: ExitActionOpenTaskProject, Project: rowProject(item)}
 
 		return func() (tea.Model, tea.Cmd) { return m, tea.Quit }
 	}
@@ -300,7 +300,7 @@ func (m *Model) markSeen(id action.ID, item inboxItem, key string) func() (tea.M
 			})
 		}
 
-		return m.updateInbox(func(state *inbox.State) error { state.ClearUnseen(key); return nil })
+		return m.updateInbox(func(state *inbox.State) error { state.RemoveUnseen(key); return nil })
 	}
 
 	return m.updateInbox(
@@ -369,7 +369,7 @@ func (m *Model) snoozeItem(key string, until string) func() (tea.Model, tea.Cmd)
 			untilUnix = ends.Unix()
 		}
 
-		state.Put(inbox.Snooze{Key: key, Until: untilUnix, SnoozedAt: now.UnixNano()})
+		state.PutSnooze(inbox.Snooze{Key: key, UntilUnix: untilUnix, SnoozedAtUnix: now.UnixNano()})
 
 		return nil
 	})
@@ -427,7 +427,7 @@ func (m *Model) inboxLiveness() inboxLiveness {
 
 			var viewedAt int64
 			if item.owner.ID != "" && m.state != nil {
-				viewedAt = m.state.GetLastAgentView(
+				viewedAt = m.state.LastAgentViewUnixNano(
 					item.owner.HistoryIdentity(),
 					item.agent.PaneID,
 				)
@@ -488,7 +488,7 @@ func (l inboxLiveness) staleUnseen(mark inbox.Unseen) bool {
 
 	return !slices.ContainsFunc(
 		conversations,
-		func(conversation liveConversation) bool { return conversation.viewedAt < mark.At },
+		func(conversation liveConversation) bool { return conversation.viewedAt < mark.AtUnixNano },
 	)
 }
 

@@ -271,7 +271,7 @@ func (n *Navigator) toggleLocked(ctx context.Context, scope NavigationScope) (Pa
 		return emptyPaneLocation, err
 	}
 
-	if scope == NavigationCurrentSession && !paneInSessionWindows(target, windows) {
+	if scope == NavigationScopeCurrentSession && !paneInSessionWindows(target, windows) {
 		return emptyPaneLocation, oops.In("agents").
 			Code("not_found").
 			With("operation", "toggle").

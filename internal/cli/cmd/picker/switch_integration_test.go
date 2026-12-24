@@ -57,7 +57,7 @@ func TestPickerAgentSelectionSwitchesClientAndFocusesPane(t *testing.T) {
 	root := t.TempDir()
 	historyPath := historyPath(t, root)
 
-	services, err := newServices(
+	services, err := openServices(
 		ctx,
 		resolvePickerTestWorkspace(t, config.DefaultConfig(), app.Locations{
 			Socket:          server.Endpoint().SocketPath,
@@ -93,7 +93,7 @@ func TestPickerAgentSelectionSwitchesClientAndFocusesPane(t *testing.T) {
 		t.Fatalf("loading history after switch: %v", err)
 	}
 
-	if got := st.GetLastAgentView(target.HistoryIdentity(), string(agentPane)); got == 0 {
+	if got := st.LastAgentViewUnixNano(target.HistoryIdentity(), string(agentPane)); got == 0 {
 		t.Fatal("deferred switch did not record agent view in history")
 	}
 }
@@ -193,7 +193,7 @@ func TestPopupHandoffSwitchesOnlyOpeningClientAfterPopupSelection(t *testing.T) 
 		}),
 	}
 
-	services, err := newServices(
+	services, err := openServices(
 		ctx,
 		runtime.workspace,
 		gotmux.Streams{In: nil, Out: nil, Err: nil},
@@ -224,11 +224,11 @@ func TestPopupHandoffSwitchesOnlyOpeningClientAfterPopupSelection(t *testing.T) 
 		Socket: server.Endpoint().SocketPath,
 		Name:   "mobile-target",
 	}
-	if st.GetLastSwitch(switched) == 0 {
+	if st.LastSwitchUnix(switched) == 0 {
 		t.Fatal("popup handoff did not record the switch in history")
 	}
 
-	if st.GetLastAgentView(originView.Session, originView.PaneID) == 0 {
+	if st.LastAgentViewUnixNano(originView.Session, originView.PaneID) == 0 {
 		t.Fatal("popup handoff did not record the popup's deferred agent view")
 	}
 }

@@ -548,11 +548,11 @@ func pickTask(
 	}
 
 	if pickerOptions.Expanded && picked.at.Kind == action.LocationLocal {
-		counting, stopCounting := context.WithCancel(ctx)
+		countingCtx, stopCounting := context.WithCancel(ctx)
 		defer stopCounting()
 
 		pickerOptions.Changes = func() map[string]git.Diff {
-			return task.Changes(counting, checkoutDirectories(pickerOptions.Locations))
+			return task.Changes(countingCtx, checkoutDirectories(pickerOptions.Locations))
 		}
 	}
 
@@ -609,7 +609,7 @@ func loadTaskChoices(
 		return choices, err
 	}
 
-	choices.options = taskPickerOptions(offered.Project, app.OfferedTask(offered.Offer))
+	choices.options = taskPickerOptions(offered.Project, app.ActionTaskOffer(offered.Offer))
 
 	if offered.Project == "" || remoteFactory == nil || !cfg.Remote.Enabled {
 		return choices, nil
@@ -661,7 +661,7 @@ func taskPickerOptions(project string, offered action.TaskOffered) taskpicker.Op
 	refs := make(map[string]task.Ref, len(offered.Refs))
 	for name, ref := range offered.Refs {
 		refs[name] = task.Ref{
-			TimeUnix: ref.Time,
+			TimeUnix: ref.TimeUnix,
 			Subject:  ref.Subject,
 			Ahead:    ref.Ahead,
 			Behind:   ref.Behind,
@@ -750,7 +750,7 @@ func handOffRemoteTask(ctx context.Context, handoffPath string, picked pickedTas
 func waitRemoteTaskSession(
 	ctx context.Context, picked pickedTask, find func(tui.RemoteConnection) (session.Session, bool),
 ) (session.Session, error) {
-	watching, stop := context.WithCancel(ctx)
+	watchingCtx, stop := context.WithCancel(ctx)
 	defer stop()
 
 	var (
@@ -760,7 +760,7 @@ func waitRemoteTaskSession(
 
 	// A new project session reaches the remote catalog only with the peer's next inventory.
 	err := picked.remote.Remote.WatchCatalog(
-		watching,
+		watchingCtx,
 		func(catalog tui.RemoteCatalog, err error) {
 			if err != nil || listed {
 				return

@@ -26,7 +26,6 @@ const (
 	logLevelAlignmentWidth = 5
 	DefaultLogLines        = 50
 	MaxLogRecordBytes      = 4 << 20
-	maxLogRecordBytes      = MaxLogRecordBytes
 
 	oneSecondMs         = 1000
 	oneMinuteMs         = 60_000
@@ -419,7 +418,7 @@ func splitLogRecords(raw []byte) [][]byte {
 }
 
 func (w *LogStreamWriter) Write(p []byte) (int, error) {
-	if len(p) > maxLogRecordBytes {
+	if len(p) > MaxLogRecordBytes {
 		return 0, oops.In("tui").With("operation", "stream_logs").Wrap(errLogRecordTooLong)
 	}
 

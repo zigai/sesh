@@ -60,7 +60,7 @@ func newAgentIntegrationFixture(t *testing.T) agentIntegrationFixture {
 		t.Fatalf("fixture sessions = %d, err = %v", len(sessions), err)
 	}
 
-	panes, err := agents.ObservePanes(ctx, server)
+	panes, err := agents.ReadPanes(ctx, server)
 	if err != nil || len(panes) == 0 {
 		t.Fatalf("fixture panes: %v", err)
 	}
@@ -104,7 +104,7 @@ func livePane(
 ) agents.PaneLocation {
 	t.Helper()
 
-	panes, err := agents.ObservePanes(ctx, server)
+	panes, err := agents.ReadPanes(ctx, server)
 	if err != nil {
 		t.Fatalf("observing panes: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestCLIAgentNextActivatesAgentWindow(t *testing.T) {
 		Socket: fixture.target.ServerSocket,
 		Name:   fixture.target.SessionName,
 	}
-	if got := st.GetLastAgentView(ident, fixture.target.PaneID); got == 0 {
+	if got := st.LastAgentViewUnixNano(ident, fixture.target.PaneID); got == 0 {
 		t.Fatal("agent next did not record agent view in history")
 	}
 

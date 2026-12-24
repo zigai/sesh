@@ -16,7 +16,7 @@ import (
 )
 
 type currentSnapshotReader interface {
-	Inspect(ctx context.Context) (store.Catalog, error)
+	ReadCatalog(ctx context.Context) (store.Catalog, error)
 	Read(ctx context.Context, generationID string) (model.Manifest, error)
 	ReadCurrent(ctx context.Context) (store.Generation, model.Manifest, error)
 }
@@ -51,7 +51,7 @@ func (s *Service) inspectSnapshot(
 	ctx context.Context,
 	repo currentSnapshotReader,
 ) (Result, Result, error) {
-	catalog, inspectErr := repo.Inspect(ctx)
+	catalog, inspectErr := repo.ReadCatalog(ctx)
 	if inspectErr != nil {
 		if isCanceled(inspectErr) {
 			return Result{}, Result{}, fmt.Errorf("inspect the snapshot catalog: %w", inspectErr)
@@ -111,7 +111,7 @@ func (s *Service) resolveCurrentSnapshot(
 			return s.classifyReadCurrentError(readErr)
 		}
 
-		before, inspectErr := repo.Inspect(ctx)
+		before, inspectErr := repo.ReadCatalog(ctx)
 		if inspectErr != nil {
 			return s.classifyReadCurrentError(inspectErr)
 		}
@@ -125,7 +125,7 @@ func (s *Service) resolveCurrentSnapshot(
 			return s.classifyReadCurrentError(candidateErr)
 		}
 
-		after, inspectErr := repo.Inspect(ctx)
+		after, inspectErr := repo.ReadCatalog(ctx)
 		if inspectErr != nil {
 			return s.classifyReadCurrentError(inspectErr)
 		}
@@ -153,7 +153,7 @@ func (s *Service) classifyUnavailableCurrent(
 	repo currentSnapshotReader,
 	readErr error,
 ) (Result, error) {
-	catalog, inspectErr := repo.Inspect(ctx)
+	catalog, inspectErr := repo.ReadCatalog(ctx)
 	if inspectErr != nil {
 		return s.classifyReadCurrentError(inspectErr)
 	}

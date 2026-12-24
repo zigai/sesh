@@ -145,7 +145,7 @@ func runCoordinator(cmd *cobra.Command, _ []string) (resultErr error) {
 	return nil
 }
 
-func startLoginRestoreWatcher(ctx context.Context, env Env) *loginRestoreWatcher {
+func startLoginRestoreWatcher(ctx context.Context, env commandState) *loginRestoreWatcher {
 	if !env.workspace.Config.Autosave.RestoreLastOnStart {
 		return nil
 	}
@@ -192,7 +192,7 @@ func startLoginRestoreWatcher(ctx context.Context, env Env) *loginRestoreWatcher
 	return watcher
 }
 
-func (w *loginRestoreWatcher) runRestore(ctx context.Context, env Env) {
+func (w *loginRestoreWatcher) runRestore(ctx context.Context, env commandState) {
 	restoreCtx, cancel := context.WithCancel(ctx)
 
 	w.mu.Lock()
@@ -232,7 +232,7 @@ func (w *loginRestoreWatcher) stop() {
 	<-w.done
 }
 
-func runCoordinatorDeferredRestore(ctx context.Context, env Env) {
+func runCoordinatorDeferredRestore(ctx context.Context, env commandState) {
 	if !env.workspace.Config.Autosave.RestoreLastOnStart {
 		return
 	}
@@ -259,7 +259,7 @@ func runCoordinatorDeferredRestore(ctx context.Context, env Env) {
 		return
 	}
 
-	lock, err := automation.TryAcquireSaveLock(ctx, automation.SaveLockPath())
+	lock, err := automation.AcquireSaveLockNonBlocking(ctx, automation.SaveLockPath())
 	if err != nil {
 		if !errors.Is(err, automation.ErrSaveLockBusy) {
 			logDeferredRestoreDegraded(ctx, "acquire_save_lock", err)
@@ -287,7 +287,7 @@ func runCoordinatorDeferredRestore(ctx context.Context, env Env) {
 
 func executeCoordinatorDeferredRestore(
 	ctx context.Context,
-	env Env,
+	env commandState,
 	server *gotmux.Server,
 	repo *store.Repository,
 ) {
@@ -356,7 +356,7 @@ func hasPendingStartupRestore(
 		return false
 	}
 
-	unrestored := engine.FindUnrestored(ctx, server, repo)
+	unrestored := engine.UnrestoredSessions(ctx, server, repo)
 
 	return len(unrestored.Sessions) > 0
 }
@@ -397,7 +397,7 @@ func logDeferredRestoreRefused(ctx context.Context, reason string, state automat
 func coordinatorFinalSave(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 ) (daemon.FinalSaveOutcome, error) {
 	outcome, saveErr, statusErr := runFinalSave(ctx, cmd, env, true)
 	if saveErr == nil && outcome.status == statusSkipped {
@@ -409,7 +409,7 @@ func coordinatorFinalSave(
 	return daemon.FinalSaveOutcome{Recorded: statusErr == nil}, errors.Join(saveErr, statusErr)
 }
 
-func ensureCoordinatorRepositoryReady(ctx context.Context, env Env) error {
+func ensureCoordinatorRepositoryReady(ctx context.Context, env commandState) error {
 	repository, err := env.workspace.OpenExistingRepository(ctx)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

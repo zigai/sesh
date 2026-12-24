@@ -154,7 +154,7 @@ func TestResolveAndLookupInvocation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pending, err := store.Lookup(invocation.ID)
+	pending, err := store.Get(invocation.ID)
 	if err != nil {
 		t.Fatalf("Lookup() error = %v", err)
 	}
@@ -173,7 +173,7 @@ func TestResolveAndLookupInvocation(t *testing.T) {
 		t.Fatalf("Resolve() error = %v", err)
 	}
 
-	resolved, err := store.Lookup(invocation.ID)
+	resolved, err := store.Get(invocation.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestResolveAndLookupInvocation(t *testing.T) {
 		t.Fatalf("conflicting Resolve() error = %v, want %v", err, ErrInvocationResolved)
 	}
 
-	if _, err := store.Lookup(
+	if _, err := store.Get(
 		"00000000000000000000000000000000",
 	); !errors.Is(
 		err,
@@ -219,7 +219,7 @@ func TestLookupInvocationRejectsInvalidIdentity(t *testing.T) {
 	dir, _ := openTestReceiptDir(t)
 	store := NewInvocationStore(dir)
 
-	if _, err := store.Lookup("not-an-identifier"); !errors.Is(err, ErrInvalidFrame) {
+	if _, err := store.Get("not-an-identifier"); !errors.Is(err, ErrInvalidFrame) {
 		t.Fatalf("Lookup() error = %v, want %v", err, ErrInvalidFrame)
 	}
 }
@@ -354,11 +354,11 @@ func assertUnprunedRecords(
 
 	store := NewInvocationStore(dir)
 
-	if _, err := store.Lookup(unresolvedID); err != nil {
+	if _, err := store.Get(unresolvedID); err != nil {
 		t.Fatalf("pruning removed an unresolved record: %v", err)
 	}
 
-	if looked, err := store.Lookup(unknownID); err != nil ||
+	if looked, err := store.Get(unknownID); err != nil ||
 		looked.Outcome != string(action.CodeUncertain) {
 		t.Fatalf("pruning removed an unknown-outcome record: %v, looked=%#v", err, looked)
 	}
@@ -378,7 +378,7 @@ func assertTombstoneAndReplayFence(
 		t.Fatalf("pruned record file still on disk: %v", err)
 	}
 
-	fromFence, err := store.Lookup(retired.ID)
+	fromFence, err := store.Get(retired.ID)
 	if err != nil {
 		t.Fatalf("Lookup(pruned ID) error = %v, want tombstone", err)
 	}
@@ -568,12 +568,12 @@ func TestResolvedInvocationKeepsOutputThatFitsTheReceipt(t *testing.T) {
 		t.Fatalf("Resolve(oversized output) error = %v, want the outcome kept", err)
 	}
 
-	if result, err := store.LookupPeer(small.ID); err != nil || !result.OK ||
+	if result, err := store.GetPeerResult(small.ID); err != nil || !result.OK ||
 		string(result.Output) != string(output) {
 		t.Fatalf("small receipt = %#v, %v; want success with its output", result, err)
 	}
 
-	if result, err := store.LookupPeer(large.ID); err != nil || result.Code != action.CodePartial ||
+	if result, err := store.GetPeerResult(large.ID); err != nil || result.Code != action.CodePartial ||
 		len(result.Output) != 0 {
 		t.Fatalf(
 			"oversized receipt = %#v, %v; want the partial outcome without output",

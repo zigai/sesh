@@ -39,7 +39,7 @@ func TestMoveWindowBindsPaneAndStableDestination(t *testing.T) {
 		t.Fatal("accepted an unknown payload field")
 	}
 
-	if action.SessionMoveWindow.Remote != action.RemoteNever ||
+	if action.SessionMoveWindow.Remote != action.RemoteAccessNever ||
 		action.PolicyFor(nil, action.SessionMoveWindow.Describe()).AllowRemote {
 		t.Fatal("window move must never run remotely")
 	}

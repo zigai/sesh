@@ -88,7 +88,7 @@ func TestInspectStartupState_InterruptedSaveAdmitsNewestGeneration(t *testing.T)
 		}
 	}()
 
-	catalog, err := repository.Inspect(ctx)
+	catalog, err := repository.ReadCatalog(ctx)
 	if err != nil {
 		t.Fatalf("repository.Inspect failed: %v", err)
 	}

@@ -55,9 +55,9 @@ func TestHelperProcess(t *testing.T) {
 		return
 	}
 
-	actualCwd, err := os.Getwd()
+	actualCWD, err := os.Getwd()
 	if err != nil {
-		actualCwd = ""
+		actualCWD = ""
 	}
 
 	emptyVal, emptySet := os.LookupEnv(envEmptyVar)
@@ -73,7 +73,7 @@ func TestHelperProcess(t *testing.T) {
 
 	report := childReport{
 		ArgsBase64:  childArgsBase64,
-		Cwd:         actualCwd,
+		Cwd:         actualCWD,
 		CustomVar:   os.Getenv(envCustomVar),
 		EmptyVarSet: emptySet,
 		EmptyVarVal: emptyVal,

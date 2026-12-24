@@ -39,9 +39,9 @@ func startRemoteMonitorReloads(ctx context.Context, cmd *cobra.Command) (*monito
 		return reloads, nil
 	}
 
-	watchContext, cancel := context.WithCancel(ctx)
+	watchCtx, cancel := context.WithCancel(ctx)
 
-	observed, err := remote.WatchRemoteConfig(watchContext, path, configReloadInterval, load)
+	observed, err := remote.WatchRemoteConfig(watchCtx, path, configReloadInterval, load)
 	if err != nil {
 		cancel()
 
@@ -55,7 +55,7 @@ func startRemoteMonitorReloads(ctx context.Context, cmd *cobra.Command) (*monito
 	reloads.cancel = cancel
 	reloads.done = done
 
-	go bridgeRemoteMonitorReloads(watchContext, observed, configs, done)
+	go bridgeRemoteMonitorReloads(watchCtx, observed, configs, done)
 
 	return reloads, nil
 }

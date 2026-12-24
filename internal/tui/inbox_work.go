@@ -285,7 +285,7 @@ func (m *Model) attachPendingResumeWhenListed() tea.Cmd {
 	}
 
 	m.pendingResume = nil
-	m.result = Result{Action: AttachRemote, Target: m.sessions[index], PaneID: pending.pane}
+	m.result = Result{Action: ExitActionAttachRemote, Target: m.sessions[index], PaneID: pending.pane}
 
 	return tea.Quit
 }
@@ -311,7 +311,7 @@ func recordedActionError(id action.ID, recorded work.Item) error {
 		return errAlreadyPinned
 	case id == action.InboxUnpin.ID && !recorded.Pinned():
 		return errNotPinned
-	case id == action.InboxUnlink.ID && len(recorded.Linked()) == 0:
+	case id == action.InboxUnlink.ID && len(recorded.LinkedPRs()) == 0:
 		return errNothingLinked
 	default:
 		return nil
@@ -360,7 +360,7 @@ func (m *Model) unlinkPR(
 	subject action.Subject,
 	pr string,
 ) func() (tea.Model, tea.Cmd) {
-	linked := item.work.Linked()
+	linked := item.work.LinkedPRs()
 	if pr == "" && len(linked) == 1 {
 		pr = strconv.Itoa(linked[0].Number)
 	}
@@ -443,7 +443,7 @@ func (m *Model) handleWorkSync(msg workSyncMsg) tea.Cmd {
 }
 
 func linkedPRs(recorded work.Item) string {
-	linked := recorded.Linked()
+	linked := recorded.LinkedPRs()
 	texts := make([]string, 0, len(linked))
 
 	for _, pr := range linked {

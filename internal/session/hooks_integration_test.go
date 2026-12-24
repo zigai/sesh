@@ -27,9 +27,9 @@ import (
 
 const hookTestShell = "/bin/sh"
 
-type hookReviewWriter func([]byte) (int, error)
+type hookWriterFunc func([]byte) (int, error)
 
-func (w hookReviewWriter) Write(p []byte) (int, error) { return w(p) }
+func (w hookWriterFunc) Write(p []byte) (int, error) { return w(p) }
 
 func hookSteppedClock(step time.Duration) func() time.Time {
 	var (
@@ -841,7 +841,7 @@ func TestHookIntegrationCancellationBetweenHooks(t *testing.T) {
 
 	var logOutput bytes.Buffer
 
-	logger := zerolog.New(hookReviewWriter(func(p []byte) (int, error) {
+	logger := zerolog.New(hookWriterFunc(func(p []byte) (int, error) {
 		n, err := logOutput.Write(p)
 		if bytes.Contains(p, []byte(`"status":"ok"`)) {
 			cancel()

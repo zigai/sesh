@@ -63,27 +63,27 @@ func Definitions() []Definition {
 	return []Definition{
 		{
 			ID:      Git,
-			Fields:  display.FieldsByProvider(display.ProviderGit),
+			Fields:  display.FieldsByProvider(display.FieldProviderGit),
 			Cadence: Cadence{Kind: CadencePoll, Interval: gitPollInterval},
 		},
 		{
 			ID:      Clock,
-			Fields:  display.FieldsByProvider(display.ProviderClock),
+			Fields:  display.FieldsByProvider(display.FieldProviderClock),
 			Cadence: Cadence{Kind: CadenceClock, Interval: time.Second},
 		},
 		{
 			ID:      Resource,
-			Fields:  display.FieldsByProvider(display.ProviderResource),
+			Fields:  display.FieldsByProvider(display.FieldProviderResource),
 			Cadence: ResourceCadence(),
 		},
 		{
 			ID:      GH,
-			Fields:  display.FieldsByProvider(display.ProviderGH),
+			Fields:  display.FieldsByProvider(display.FieldProviderGH),
 			Cadence: Cadence{Kind: CadencePoll, Interval: time.Minute},
 		},
 		{
 			ID:      AHT,
-			Fields:  display.FieldsByProvider(display.ProviderAHT),
+			Fields:  display.FieldsByProvider(display.FieldProviderAHT),
 			Cadence: Cadence{Kind: CadenceEvent, Interval: 0},
 		},
 	}
@@ -196,7 +196,7 @@ func (r *Runner) CurrentRequest(id ID) uint64 {
 func (r *Runner) Cell(id ID, row string, field string) layout.Cell {
 	current := r.get(id)
 	if current.snapshot.Version == 0 {
-		return layout.Cell{Text: "", Role: "", Variants: nil, State: layout.Pending}
+		return layout.Cell{Text: "", Role: "", Variants: nil, State: layout.StatePending}
 	}
 
 	if fields, ok := current.snapshot.Rows[row]; ok {
@@ -205,7 +205,7 @@ func (r *Runner) Cell(id ID, row string, field string) layout.Cell {
 		}
 	}
 
-	return layout.Cell{Text: "", Role: "", Variants: nil, State: layout.Absent}
+	return layout.Cell{Text: "", Role: "", Variants: nil, State: layout.StateAbsent}
 }
 
 func (r *Runner) get(id ID) *entry {

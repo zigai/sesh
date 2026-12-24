@@ -38,7 +38,7 @@ func operationState(t *testing.T, repoPath string, id string) string {
 
 	defer func() { _ = repo.Close() }()
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

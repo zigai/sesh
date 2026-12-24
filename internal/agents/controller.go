@@ -68,7 +68,7 @@ func (c *tmuxController) CurrentContext(ctx context.Context) (CurrentContext, er
 		return c.contextFromSessionName(ctx, strings.TrimSpace(c.target.Session))
 	}
 
-	if ambient, err := c.ambientContext(ctx); err == nil {
+	if ambient, err := c.tmuxEnvContext(ctx); err == nil {
 		return ambient, nil
 	}
 
@@ -76,7 +76,7 @@ func (c *tmuxController) CurrentContext(ctx context.Context) (CurrentContext, er
 }
 
 func (c *tmuxController) Panes(ctx context.Context) ([]PaneLocation, error) {
-	return ObservePanes(ctx, c.server)
+	return ReadPanes(ctx, c.server)
 }
 
 func (c *tmuxController) SessionWindows(
@@ -628,7 +628,7 @@ func (c *tmuxController) contextFromSessionName(
 	return c.contextFromSessionID(ctx, session.ID())
 }
 
-func (c *tmuxController) ambientContext(ctx context.Context) (CurrentContext, error) {
+func (c *tmuxController) tmuxEnvContext(ctx context.Context) (CurrentContext, error) {
 	getenv := c.getenv
 	if getenv == nil {
 		getenv = os.Getenv

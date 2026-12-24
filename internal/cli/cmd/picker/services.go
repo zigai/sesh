@@ -27,7 +27,7 @@ import (
 	"github.com/zigai/sesh/internal/config"
 	"github.com/zigai/sesh/internal/inbox"
 	"github.com/zigai/sesh/internal/logging"
-	remotepkg "github.com/zigai/sesh/internal/remote"
+	"github.com/zigai/sesh/internal/remote"
 	"github.com/zigai/sesh/internal/session"
 	"github.com/zigai/sesh/internal/snapshot/store"
 	"github.com/zigai/sesh/internal/task"
@@ -242,15 +242,15 @@ func (s *services) LastReport(ctx context.Context, agent session.AgentSession) (
 			return "", oops.In("cli").
 				With("operation", "read_remote_last_report").
 				With("connection_id", agent.Host).
-				Wrap(remotepkg.ErrConnectionChanged)
+				Wrap(remote.ErrConnectionChanged)
 		}
 
-		text, err := remotepkg.FetchPeerReport(
+		text, err := remote.FetchPeerReport(
 			ctx,
 			s.workspace.Config.Remote,
 			connection,
-			remotepkg.ReportRequest{
-				Version:     remotepkg.ProtocolVersion,
+			remote.ReportRequest{
+				Version:     remote.ProtocolVersion,
 				Harness:     agent.Harness,
 				SessionID:   agent.SessionID,
 				SessionPath: agent.SessionPath,
@@ -330,14 +330,14 @@ func (s *services) InsideTmux() bool {
 
 func (s *services) PrepareEntry(ctx context.Context, target session.Session) (tui.Result, error) {
 	if err := revalidatePickerLiveTarget(ctx, s.server, target); err != nil {
-		return tui.Result{Action: tui.NoAction}, err
+		return tui.Result{Action: tui.ExitActionNone}, err
 	}
 
 	if s.InsideTmux() {
-		return tui.Result{Action: tui.SwitchSession, Target: clonePickerTarget(target)}, nil
+		return tui.Result{Action: tui.ExitActionSwitchSession, Target: clonePickerTarget(target)}, nil
 	}
 
-	return tui.Result{Action: tui.AttachLocal, Target: clonePickerTarget(target)}, nil
+	return tui.Result{Action: tui.ExitActionAttachLocal, Target: clonePickerTarget(target)}, nil
 }
 
 func (s *services) ActivatePane(
@@ -500,11 +500,11 @@ func (s *services) RecordAgentViews(views []tui.AgentView) func(context.Context)
 	return nil
 }
 
-func newServices(
+func openServices(
 	ctx context.Context,
 	workspace app.Workspace,
 	streams gotmux.Streams,
-	remote RemoteServices,
+	remoteSvc RemoteServices,
 ) (*services, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -551,9 +551,9 @@ func newServices(
 		panes:            singleflight.Group{},
 		initialReads:     nil,
 		workflow:         local.Workflow(),
-		actions:          action.Router{Local: local, Peer: remote.Peer, Origin: remote.Origin},
+		actions:          action.Router{Local: local, Peer: remoteSvc.Peer, Origin: remoteSvc.Origin},
 		local:            local,
-		remote:           remote,
+		remote:           remoteSvc,
 		deferredViews:    nil,
 	}
 	svc.bindOriginActions()
@@ -787,7 +787,7 @@ func (s *services) startInitialReads(ctx context.Context) {
 		}
 	}
 
-	s.initialReads = openInitialReads(ctx, s.server, agentStore)
+	s.initialReads = startInitialReads(ctx, s.server, agentStore)
 }
 
 func (s *services) loadTasksFromInitialReads(ctx context.Context) ([]task.Live, bool, error) {
@@ -933,7 +933,7 @@ func (s *services) observePaneLocations(ctx context.Context) ([]tui.PaneLocation
 		if s.daemonCache != nil {
 			panes, err = s.daemonCache.observePanes(ctx, s.server)
 		} else {
-			panes, err = agents.ObservePanes(ctx, s.server)
+			panes, err = agents.ReadPanes(ctx, s.server)
 		}
 
 		if err != nil {

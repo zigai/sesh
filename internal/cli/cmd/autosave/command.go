@@ -88,7 +88,7 @@ type restoreCounts struct {
 	skipped  []engine.SkippedSession
 }
 
-type Env struct {
+type commandState struct {
 	workspace     app.Workspace
 	interval      time.Duration
 	historyKnown  bool
@@ -126,16 +126,16 @@ func NewCommand() *cobra.Command {
 	return cmd
 }
 
-func ResolveEnv(cmd *cobra.Command) (Env, error) {
+func ResolveEnv(cmd *cobra.Command) (commandState, error) {
 	workspace, err := clibase.ResolveWorkspace(clibase.CommandContext(cmd), cmd)
 	if err != nil {
-		return Env{}, err
+		return commandState{}, err
 	}
 
 	cfg := workspace.Config
 	lastCompleted, historyErr := loadAutosaveHistory(workspace.History)
 
-	env := Env{
+	env := commandState{
 		workspace:     workspace,
 		interval:      automation.EffectiveInterval(config.AutosaveInterval(cfg)),
 		historyKnown:  historyErr == nil,
@@ -155,11 +155,11 @@ func ResolveEnv(cmd *cobra.Command) (Env, error) {
 	return env, nil
 }
 
-func (e Env) Interval() time.Duration {
+func (e commandState) Interval() time.Duration {
 	return e.interval
 }
 
-func (e Env) Workspace() app.Workspace {
+func (e commandState) Workspace() app.Workspace {
 	return e.workspace
 }
 

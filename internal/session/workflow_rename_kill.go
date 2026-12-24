@@ -42,7 +42,7 @@ func (w *Workflow) Rename(ctx context.Context, req RenameRequest) (RenameOutcome
 
 	ctx = withSessionLog(ctx, oldName, expectedSessionID)
 
-	var target deleteLiveTarget
+	var target liveSessionTarget
 
 	if expectedSessionID != "" {
 		var targetErr error
@@ -112,7 +112,7 @@ func (w *Workflow) Rename(ctx context.Context, req RenameRequest) (RenameOutcome
 
 func undoRename(
 	ctx context.Context,
-	target deleteLiveTarget,
+	target liveSessionTarget,
 	oldName string,
 	historyErr error,
 ) (bool, error) {

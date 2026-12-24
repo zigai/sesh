@@ -286,7 +286,7 @@ func isAbsentSession(err error) bool {
 	return errors.Is(err, gotmux.ErrNotFound) || errors.Is(err, gotmux.ErrNoServer)
 }
 
-func lookupSessionError(err error) error {
+func classifySessionError(err error) error {
 	if isAbsentSession(err) {
 		return oops.In("session").Code("not_found").Wrap(ErrSessionNotFound)
 	}

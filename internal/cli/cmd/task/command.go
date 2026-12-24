@@ -69,7 +69,7 @@ func NewCommand(remoteFactory cmdpicker.RemoteFactory) *cobra.Command {
 		}),
 		actioncli.Command(
 			action.TaskPopup,
-			actioncli.Options[action.OpenTaskPopup, action.ClosedTaskPopup]{
+			actioncli.Options[action.OpenTaskPopup, action.ToggledTaskPopup]{
 				Operation:    "",
 				SuccessOwned: false,
 				Configure:    nil,

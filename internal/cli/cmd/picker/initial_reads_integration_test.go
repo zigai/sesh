@@ -118,11 +118,11 @@ func TestPickerInitialReadsStopWaitingWhenCanceled(t *testing.T) {
 
 	origin := originSession(t, server)
 
-	canceled, cancel := context.WithCancel(t.Context())
+	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	services := newInitialReadsServices(t, server, string(origin.ID), firstPane(t, origin.Handle()))
-	services.startInitialReads(canceled)
+	services.startInitialReads(canceledCtx)
 
 	if _, err := services.LoadCatalog(t.Context()); err == nil {
 		t.Fatal("catalog load succeeded although the initial read was canceled")
@@ -142,7 +142,7 @@ func newInitialReadsServices(
 
 	root := t.TempDir()
 
-	services, err := newServices(
+	services, err := openServices(
 		t.Context(),
 		resolvePickerTestWorkspace(t, config.DefaultConfig(), app.Locations{
 			Socket:     server.Endpoint().SocketPath,

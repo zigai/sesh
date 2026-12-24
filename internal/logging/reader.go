@@ -572,9 +572,9 @@ func (f FilterOptions) hasRecordFilter() bool {
 
 func matchesRecordFilters(record map[string]any, opts FilterOptions) bool {
 	if opts.HasLevel {
-		levelStr, _ := record["level"].(string)
+		level, _ := record["level"].(string)
 
-		recLevel, err := zerolog.ParseLevel(levelStr)
+		recLevel, err := zerolog.ParseLevel(level)
 		if err != nil {
 			recLevel = zerolog.InfoLevel
 		}
@@ -600,13 +600,13 @@ func matchesComponentFilters(record map[string]any, opts FilterOptions) bool {
 		return true
 	}
 
-	compStr, _ := record["component"].(string)
+	comp, _ := record["component"].(string)
 
-	if len(opts.Components) > 0 && !containsFold(opts.Components, compStr) {
+	if len(opts.Components) > 0 && !containsFold(opts.Components, comp) {
 		return false
 	}
 
-	if len(opts.ExcludeComponents) > 0 && containsFold(opts.ExcludeComponents, compStr) {
+	if len(opts.ExcludeComponents) > 0 && containsFold(opts.ExcludeComponents, comp) {
 		return false
 	}
 

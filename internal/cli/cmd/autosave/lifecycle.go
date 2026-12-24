@@ -62,7 +62,7 @@ func runAutosaveRestoreOnStart(cmd *cobra.Command, _ []string) error {
 func acquireStartupRestore(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 ) (*heldStartupRestore, error) {
 	env.reportUnsavedShutdownSinceBoot(ctx)
 
@@ -79,7 +79,7 @@ func acquireStartupRestore(
 		return nil, err
 	}
 
-	lock, err := automation.TryAcquireSaveLock(ctx, automation.SaveLockPath())
+	lock, err := automation.AcquireSaveLockNonBlocking(ctx, automation.SaveLockPath())
 	if err != nil {
 		closeErr := wrapCloseError(repo.Close())
 
@@ -102,7 +102,7 @@ func acquireStartupRestore(
 func restoreUnderLock(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	held *heldStartupRestore,
 ) error {
 	return restoreUnderLockWithClaim(ctx, cmd, env, held, nil)
@@ -111,7 +111,7 @@ func restoreUnderLock(
 func restoreUnderLockWithClaim(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	held *heldStartupRestore,
 	claim func() (bool, error),
 ) error {
@@ -220,7 +220,7 @@ func restoreUnderLockWithClaim(
 func renderDeferredStartupRestore(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	admission automation.RestoreAdmission,
 	state automation.StartupState,
 	repo *store.Repository,
@@ -245,7 +245,7 @@ func renderDeferredStartupRestore(
 func renderDeniedStartupRestore(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	admission automation.RestoreAdmission,
 	state automation.StartupState,
 	repo *store.Repository,
@@ -348,7 +348,7 @@ func resolveAutosaveSelection(
 func (h *heldStartupRestore) skip(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	err error,
 ) error {
 	held := newOutcome(statusSkipped, reasonRestorePending)

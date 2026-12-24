@@ -51,7 +51,7 @@ type FinalSaveStatus struct {
 	Bookkeeping     bool   `json:"bookkeepingComplete"`
 	Incomplete      bool   `json:"incomplete"`
 	ServerPID       int    `json:"serverPid,omitempty"`
-	ServerStarted   int64  `json:"serverStartedAt,omitempty"`
+	ServerStartedUnix   int64  `json:"serverStartedAt,omitempty"`
 	// Announcement is set by the lifecycle coordinator for a shutdown or sleep that logind
 	// announced and has not canceled since.
 	Announcement bool `json:"announcement,omitempty"`
@@ -59,9 +59,9 @@ type FinalSaveStatus struct {
 
 // CoversAnnouncedStop reports whether the coordinator already saved this exact tmux server for a
 // shutdown or sleep that is still in progress.
-func (s FinalSaveStatus) CoversAnnouncedStop(serverPID int, serverStarted int64) bool {
+func (s FinalSaveStatus) CoversAnnouncedStop(serverPID int, serverStartedUnix int64) bool {
 	return s.Announcement && s.Result == FinalSaveSaved && !s.Incomplete &&
-		serverPID > 0 && s.ServerPID == serverPID && s.ServerStarted == serverStarted
+		serverPID > 0 && s.ServerPID == serverPID && s.ServerStartedUnix == serverStartedUnix
 }
 
 // CoversRecentAnnouncedStop reports whether the coordinator saved a tmux server for a shutdown or

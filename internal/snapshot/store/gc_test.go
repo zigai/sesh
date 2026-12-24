@@ -669,7 +669,7 @@ func assertAttemptedRetentionRemoved(
 ) []string {
 	t.Helper()
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,8 +697,8 @@ func twoArtifactFixture() (model.Manifest, map[string]io.Reader) {
 	manifest := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1,
-		Finished: 2,
+		StartedUnixNano:  1,
+		FinishedUnixNano: 2,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",
@@ -1028,7 +1028,7 @@ func TestCollectionRemovesCommittedAndIncompleteGenerations(t *testing.T) {
 		}
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

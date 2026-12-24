@@ -22,8 +22,6 @@ import (
 	"github.com/zigai/sesh/internal/setup"
 )
 
-var ErrDoctorChecksFailed = clibase.ErrDoctorChecksFailed
-
 var envVars = []string{
 	"SESH_CONFIG",
 	"TMUX",
@@ -120,7 +118,7 @@ func runDoctor(ctx context.Context, cmd *cobra.Command, build Build) error {
 
 	failure := runErr
 	if failure == nil && report.Summary.Fail > 0 {
-		failure = clibase.NewExitError(clibase.ExitCodeGeneral, ErrDoctorChecksFailed)
+		failure = clibase.NewExitError(clibase.ExitCodeGeneral, clibase.ErrDoctorChecksFailed)
 	}
 
 	if clibase.JSONOutputEnabled(ctx, cmd) {
@@ -320,7 +318,7 @@ func daemonState(ctx context.Context, socket string) doctor.Daemon {
 func unitActiveState(ctx context.Context, unit string) (string, error) {
 	states, err := setup.UnitStates(
 		ctx,
-		setup.ServiceManager{Inspect: nil, Run: nil},
+		setup.ServiceCommands{Inspect: nil, Run: nil},
 		[]string{unit},
 	)
 	if err != nil {

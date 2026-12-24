@@ -77,7 +77,7 @@ func TestLoadSessionRowsLoadsSourcesConcurrently(t *testing.T) {
 
 			return session.CatalogResult{
 				Sessions: []session.Session{{ID: "$1", Name: "live", Kind: session.KindLive}},
-				Status:   session.StatusComplete,
+				Status:   session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -126,7 +126,7 @@ func TestLoadSessionRowsLoadsSourcesConcurrently(t *testing.T) {
 		t.Fatalf("loadSessionRows() errors = %v/%v", loaded.catalogErr, loaded.agentSummaryErr)
 	}
 
-	if loaded.status != session.StatusComplete {
+	if loaded.status != session.CatalogStatusComplete {
 		t.Fatalf("loadSessionRows() status = %q, want complete", loaded.status)
 	}
 
@@ -151,7 +151,7 @@ func TestLoadSessionRowsSortsLocalCatalogByNativeIdentityHistoryAndActivity(t *t
 	}}}
 	model := newTestModelWithDeps(
 		Dependencies{LoadCatalog: func(context.Context) (session.CatalogResult, error) {
-			return session.CatalogResult{Sessions: rows, Status: session.StatusComplete}, nil
+			return session.CatalogResult{Sessions: rows, Status: session.CatalogStatusComplete}, nil
 		}},
 	)
 
@@ -185,7 +185,7 @@ func TestLoadSessionsKeepsLiveRowsWhenSavedCatalogFails(t *testing.T) {
 		LoadCatalog: func(context.Context) (session.CatalogResult, error) {
 			return session.CatalogResult{
 				Sessions: []session.Session{{ID: "$1", Name: "live", Kind: session.KindLive}},
-				Status:   session.StatusPartial,
+				Status:   session.CatalogStatusPartial,
 			}, errTmuxUnavailable
 		},
 	})
@@ -210,7 +210,7 @@ func TestLoadSessionRowsExposesPartialCatalogStatusAndKeepsRows(t *testing.T) {
 		LoadCatalog: func(context.Context) (session.CatalogResult, error) {
 			return session.CatalogResult{
 				Sessions: []session.Session{{ID: "$1", Name: "live", Kind: session.KindLive}},
-				Status:   session.StatusPartial,
+				Status:   session.CatalogStatusPartial,
 			}, errTmuxUnavailable
 		},
 	})
@@ -220,7 +220,7 @@ func TestLoadSessionRowsExposesPartialCatalogStatusAndKeepsRows(t *testing.T) {
 
 	model.handleSessionLoadResult(sessionLoadResultMsg{
 		sessions: []session.Session{{ID: "$1", Name: "live", Kind: session.KindLive}},
-		status:   session.StatusComplete,
+		status:   session.CatalogStatusComplete,
 	})
 
 	if _, ok := model.degradedSources[degradedSourceCatalog]; ok {
@@ -252,7 +252,7 @@ func TestDegradedObservationSourcesKeepRowsAndReportStatus(t *testing.T) {
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -288,7 +288,7 @@ func TestDegradedObservationSourcesKeepRowsAndReportStatus(t *testing.T) {
 		sessions: []session.Session{
 			{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 		},
-		status: session.StatusComplete,
+		status: session.CatalogStatusComplete,
 	})
 
 	if len(model.degradedSources) != 0 {
@@ -668,7 +668,7 @@ func TestCurrentTmuxSessionIsHiddenInSeshAndVisibleInAgents(t *testing.T) {
 					},
 					{ID: "$2", Name: "other", Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -723,7 +723,7 @@ func TestAgentsModeSelectsCurrentAgentWhenInventoryArrivesAfterSessions(t *testi
 			{ID: "$1", Name: "current", Kind: session.KindLive, Current: true, ActivePaneID: "%8"},
 			{ID: "$2", Name: "other", Kind: session.KindLive},
 		},
-		status: session.StatusComplete,
+		status: session.CatalogStatusComplete,
 	})
 
 	if got := model.selectedListRow(); got.sessionIndex != 0 || got.isAgent() {
@@ -755,7 +755,7 @@ func TestAgentsModeKeepsUserSelectionWhenInventoryArrives(t *testing.T) {
 			{ID: "$1", Name: "current", Kind: session.KindLive, Current: true, ActivePaneID: "%8"},
 			{ID: "$2", Name: "other", Kind: session.KindLive},
 		},
-		status: session.StatusComplete,
+		status: session.CatalogStatusComplete,
 	})
 
 	model.selectListRow(popupListRow{sessionIndex: 1, agentIndex: parentAgentIndex})
@@ -787,7 +787,7 @@ func TestAgentsModeSelectsCurrentAgentWhenOriginLoadsFirst(t *testing.T) {
 			ID: "$1", Name: "current", Kind: session.KindLive, Current: true, ActivePaneID: "%8",
 			Agents: []session.AgentSession{{RegistryID: "active", PaneID: "%8"}},
 		}},
-		status: session.StatusComplete,
+		status: session.CatalogStatusComplete,
 	})
 
 	selected := model.selectedListRow()
@@ -804,7 +804,7 @@ func TestLoadSessionsPrunesAgentsWithVanishedPanes(t *testing.T) {
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -848,7 +848,7 @@ func TestLoadSessionsKeepsAgentSummariesWhenPaneListingFails(t *testing.T) {
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -897,7 +897,7 @@ func TestLoadSessionsMergesAgentSummariesIntoLiveRows(t *testing.T) {
 					},
 					{ID: "$2", Name: "ops", Kind: session.KindLive, WindowCount: 1},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -1031,7 +1031,7 @@ func TestLoadSessionsSkipsAgentSummaryWhenTmuxIDNameConflicts(t *testing.T) {
 					{ID: "$17", Name: "cetk", Kind: session.KindLive},
 					{ID: "$21", Name: "interfacy", Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -1067,7 +1067,7 @@ func TestLoadSessionRowsKeepsRowsOnAgentSummaryError(t *testing.T) {
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -1103,7 +1103,7 @@ func TestAgentSummaryRefreshUpdatesCountsWithoutReloadingSessions(t *testing.T) 
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -1369,7 +1369,7 @@ func TestSeshOnlyWithoutPopupCountsSkipsAgentSummaryLoading(t *testing.T) {
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -1406,7 +1406,7 @@ func TestSeshOnlyCustomAgentFieldsLoadAgentSummaries(t *testing.T) {
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -1446,7 +1446,7 @@ func TestAgentDisplayModeLoadsSummariesWithoutPopupCounts(t *testing.T) {
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {
@@ -1497,7 +1497,7 @@ func assertPartialLoadState(t *testing.T, model *Model, loaded sessionLoadResult
 		)
 	}
 
-	if loaded.status != session.StatusPartial {
+	if loaded.status != session.CatalogStatusPartial {
 		t.Fatalf("loadSessionRows() status = %q, want partial", loaded.status)
 	}
 
@@ -1553,7 +1553,7 @@ func TestSessionLoadPreservesNewerRemoteWatchObservations(t *testing.T) {
 							Kind:   session.KindLive,
 							Origin: session.OriginBridge,
 						},
-					}, Status: session.StatusComplete}, nil
+					}, Status: session.CatalogStatusComplete}, nil
 				},
 				LoadRemoteCatalog: func() (RemoteCatalog, error) { return oldCatalog, nil },
 			})
@@ -1736,7 +1736,7 @@ func TestAgentWatchUnavailableBrokerUsesPollingWithoutWarning(t *testing.T) {
 				sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				status: session.StatusComplete,
+				status: session.CatalogStatusComplete,
 			})
 
 			command := model.startAgentSummaryWatchCommand()
@@ -1951,7 +1951,7 @@ func TestSessionLoadPreservesNewerAgentWatchObservations(t *testing.T) {
 			model := loaderTestModel(t, config.DefaultConfig(), Dependencies{
 				LoadCatalog: func(context.Context) (session.CatalogResult, error) {
 					return session.CatalogResult{
-						Status: session.StatusComplete,
+						Status: session.CatalogStatusComplete,
 						Sessions: []session.Session{{
 							ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive,
 						}},

@@ -325,10 +325,10 @@ func savedManifest(names ...string) model.Manifest {
 	}
 
 	manifest := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
-		Started:  10,
-		Finished: 20,
+		Format:           "sesh",
+		Version:          model.Schema,
+		StartedUnixNano:  10,
+		FinishedUnixNano: 20,
 		Source: model.Source{
 			TmuxVersion:    "3.8",
 			LibraryVersion: "v0.3.0",
@@ -383,7 +383,7 @@ func savedSessionNames(t *testing.T, repo *store.Repository, generation string) 
 func currentSavedSessionNames(t *testing.T, repo *store.Repository) []string {
 	t.Helper()
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("inspecting repository: %v", err)
 	}
@@ -398,7 +398,7 @@ func currentSavedSessionNames(t *testing.T, repo *store.Repository) []string {
 func generationRetired(t *testing.T, repo *store.Repository, generation string) bool {
 	t.Helper()
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func (f *workflowFixture) recordedSwitch(t *testing.T, name string) int64 {
 		t.Fatalf("loading history: %v", err)
 	}
 
-	return state.GetLastSwitch(f.historyIdentity(name))
+	return state.LastSwitchUnix(f.historyIdentity(name))
 }
 
 func TestWorkflow_LiveSessionLifecycle(t *testing.T) {
@@ -851,10 +851,10 @@ func TestWorkflow_SwitchCancellationPreventsMutation(t *testing.T) {
 
 	wf := fixture.workflow(fixture.ambientEnvironment(t, origin), config.HookConfig{})
 
-	canceled, cancel := context.WithCancel(t.Context())
+	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := wf.Switch(canceled, session.SwitchRequest{Name: "switch-target"}); err == nil {
+	if _, err := wf.Switch(canceledCtx, session.SwitchRequest{Name: "switch-target"}); err == nil {
 		t.Fatal("canceled switch reported success")
 	}
 

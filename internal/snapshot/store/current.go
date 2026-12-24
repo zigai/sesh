@@ -38,8 +38,8 @@ var noGeneration = Generation{
 
 type Listing struct {
 	Generation Generation      `json:"generation"`
-	Started    int64           `json:"started"`
-	Finished   int64           `json:"finished"`
+	StartedUnixNano    int64           `json:"started"`
+	FinishedUnixNano   int64           `json:"finished"`
 	Sessions   []ListedSession `json:"sessions"`
 }
 
@@ -74,8 +74,8 @@ func listingFromManifest(generation Generation, manifest model.Manifest) Listing
 
 	return Listing{
 		Generation: generation,
-		Started:    manifest.Started,
-		Finished:   manifest.Finished,
+		StartedUnixNano:    manifest.StartedUnixNano,
+		FinishedUnixNano:   manifest.FinishedUnixNano,
 		Sessions:   sessions,
 	}
 }
@@ -86,8 +86,8 @@ func emptyCurrentState(status string) currentState {
 		Status:  status,
 		Listing: Listing{
 			Generation: noGeneration,
-			Started:    0,
-			Finished:   0,
+			StartedUnixNano:    0,
+			FinishedUnixNano:   0,
 			Sessions:   []ListedSession{},
 		},
 	}
@@ -102,8 +102,8 @@ func (s currentState) validate() error {
 	case currentStatusAvailable:
 		return s.Listing.validate()
 	case currentStatusUnavailable, currentStatusRecoveryRequired, currentStatusUnreadable:
-		if s.Listing.Generation != noGeneration || s.Listing.Started != 0 ||
-			s.Listing.Finished != 0 ||
+		if s.Listing.Generation != noGeneration || s.Listing.StartedUnixNano != 0 ||
+			s.Listing.FinishedUnixNano != 0 ||
 			len(s.Listing.Sessions) != 0 {
 			return ErrCorrupt
 		}

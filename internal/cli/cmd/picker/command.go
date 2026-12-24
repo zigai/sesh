@@ -154,7 +154,7 @@ type sessionInfo struct {
 
 type invokingClientContextKey struct{}
 
-type invokingClientContext struct {
+type invokingClient struct {
 	clientName string
 	tmuxVars   gotmux.TmuxVars
 }
@@ -164,7 +164,7 @@ func WithInvokingClient(
 	clientName string,
 	tmuxVars gotmux.TmuxVars,
 ) context.Context {
-	return context.WithValue(ctx, invokingClientContextKey{}, invokingClientContext{
+	return context.WithValue(ctx, invokingClientContextKey{}, invokingClient{
 		clientName: clientName,
 		tmuxVars:   tmuxVars,
 	})
@@ -401,7 +401,7 @@ func runPickerInteractive(
 		return err
 	}
 
-	services, err := newServices(ctx, workspace, actioncli.TerminalStreams(cmd), remote)
+	services, err := openServices(ctx, workspace, actioncli.TerminalStreams(cmd), remote)
 	if err != nil {
 		stateWG.Wait()
 
@@ -1220,15 +1220,15 @@ func runPickerDeferred(
 	}
 
 	switch result.Action {
-	case tui.SwitchSession:
+	case tui.ExitActionSwitchSession:
 		return services.performDeferredSwitch(ctx, result.Target, result.PaneID)
-	case tui.AttachLocal:
+	case tui.ExitActionAttachLocal:
 		return services.performDeferredAttach(ctx, result.Target)
-	case tui.AttachRemote:
+	case tui.ExitActionAttachRemote:
 		return runRemoteAttach(ctx, stdin, stdout, stderr, result, services)
-	case tui.DetachOrigin:
+	case tui.ExitActionDetachOrigin:
 		return services.detachInvokingClient(ctx)
-	case tui.NoAction, tui.ReplayKey, tui.OpenTaskProject:
+	case tui.ExitActionNone, tui.ExitActionReplayKey, tui.ExitActionOpenTaskProject:
 	}
 
 	return nil
@@ -1278,7 +1278,7 @@ func invokingClientFromContext(ctx context.Context) (string, gotmux.TmuxVars, bo
 		return "", gotmux.TmuxVars{TMUX: "", TMUXPane: ""}, false
 	}
 
-	val, ok := ctx.Value(invokingClientContextKey{}).(invokingClientContext)
+	val, ok := ctx.Value(invokingClientContextKey{}).(invokingClient)
 	if !ok {
 		return "", gotmux.TmuxVars{TMUX: "", TMUXPane: ""}, false
 	}

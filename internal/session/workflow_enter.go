@@ -190,7 +190,7 @@ func (w *Workflow) switchTarget(
 	ctx = withSessionLog(ctx, expected.Name, expected.ID)
 
 	if err := validateLiveSwitchTarget(expected); err != nil {
-		return out, w.fail(ctx, "switch", lookupSessionError(err))
+		return out, w.fail(ctx, "switch", classifySessionError(err))
 	}
 
 	if w.server == nil {
@@ -262,7 +262,7 @@ func (w *Workflow) SwitchPopupClient(
 		if targetPane == nil {
 			result.Outcome = out
 
-			return result, w.fail(ctx, "switch", lookupSessionError(gotmux.ErrNotFound))
+			return result, w.fail(ctx, "switch", classifySessionError(gotmux.ErrNotFound))
 		}
 
 		result.TargetPane = targetPane
@@ -376,7 +376,7 @@ func (w *Workflow) validateClientSwitchTarget(
 	paneID string,
 ) (gotmux.Session, gotmux.ClientInfo, previousSession, []gotmux.PaneInfo, error) {
 	if !gotmux.SessionID(expected.ID).Valid() {
-		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, lookupSessionError(
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, classifySessionError(
 			gotmux.ErrInvalidArgument,
 		)
 	}
@@ -411,13 +411,13 @@ func (w *Workflow) validateClientSwitchTarget(
 
 	res, err := w.server.Read(ctx, req)
 	if err != nil {
-		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, lookupSessionError(
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, classifySessionError(
 			err,
 		)
 	}
 
 	if len(res.Sessions) == 0 {
-		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, lookupSessionError(
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, classifySessionError(
 			gotmux.ErrNotFound,
 		)
 	}
@@ -433,7 +433,7 @@ func (w *Workflow) validateClientSwitchTarget(
 
 	current := buildLiveSession(info, socket, identity, "")
 	if current.RuntimeKey() != expected.RuntimeKey() {
-		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, lookupSessionError(
+		return gotmux.Session{}, gotmux.ClientInfo{}, previousSession{}, nil, classifySessionError(
 			gotmux.ErrNotFound,
 		)
 	}
@@ -561,7 +561,7 @@ func (w *Workflow) switchSessionOutcome(
 
 	sess, err := w.server.FindSession(ctx, name)
 	if err != nil {
-		return out, w.fail(ctx, "switch", lookupSessionError(err))
+		return out, w.fail(ctx, "switch", classifySessionError(err))
 	}
 
 	var (
@@ -772,7 +772,7 @@ func (w *Workflow) sessionExists(ctx context.Context, name string) (bool, error)
 			return false, nil
 		}
 
-		return false, lookupSessionError(err)
+		return false, classifySessionError(err)
 	}
 
 	return true, nil
@@ -861,7 +861,7 @@ func (w *Workflow) verifyClientSession(
 ) error {
 	for attempt := range switchVerifyAttempts {
 		if attempt > 0 {
-			if err := sleepContext(ctx, switchVerifyDelay); err != nil {
+			if err := sleep(ctx, switchVerifyDelay); err != nil {
 				return oops.In("session").
 					Code("operation_canceled").
 					With("operation", "verify_switch").
@@ -908,7 +908,7 @@ func (w *Workflow) recordSwitch(ctx context.Context, name string) error {
 	return err
 }
 
-func sleepContext(ctx context.Context, delay time.Duration) error {
+func sleep(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 
@@ -932,7 +932,7 @@ func (w *Workflow) validatePopupSwitchRequest(
 	}
 
 	if err := validateLiveSwitchTarget(req.Target); err != nil {
-		return w.fail(ctx, "switch", lookupSessionError(err))
+		return w.fail(ctx, "switch", classifySessionError(err))
 	}
 
 	if w.server == nil {

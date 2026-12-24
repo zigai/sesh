@@ -81,7 +81,7 @@ func DefaultPickerRemoteFactory(
 }
 
 func (adapter *pickerAdapter) LoadCatalog() (tui.RemoteCatalog, error) {
-	catalog, dir, err := loadRemoteCatalog()
+	catalog, dir, err := openRemoteCatalog()
 	if dir != nil {
 		defer func() { _ = dir.Close() }()
 	}
@@ -192,7 +192,7 @@ func (adapter *pickerAdapter) Attach(
 		return nil, cliError("find_remote_attach_connection", err)
 	}
 
-	catalog, dir, err := loadRemoteCatalog()
+	catalog, dir, err := openRemoteCatalog()
 	if dir != nil {
 		defer func() { _ = dir.Close() }()
 	}
@@ -391,7 +391,7 @@ func prepareRemoteAttachExec(
 		return nil, cliError("prepare_remote_attachment", err)
 	}
 
-	bridge, err := remote.NewBridgeServer(ctx, remote.BridgeServerConfig{
+	bridge, err := remote.StartBridgeServer(ctx, remote.BridgeServerConfig{
 		SocketPath:  localSocket,
 		Token:       bootstrap.Capability.Token,
 		ExpiresAt:   bootstrap.Capability.ExpiresAt,
@@ -533,7 +533,7 @@ func (adapter *originPickerAdapter) LoadSessions(ctx context.Context) ([]session
 		return nil, cliError("origin_picker_adapter_client", err)
 	}
 
-	catalog, err := client.GetCatalog(ctx)
+	catalog, err := client.FetchCatalog(ctx)
 	if err != nil {
 		return nil, cliError("load_origin_picker_catalog", err)
 	}
@@ -612,7 +612,7 @@ func (adapter *originPickerAdapter) Dispatch(
 		return output, action.Wrap(action.CodeUnavailable, err)
 	}
 
-	catalog, err := client.GetCatalog(ctx)
+	catalog, err := client.FetchCatalog(ctx)
 	if err != nil {
 		return output, action.Wrap(
 			action.CodeUnavailable,
@@ -649,7 +649,7 @@ func resolveOriginBridgeClient(
 		return nil, cliError("open_origin_picker_endpoint", err)
 	}
 
-	client, err := lookupOriginClient(ctx, server, clientName)
+	client, err := resolveOriginClient(ctx, server, clientName)
 	if err != nil {
 		return nil, err
 	}
@@ -694,7 +694,7 @@ func resolveOriginBridgeClient(
 	return remote.NewBridgeClient(record.BridgeSocket, record.Grant.Token), nil
 }
 
-func lookupOriginClient(
+func resolveOriginClient(
 	ctx context.Context,
 	server *gotmux.Server,
 	clientName string,
@@ -751,7 +751,7 @@ func newRemoteAttachCommand() *cobra.Command {
 	return cmd
 }
 
-func loadRemoteCatalog() (remote.Catalog, *privatefs.Dir, error) {
+func openRemoteCatalog() (remote.Catalog, *privatefs.Dir, error) {
 	path, err := remote.Dir(config.GetXDGPaths().CacheHome)
 	if err != nil {
 		return remote.Catalog{}, nil, cliError("resolve_remote_cache", err)
@@ -915,7 +915,7 @@ func openRemoteOriginBridge(
 		return remote.AttachBootstrap{}, nil, cliError("prepare_remote_attachment", err)
 	}
 
-	bridge, err := remote.NewBridgeServer(ctx, remote.BridgeServerConfig{
+	bridge, err := remote.StartBridgeServer(ctx, remote.BridgeServerConfig{
 		SocketPath:  localSocket,
 		Token:       bootstrap.Capability.Token,
 		ExpiresAt:   bootstrap.Capability.ExpiresAt,
@@ -1028,7 +1028,7 @@ func runRemoteAttach(cmd *cobra.Command, args []string) (resultErr error) {
 		return clibase.NewExitError(clibase.ExitCodeUsage, cliError("find_remote_connection", err))
 	}
 
-	catalog, dir, err := loadRemoteCatalog()
+	catalog, dir, err := openRemoteCatalog()
 	if dir != nil {
 		defer func() { resultErr = errors.Join(resultErr, dir.Close()) }()
 	}

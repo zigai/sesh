@@ -36,7 +36,7 @@ func TestAHTCellsExposeObservedFieldsAndKeepMissingTelemetryUnsupported(t *testi
 		display.FieldAgentPromptAge: "1m",
 	} {
 		cell := ahtFieldCell(agent, field, at.Add(time.Minute))
-		if cell.State != layout.Present || cell.Text != want {
+		if cell.State != layout.StatePresent || cell.Text != want {
 			t.Fatalf("%s = %+v, want %q", field, cell, want)
 		}
 	}
@@ -46,7 +46,7 @@ func TestAHTCellsExposeObservedFieldsAndKeepMissingTelemetryUnsupported(t *testi
 		display.FieldAgentTodoDone, display.FieldAgentTodoTotal,
 		display.FieldAgentSubagents, display.FieldSubagentCount,
 	} {
-		if got := ahtFieldCell(agent, field, at).State; got != layout.Unsupported {
+		if got := ahtFieldCell(agent, field, at).State; got != layout.StateUnsupported {
 			t.Fatalf("%s state = %v, want Unsupported", field, got)
 		}
 	}
@@ -55,7 +55,7 @@ func TestAHTCellsExposeObservedFieldsAndKeepMissingTelemetryUnsupported(t *testi
 		session.AgentSession{},
 		display.FieldAgentModel,
 		at,
-	).State; got != layout.Unsupported {
+	).State; got != layout.StateUnsupported {
 		t.Fatalf("missing model state = %v", got)
 	}
 }
@@ -80,7 +80,7 @@ func TestAHTProviderPublishesPaneKeyedCells(t *testing.T) {
 		"%1",
 		display.FieldAgentModel,
 	); got.Text != "gpt" ||
-		got.State != layout.Present {
+		got.State != layout.StatePresent {
 		t.Fatalf("model cell = %+v", got)
 	}
 }
@@ -101,7 +101,7 @@ func TestAHTReasonCellsDistinguishInactiveMissingUnsupportedAndStale(t *testing.
 			quality: aht.DetailQualityCurrent,
 			field:   display.FieldAgentWaitingReason,
 			value:   "permission",
-			state:   layout.Present,
+			state:   layout.StatePresent,
 			text:    "permission",
 		},
 		{
@@ -110,7 +110,7 @@ func TestAHTReasonCellsDistinguishInactiveMissingUnsupportedAndStale(t *testing.
 			quality: aht.DetailQualityCurrent,
 			field:   display.FieldAgentFailureReason,
 			value:   "usage_limit",
-			state:   layout.Present,
+			state:   layout.StatePresent,
 			text:    "usage_limit",
 		},
 		{
@@ -119,7 +119,7 @@ func TestAHTReasonCellsDistinguishInactiveMissingUnsupportedAndStale(t *testing.
 			quality: aht.DetailQualityCurrent,
 			field:   display.FieldAgentFailureReason,
 			value:   "general",
-			state:   layout.Present,
+			state:   layout.StatePresent,
 			text:    "general",
 		},
 		{
@@ -128,7 +128,7 @@ func TestAHTReasonCellsDistinguishInactiveMissingUnsupportedAndStale(t *testing.
 			quality: aht.DetailQualityStale,
 			field:   display.FieldAgentWaitingReason,
 			value:   "permission",
-			state:   layout.Pending,
+			state:   layout.StatePending,
 		},
 		{
 			name:    "stale limit",
@@ -136,27 +136,27 @@ func TestAHTReasonCellsDistinguishInactiveMissingUnsupportedAndStale(t *testing.
 			quality: aht.DetailQualityStale,
 			field:   display.FieldAgentFailureReason,
 			value:   "usage_limit",
-			state:   layout.Pending,
+			state:   layout.StatePending,
 		},
 		{
 			name:    "missing waiting",
 			status:  session.AgentStatusWaiting,
 			quality: aht.DetailQualityMissing,
 			field:   display.FieldAgentWaitingReason,
-			state:   layout.Pending,
+			state:   layout.StatePending,
 		},
 		{
 			name:   "old producer",
 			status: session.AgentStatusWaiting,
 			field:  display.FieldAgentWaitingReason,
-			state:  layout.Pending,
+			state:  layout.StatePending,
 		},
 		{
 			name:    "unsupported waiting",
 			status:  session.AgentStatusWaiting,
 			quality: aht.DetailQualityUnsupported,
 			field:   display.FieldAgentWaitingReason,
-			state:   layout.Unsupported,
+			state:   layout.StateUnsupported,
 		},
 		{
 			name:    "inactive waiting",
@@ -164,7 +164,7 @@ func TestAHTReasonCellsDistinguishInactiveMissingUnsupportedAndStale(t *testing.
 			quality: aht.DetailQualityCurrent,
 			field:   display.FieldAgentWaitingReason,
 			value:   "permission",
-			state:   layout.Absent,
+			state:   layout.StateAbsent,
 		},
 		{
 			name:    "failure while waiting",
@@ -172,7 +172,7 @@ func TestAHTReasonCellsDistinguishInactiveMissingUnsupportedAndStale(t *testing.
 			quality: aht.DetailQualityCurrent,
 			field:   display.FieldAgentFailureReason,
 			value:   "general",
-			state:   layout.Absent,
+			state:   layout.StateAbsent,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -63,7 +63,7 @@ func (local *Local) finishTask(
 			Wrap(err)
 	}
 
-	if err := local.finishTaskWork(ctx, record, work.FinishedByUser); err != nil {
+	if err := local.finishTaskWork(ctx, record, work.FinishReasonByUser); err != nil {
 		return action.FinishedTask{ID: input.Task}, action.Wrap(action.CodePartial, err)
 	}
 
@@ -130,8 +130,8 @@ func (local *Local) RunTaskAction(
 		Window:     name,
 		Status:     task.RunRunning,
 		ExitCode:   0,
-		StartedAt:  time.Now().Unix(),
-		FinishedAt: 0,
+		StartedAtUnix:  time.Now().Unix(),
+		FinishedAtUnix: 0,
 	}
 	if err := service.RecordRun(ctx, id, started); err != nil {
 		return run, oops.In("app").With("operation", "record_task_action").Wrap(err)
@@ -141,7 +141,7 @@ func (local *Local) RunTaskAction(
 	run.ExitCode = &exitCode
 
 	finished := started
-	finished.Status, finished.ExitCode, finished.FinishedAt = task.RunOK, exitCode, time.Now().
+	finished.Status, finished.ExitCode, finished.FinishedAtUnix = task.RunOK, exitCode, time.Now().
 		Unix()
 
 	if exitCode != 0 {

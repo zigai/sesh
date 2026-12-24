@@ -34,7 +34,7 @@ type sessionRowFormats struct {
 	agentsAgent   display.Template
 	inboxGroup    display.Template
 	inboxAgent    display.Template
-	inbox         bool
+	inboxMode         bool
 }
 
 type sessionFormatValues struct {
@@ -53,27 +53,27 @@ func (v sessionFormatValues) ResolveSessionFormatCell(field string) (string, lay
 	info, ok := display.FieldInfo(field)
 	if ok {
 		switch info.Provider {
-		case display.ProviderResource:
+		case display.FieldProviderResource:
 			return v.resolveResourceCell(field)
-		case display.ProviderGH:
+		case display.FieldProviderGH:
 			return v.resolveGHCell(field)
-		case display.ProviderAHT:
+		case display.FieldProviderAHT:
 			return v.resolveAHTCell(field)
-		case display.ProviderCustom:
+		case display.FieldProviderCustom:
 			return v.resolveCustomCell(field)
-		case display.ProviderSession,
-			display.ProviderAgent,
-			display.ProviderClock,
-			display.ProviderGit:
+		case display.FieldProviderSession,
+			display.FieldProviderAgent,
+			display.FieldProviderClock,
+			display.FieldProviderGit:
 		}
 	}
 
 	value := v.ResolveSessionFormatField(field)
 	if value == "" {
-		return "", layout.Absent
+		return "", layout.StateAbsent
 	}
 
-	return value, layout.Present
+	return value, layout.StatePresent
 }
 
 func (v sessionFormatValues) WidgetFrame() int {
@@ -156,18 +156,18 @@ func compileSessionRowFormats(
 		agentsAgent:   agentsAgent,
 		inboxGroup:    inboxGroup,
 		inboxAgent:    inboxAgent,
-		inbox:         slices.Contains(displayModesFrom(settings.DisplayModes), displayModeInbox),
+		inboxMode:         slices.Contains(displayModesFrom(settings.DisplayModes), displayModeInbox),
 	}, nil
 }
 
 func (formats sessionRowFormats) agentRowsUseAny(fields ...string) bool {
 	return formats.agentsAgent.UsesAny(fields...) ||
-		(formats.inbox && formats.inboxAgent.UsesAny(fields...))
+		(formats.inboxMode && formats.inboxAgent.UsesAny(fields...))
 }
 
 func (formats sessionRowFormats) agentRowsUseWidget(widget string) bool {
 	return formats.agentsAgent.UsesWidget(widget) ||
-		(formats.inbox && formats.inboxAgent.UsesWidget(widget))
+		(formats.inboxMode && formats.inboxAgent.UsesWidget(widget))
 }
 
 func withShortcutBadge(format string, defaultFormat string) string {
@@ -284,7 +284,7 @@ func (v sessionFormatValues) ResolveSessionFormatField(field string) string {
 
 func (v sessionFormatValues) resolveResourceCell(field string) (string, layout.State) {
 	if runtime.GOOS != "linux" || remoteAgentRow(v.row, v.agent) {
-		return "", layout.Unsupported
+		return "", layout.StateUnsupported
 	}
 
 	if !v.hasAgent {
@@ -292,7 +292,7 @@ func (v sessionFormatValues) resolveResourceCell(field string) (string, layout.S
 	}
 
 	if v.agent.PaneID == "" || v.agent.PanePID <= 0 {
-		return "", layout.Absent
+		return "", layout.StateAbsent
 	}
 
 	cell := v.model.providerRunner.Cell(providers.Resource, v.agent.PaneID, field)
@@ -315,7 +315,7 @@ func (v sessionFormatValues) resolveResourceSummaryCell(field string) (string, l
 		}
 	}
 
-	return "", layout.Absent
+	return "", layout.StateAbsent
 }
 
 func (v sessionFormatValues) resolveGHCell(field string) (string, layout.State) {
@@ -326,19 +326,19 @@ func (v sessionFormatValues) resolveGHCell(field string) (string, layout.State) 
 
 	if remoteAgentRow(v.row, v.agent) {
 		if recorded != "" {
-			return recorded, layout.Present
+			return recorded, layout.StatePresent
 		}
 
-		return "", layout.Unsupported
+		return "", layout.StateUnsupported
 	}
 
 	if v.agent.PaneID == "" {
-		return "", layout.Absent
+		return "", layout.StateAbsent
 	}
 
 	cell := v.model.providerRunner.Cell(providers.GH, v.agent.PaneID, field)
-	if recorded != "" && cell.State != layout.Present {
-		return recorded, layout.Present
+	if recorded != "" && cell.State != layout.StatePresent {
+		return recorded, layout.StatePresent
 	}
 
 	return cell.Text, cell.State
@@ -836,7 +836,7 @@ func (v sessionFormatValues) sessionAgentContext() string {
 
 func (v sessionFormatValues) agentContext() string {
 	unreadIdle := v.model.agentIdleUnread(v.row, v.agent)
-	context := ansi.Strip(
+	agentContext := ansi.Strip(
 		v.model.formattedAgentSessionContextAt(
 			v.agent,
 			v.now,
@@ -846,13 +846,13 @@ func (v sessionFormatValues) agentContext() string {
 		),
 	)
 
-	if v.contextWidth > 0 && lipgloss.Width(context) > v.contextWidth {
+	if v.contextWidth > 0 && lipgloss.Width(agentContext) > v.contextWidth {
 		return ansi.Strip(
 			v.model.compactAgentSessionContextAt(v.agent, v.now, v.isActivePane, unreadIdle),
 		)
 	}
 
-	return context
+	return agentContext
 }
 
 func agentIdleCount(row session.Session) int {

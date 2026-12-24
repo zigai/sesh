@@ -27,7 +27,7 @@ func ActiveRestores(ctx context.Context, repository *store.Repository) ([]Operat
 			Wrap(ErrRepositoryRequired)
 	}
 
-	catalog, err := repository.Inspect(ctx)
+	catalog, err := repository.ReadCatalog(ctx)
 	if err != nil {
 		return nil, oops.In("snapshot").
 			Code("inspect_failed").
@@ -66,7 +66,7 @@ func RestoreTargetedServer(
 			Wrap(err)
 	}
 
-	catalog, err := repository.Inspect(ctx)
+	catalog, err := repository.ReadCatalog(ctx)
 	if err != nil {
 		return false, oops.In("snapshot").
 			Code("inspect_failed").

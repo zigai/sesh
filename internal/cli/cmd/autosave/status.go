@@ -152,7 +152,7 @@ func logStateUnavailable(ctx context.Context, state string, err error) {
 		Msg("automatic snapshot state could not be read")
 }
 
-func (e Env) historyState() string {
+func (e commandState) historyState() string {
 	if !e.historyKnown {
 		return historyUnavailable
 	}
@@ -164,7 +164,7 @@ func (e Env) historyState() string {
 	return historyRecorded
 }
 
-func (e Env) repositoryState(ctx context.Context) string {
+func (e commandState) repositoryState(ctx context.Context) string {
 	repository, err := e.workspace.OpenExistingRepository(ctx)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -196,7 +196,7 @@ func (e Env) repositoryState(ctx context.Context) string {
 	}
 }
 
-func (e Env) finalSaveState(ctx context.Context) (string, int64) {
+func (e commandState) finalSaveState(ctx context.Context) (string, int64) {
 	status, err := automation.ReadFinalSaveStatus(e.workspace.FinalSaveStatus)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -229,7 +229,7 @@ func decisionStatus(decision automation.DueDecision) string {
 	return "not_due"
 }
 
-func renderAutosaveResult(ctx context.Context, cmd *cobra.Command, env Env, outcome outcome) error {
+func renderAutosaveResult(ctx context.Context, cmd *cobra.Command, env commandState, outcome outcome) error {
 	logAutosaveSkip(ctx, cmd, outcome)
 
 	if clibase.JSONOutputEnabled(ctx, cmd) {
@@ -271,7 +271,7 @@ func logAutosaveSkip(ctx context.Context, cmd *cobra.Command, outcome outcome) {
 	cmd.Annotations[clibase.AnnotationSuccessOwned] = "true"
 }
 
-func payload(env Env, outcome outcome) resultJSON {
+func payload(env commandState, outcome outcome) resultJSON {
 	return resultJSON{
 		Status:           outcome.status,
 		Reason:           outcome.reason,
@@ -299,7 +299,7 @@ func payload(env Env, outcome outcome) resultJSON {
 func renderAutosaveDegraded(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	outcome outcome,
 	err error,
 ) error {

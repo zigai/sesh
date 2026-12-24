@@ -381,7 +381,7 @@ func TestSessionLoadAssignsAndPersistsSessionKeys(t *testing.T) {
 				TmuxServerSocket: "/tmp/sock",
 			},
 		},
-		status: session.StatusComplete,
+		status: session.CatalogStatusComplete,
 	})
 
 	cmd := model.assignLoadedSessionKeys(true)

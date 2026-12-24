@@ -968,7 +968,7 @@ func renderTokens(tokens []token, resolver Resolver) []Part {
 func renderToken(item token, resolver Resolver) Part {
 	value, role := item.text, item.role
 
-	state, stateKnown := layout.Absent, false
+	state, stateKnown := layout.StateAbsent, false
 	if item.field != "" && resolver != nil {
 		value, state = resolver.ResolveSessionFormatCell(item.field)
 		if value == "" && item.fallback != "" {

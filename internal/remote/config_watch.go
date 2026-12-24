@@ -34,7 +34,7 @@ type configGeneration struct {
 type configFileStamp struct {
 	exists  bool
 	size    int64
-	modTime int64
+	modTimeUnixNano int64
 	mode    fs.FileMode
 }
 
@@ -95,7 +95,7 @@ func runConfigWatch(
 ) {
 	defer close(reloads)
 
-	runner := newConfigWatchRunner(ctx, path, interval, load, reloads)
+	runner := openConfigWatchRunner(ctx, path, interval, load, reloads)
 	defer runner.close()
 
 	runner.deliver(ctx)
@@ -144,7 +144,7 @@ func runConfigWatch(
 	}
 }
 
-func newConfigWatchRunner(
+func openConfigWatchRunner(
 	ctx context.Context,
 	path string,
 	interval time.Duration,
@@ -383,13 +383,13 @@ func watchDirectoriesForPath(path string) []string {
 func statConfigPath(path string) configFileStamp {
 	info, err := os.Stat(path)
 	if err != nil {
-		return configFileStamp{exists: false, size: 0, modTime: 0, mode: 0}
+		return configFileStamp{exists: false, size: 0, modTimeUnixNano: 0, mode: 0}
 	}
 
 	return configFileStamp{
 		exists:  true,
 		size:    info.Size(),
-		modTime: info.ModTime().UnixNano(),
+		modTimeUnixNano: info.ModTime().UnixNano(),
 		mode:    info.Mode(),
 	}
 }

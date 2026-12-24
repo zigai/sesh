@@ -300,8 +300,8 @@ func commitMaintenanceFixtures(
 		}
 
 		observation := observationFixture()
-		observation.Manifest.Started = int64(index*2 + 1)
-		observation.Manifest.Finished = int64(index*2 + 2)
+		observation.Manifest.StartedUnixNano = int64(index*2 + 1)
+		observation.Manifest.FinishedUnixNano = int64(index*2 + 2)
 
 		generation, err := repository.Commit(t.Context(), attempt.ID, observation.Manifest, nil)
 		if err != nil {

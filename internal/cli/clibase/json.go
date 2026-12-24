@@ -661,13 +661,13 @@ func documentProblem(docErr config.DocumentError) string {
 	problem, keyJoin := "invalid value", " for "
 
 	switch docErr.Reason {
-	case config.DocumentUnknownKey:
+	case config.DocumentErrorReasonUnknownKey:
 		problem, keyJoin = "unknown key", " "
-	case config.DocumentDuplicateKey:
+	case config.DocumentErrorReasonDuplicateKey:
 		problem, keyJoin = "duplicate key", " "
-	case config.DocumentInvalidType:
+	case config.DocumentErrorReasonInvalidType:
 		problem = "wrong value type"
-	case config.DocumentDecodeError:
+	case config.DocumentErrorReasonDecodeError:
 		if docErr.Key == "" {
 			return "invalid TOML syntax"
 		}

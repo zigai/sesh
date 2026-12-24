@@ -20,7 +20,7 @@ type lossFixture struct {
 	repo        *store.Repository
 	historyPath string
 	buffer      *bytes.Buffer
-	env         Env
+	env         commandState
 }
 
 func newLossFixture(t *testing.T, committed bool) *lossFixture {
@@ -43,7 +43,7 @@ func newLossFixture(t *testing.T, committed bool) *lossFixture {
 		repo:        repo,
 		historyPath: historyPath,
 		buffer:      &bytes.Buffer{},
-		env:         Env{workspace: app.Workspace{History: historyPath}, lastSavedUnix: 1_000},
+		env:         commandState{workspace: app.Workspace{History: historyPath}, lastSavedUnix: 1_000},
 	}
 }
 

@@ -350,7 +350,7 @@ func TestCurrentActiveIdleAgentRecordsViewAndSurvivesSessionChange(t *testing.T)
 
 	persistAgentViewsForTest(t, model)
 
-	if got := model.state.GetLastAgentView(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
+	if got := model.state.LastAgentViewUnixNano(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
 		t.Fatal("current active idle agent did not record viewed state in history")
 	}
 
@@ -416,7 +416,7 @@ func TestDeferringStateStoreTakesAgentViewsWithoutHistoryWrite(t *testing.T) {
 		t.Fatalf("deferred views = %+v, want the current agent pane", store.views)
 	}
 
-	if got := model.state.GetLastAgentView(identity, "%7"); got == 0 {
+	if got := model.state.LastAgentViewUnixNano(identity, "%7"); got == 0 {
 		t.Fatal("deferred agent view is missing from the model's in-memory state")
 	}
 }
@@ -438,7 +438,7 @@ func TestActiveIdleAgentAutoRecordsViewOnLoadAndSurvivesSessionChange(t *testing
 		}},
 	}}})
 
-	if got := model.state.GetLastAgentView(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
+	if got := model.state.LastAgentViewUnixNano(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
 		t.Fatal("current active idle agent view was not automatically recorded on session load")
 	}
 
@@ -482,7 +482,7 @@ func TestMultiAgentSessionSwitchingPaneKeepsViewedAgentVisited(t *testing.T) {
 		},
 	}}})
 
-	if got := model.state.GetLastAgentView(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
+	if got := model.state.LastAgentViewUnixNano(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
 		t.Fatal("agent 1 view was not recorded")
 	}
 
@@ -528,7 +528,7 @@ func TestIdleAgentWithSessionActivityAfterIdleIsViewed(t *testing.T) {
 
 	persistAgentViewsForTest(t, model)
 
-	if got := model.state.GetLastAgentView(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
+	if got := model.state.LastAgentViewUnixNano(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
 		t.Fatal("idle agent with session activity did not record viewed state")
 	}
 }
@@ -571,7 +571,7 @@ func TestIdleAgentWithSessionSwitchAfterIdleIsViewed(t *testing.T) {
 
 	persistAgentViewsForTest(t, model)
 
-	if got := model.state.GetLastAgentView(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
+	if got := model.state.LastAgentViewUnixNano(model.filtered[0].HistoryIdentity(), "%7"); got == 0 {
 		t.Fatal("idle agent with session switch did not record viewed state")
 	}
 }
@@ -809,7 +809,7 @@ func TestAgentChildEnterDefersExactPaneSwitch(t *testing.T) {
 		t.Fatalf("agent command message = %T, want sessionActionResultMsg", rawMsg)
 	}
 
-	if msg.operation != tuiOperationActivateAgentPane || msg.exit.Action != SwitchSession {
+	if msg.operation != tuiOperationActivateAgentPane || msg.exit.Action != ExitActionSwitchSession {
 		t.Fatalf("agent command metadata = %#v, want typed deferred activation", msg)
 	}
 
@@ -857,7 +857,7 @@ func TestAgentChildMouseClickDefersExactPaneSwitch(t *testing.T) {
 
 	msg, ok := cmd().(sessionActionResultMsg)
 	if !ok ||
-		msg.exit.Action != SwitchSession ||
+		msg.exit.Action != ExitActionSwitchSession ||
 		msg.exit.Target.Name != testSupportSessionProjectName ||
 		msg.exit.PaneID != "%9" ||
 		msg.operation != tuiOperationActivateAgentPane {
@@ -901,7 +901,7 @@ func TestAgentHeadingMouseClickSelectsAndEntersSession(t *testing.T) {
 	rawMsg := cmd()
 
 	msg, ok := rawMsg.(sessionActionResultMsg)
-	if !ok || msg.exit.Action != SwitchSession ||
+	if !ok || msg.exit.Action != ExitActionSwitchSession ||
 		msg.exit.Target.Name != testSupportSessionProjectName || msg.exit.PaneID != "" {
 		t.Fatalf(
 			"heading mouse action = %#v/%v, want deferred session switch without pane",

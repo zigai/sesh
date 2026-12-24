@@ -229,7 +229,7 @@ func (r *Repository) generationUsage(ctx context.Context, gen Generation) (int64
 		return 0, 0, addErr
 	}
 
-	return totalGenBytes, manifest.Finished, nil
+	return totalGenBytes, manifest.FinishedUnixNano, nil
 }
 
 func readValidatedManifest(

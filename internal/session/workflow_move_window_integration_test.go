@@ -199,9 +199,9 @@ func TestMoveWindowPreservesAllPanesProcessesAndFocusAndAppendsAfterGaps(t *test
 	}
 
 	state, err := session.NewHistoryStore(fixture.historyPath).Load()
-	if err != nil || state.GetLastAgentView(sourceIdentity, string(before[0].ID)) != 0 ||
-		state.GetLastAgentView(destIdentity, string(before[0].ID)) != 123 ||
-		state.GetLastAgentView(destIdentity, string(before[1].ID)) != 0 {
+	if err != nil || state.LastAgentViewUnixNano(sourceIdentity, string(before[0].ID)) != 0 ||
+		state.LastAgentViewUnixNano(destIdentity, string(before[0].ID)) != 123 ||
+		state.LastAgentViewUnixNano(destIdentity, string(before[1].ID)) != 0 {
 		t.Fatalf("seen/unseen migration failed: %+v, %v", state, err)
 	}
 }

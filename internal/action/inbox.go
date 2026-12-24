@@ -108,7 +108,7 @@ func defineInboxAction(
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    true,
 		check:       nil,
 	}, func(_ Subject, values Values) (InboxInput, error) {

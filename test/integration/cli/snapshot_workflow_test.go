@@ -476,8 +476,8 @@ func TestSnapshotVerifyCompleteNativeFixture(t *testing.T) {
 	manifest := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  now,
-		Finished: now,
+		StartedUnixNano:  now,
+		FinishedUnixNano: now,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",

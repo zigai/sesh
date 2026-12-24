@@ -88,12 +88,12 @@ func (r *RestoreLaunches) Override(
 
 	slices.SortFunc(awake, func(a, b restoredAgent) int {
 		return cmp.Or(
-			cmp.Compare(b.record.CreatedAt, a.record.CreatedAt),
+			cmp.Compare(b.record.CreatedAtUnix, a.record.CreatedAtUnix),
 			cmp.Compare(b.record.ID, a.record.ID),
 		)
 	})
 
-	for _, agent := range awake[r.policy.Resumes(len(awake)):] {
+	for _, agent := range awake[r.policy.ResumeCount(len(awake)):] {
 		launch := agent.pane.Launch
 		harness, _ := apps.LaunchHarness(launch)
 		command := launch.Command()

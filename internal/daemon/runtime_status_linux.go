@@ -21,7 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/zigai/sesh/internal/automation"
-	processintegration "github.com/zigai/sesh/internal/integration/process"
+	"github.com/zigai/sesh/internal/integration/process"
 	"github.com/zigai/sesh/internal/logging"
 	"github.com/zigai/sesh/internal/privatefs"
 )
@@ -602,7 +602,7 @@ func (r *RuntimeReporter) removeSocket() error {
 func currentRuntimeIdentity(ctx context.Context) (runtimeIdentity, error) {
 	pid := os.Getpid()
 
-	identity, err := processintegration.ReadIdentity(ctx, pid)
+	identity, err := process.ReadIdentity(ctx, pid)
 	if err != nil {
 		return runtimeIdentity{}, oops.In("daemon").
 			Code("runtime_status_failed").
@@ -690,7 +690,7 @@ func verifyRuntimeStatus(
 			Wrap(err)
 	}
 
-	identity, err := processintegration.ReadIdentity(ctx, peerPID)
+	identity, err := process.ReadIdentity(ctx, peerPID)
 	if err != nil {
 		return oops.In("daemon").
 			Code("runtime_status_failed").

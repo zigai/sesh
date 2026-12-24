@@ -28,8 +28,8 @@ func multiSessionSnapshotFixture() (model.Manifest, map[string]io.Reader) {
 	m := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  10,
-		Finished: 20,
+		StartedUnixNano:  10,
+		FinishedUnixNano: 20,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",
@@ -242,7 +242,7 @@ func verifyExactSurvivorCatalog(
 ) {
 	t.Helper()
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestRemoveSessionsAllRetirement(t *testing.T) {
 func verifyRetirementCatalog(t *testing.T, r *Repository, sourceID string, mutationID string) {
 	t.Helper()
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func testRewriteNonCurrent(
 		t.Fatalf("rewrite g1 failed: %v", err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +509,7 @@ func testRetireCurrent(t *testing.T, r *Repository, g1PrimeID string, g2 Generat
 		t.Fatal("expected empty survivor")
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -804,7 +804,7 @@ func TestRemoveSessionsIncompleteSourcePreserved(t *testing.T) {
 		t.Fatal("expected survivor generation to remain incomplete")
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -842,7 +842,7 @@ func TestRemoveSessionsSubsequentCollectionAndIdentitySurvival(t *testing.T) {
 		)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

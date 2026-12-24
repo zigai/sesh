@@ -329,7 +329,7 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 	if _, err := store.Update(t.Context(), func(ledger *task.Ledger) error {
 		for i, id := range []string{"t1", "t2", "t3"} {
 			record := projectRecord(ledger.NextID())
-			record.CreatedAt += int64(i)
+			record.CreatedAtUnix += int64(i)
 			record.Directory = "/worktrees/" + id
 			ledger.Put(record)
 		}

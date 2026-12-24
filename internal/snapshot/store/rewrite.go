@@ -382,7 +382,7 @@ func completedRewriteCatalog(
 	catalog.Generations = append(catalog.Generations, Generation{
 		ID: attempt.ID, Sequence: attempt.Sequence,
 		ManifestSHA256: manifestDigest, ManifestSchema: removal.Retained.Version,
-		FinishedUnixNano: removal.Retained.Finished, Complete: removal.Retained.Complete(),
+		FinishedUnixNano: removal.Retained.FinishedUnixNano, Complete: removal.Retained.Complete(),
 	})
 	catalog.Rewrites[index].State = rewriteStateCompleted
 

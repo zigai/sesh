@@ -211,7 +211,7 @@ func verifyRewriteProcessDeath(
 
 	r := openRepository(t, path)
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("catalog corrupt after process death at %s: %v", boundary, err)
 	}

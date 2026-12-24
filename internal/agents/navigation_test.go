@@ -369,7 +369,7 @@ func TestNextIdleWrapsAcrossSessions(t *testing.T) {
 		attentionSession(aht.ActivityIdle, "%3"),
 	})
 
-	target, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal)
+	target, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestNextIdleCurrentSessionSkipsOtherSessions(t *testing.T) {
 		attentionSession(aht.ActivityIdle, "%2"),
 	})
 
-	target, err := navigator.NextIdle(t.Context(), agents.NavigationCurrentSession)
+	target, err := navigator.NextAttention(t.Context(), agents.NavigationScopeCurrentSession)
 	if err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
@@ -434,7 +434,7 @@ func TestNextIdleSkipsRunningAgents(t *testing.T) {
 		attentionSession(aht.ActivityRunning, "%2"),
 	})
 
-	_, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal)
+	_, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal)
 	if !errors.Is(err, agents.ErrNoTargetPane) {
 		t.Fatalf("error = %v, want ErrNoTargetPane", err)
 	}
@@ -463,7 +463,7 @@ func TestNextIdleSelectsInterruptedAgent(t *testing.T) {
 		[]aht.Session{attentionSession(aht.ActivityInterrupted, "%3")},
 	)
 
-	target, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal)
+	target, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +492,7 @@ func TestNextIdleIgnoresAgentsOnOtherServers(t *testing.T) {
 
 	navigator := newFakeNavigator(t, controller, []aht.Session{other})
 
-	_, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal)
+	_, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal)
 	if !errors.Is(err, agents.ErrNoTargetPane) {
 		t.Fatalf("error = %v, want ErrNoTargetPane for another server", err)
 	}
@@ -518,7 +518,7 @@ func TestNextIdleRequiresLiveCurrentPane(t *testing.T) {
 		[]aht.Session{attentionSession(aht.ActivityIdle, "%1")},
 	)
 
-	_, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal)
+	_, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal)
 	if !errors.Is(err, agents.ErrCurrentPaneNotLive) {
 		t.Fatalf("error = %v, want ErrCurrentPaneNotLive", err)
 	}
@@ -579,7 +579,7 @@ func TestNextIdleActivationFailureRestoresHistory(t *testing.T) {
 				[]aht.Session{attentionSession(aht.ActivityIdle, "%1")},
 			)
 
-			_, err := navigator.NextIdle(ctx, agents.NavigationGlobal)
+			_, err := navigator.NextAttention(ctx, agents.NavigationScopeGlobal)
 			if !errors.Is(err, errFakeActivation) {
 				t.Fatalf("error = %v, want the activation error", err)
 			}
@@ -643,7 +643,7 @@ func TestNextIdleReturnsNavigationUnlockFailure(t *testing.T) {
 		[]aht.Session{attentionSession(aht.ActivityIdle, "%1")},
 	)
 
-	_, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal)
+	_, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal)
 	if !errors.Is(err, errFakeRollback) {
 		t.Fatalf("NextIdle error = %v, want unlock cause", err)
 	}
@@ -679,7 +679,7 @@ func TestNextIdleLogsActivationTopology(t *testing.T) {
 		[]aht.Session{attentionSession(aht.ActivityIdle, "%2")},
 	)
 
-	if _, err := navigator.NextIdle(ctx, agents.NavigationGlobal); err != nil {
+	if _, err := navigator.NextAttention(ctx, agents.NavigationScopeGlobal); err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
 
@@ -728,7 +728,7 @@ func TestNextIdleLocalScopeLogsCurrentSession(t *testing.T) {
 		[]aht.Session{attentionSession(aht.ActivityIdle, "%3")},
 	)
 
-	if _, err := navigator.NextIdle(ctx, agents.NavigationCurrentSession); err != nil {
+	if _, err := navigator.NextAttention(ctx, agents.NavigationScopeCurrentSession); err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
 
@@ -908,7 +908,7 @@ func TestCorruptHistoryFailsClosed(t *testing.T) {
 		[]aht.Session{attentionSession(aht.ActivityIdle, "%3")},
 	)
 
-	_, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal)
+	_, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal)
 	if err == nil {
 		t.Fatal("expected failure on corrupt history, got nil")
 	}
@@ -1171,7 +1171,7 @@ func TestNextIdleConcurrentMutationPreservesHistory(t *testing.T) {
 		fakeSource{sessions: []aht.Session{attentionSession(aht.ActivityIdle, "%1")}},
 	)
 
-	_, err := mutatingNav.NextIdle(ctx, agents.NavigationGlobal)
+	_, err := mutatingNav.NextAttention(ctx, agents.NavigationScopeGlobal)
 	if !errors.Is(err, errFakeActivation) {
 		t.Fatalf("error = %v, want errFakeActivation", err)
 	}
@@ -1295,7 +1295,7 @@ func TestNavigationIsolatesHistoryByClientKey(t *testing.T) {
 
 	navigator := newFakeNavigator(t, controller, sessions)
 
-	if _, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal); err != nil {
+	if _, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal); err != nil {
 		t.Fatalf("Client A NextIdle failed: %v", err)
 	}
 
@@ -1308,7 +1308,7 @@ func TestNavigationIsolatesHistoryByClientKey(t *testing.T) {
 		PaneID:       "%1",
 	}
 
-	if _, err := navigator.NextIdle(t.Context(), agents.NavigationGlobal); err != nil {
+	if _, err := navigator.NextAttention(t.Context(), agents.NavigationScopeGlobal); err != nil {
 		t.Fatalf("Client B NextIdle failed: %v", err)
 	}
 

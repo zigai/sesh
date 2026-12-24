@@ -230,7 +230,7 @@ func (s *Service) offered(
 
 	index := slices.IndexFunc(
 		locations,
-		func(l Location) bool { return l.Task == "" && l.names(requested) },
+		func(l Location) bool { return l.Task == "" && l.matches(requested) },
 	)
 	if index < 0 {
 		return emptyLocation(), nil, ErrLocationUnavailable
@@ -248,7 +248,7 @@ func (l Location) createsBranch() bool {
 	return l.Where == WhereNew || l.Remote != ""
 }
 
-func (l Location) names(requested Location) bool {
+func (l Location) matches(requested Location) bool {
 	if l.Where != requested.Where {
 		return false
 	}

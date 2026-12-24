@@ -311,7 +311,7 @@ func executeVerifyWorkerSubprocess(t *testing.T, path string, mutationID string,
 
 	r := openRepository(t, path)
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("Inspect catalog failed: %v", err)
 	}
@@ -328,7 +328,7 @@ func executeVerifyWorkerSubprocess(t *testing.T, path string, mutationID string,
 		t.Fatalf("ResumeRewrite failed in fresh process: %v", err)
 	}
 
-	finalCatalog, err := r.Inspect(t.Context())
+	finalCatalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("final Inspect catalog failed: %v", err)
 	}

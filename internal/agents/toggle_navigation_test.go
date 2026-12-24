@@ -20,7 +20,7 @@ func establishedToggle(t *testing.T) (*agents.Navigator, *fakeController) {
 	controller := &fakeController{current: paneContext(panes[0], "client"), panes: panes}
 
 	n := newFakeNavigator(t, controller, []aht.Session{idleSessionAt(panes[1], 1)})
-	if _, err := n.LatestIdle(t.Context(), agents.NavigationGlobal); err != nil {
+	if _, err := n.LatestIdle(t.Context(), agents.NavigationScopeGlobal); err != nil {
 		t.Fatal(err)
 	}
 
@@ -34,7 +34,7 @@ func TestToggleReturnsRepeatedlyAndReplacesClosedWorkingPane(t *testing.T) {
 
 	n, controller := establishedToggle(t)
 	for _, want := range []string{"%1", "%2", "%1"} {
-		target, err := n.Toggle(t.Context(), agents.NavigationGlobal)
+		target, err := n.Toggle(t.Context(), agents.NavigationScopeGlobal)
 		if err != nil || target.PaneID != want {
 			t.Fatalf("target = %+v, error = %v, want %s", target, err, want)
 		}
@@ -45,14 +45,14 @@ func TestToggleReturnsRepeatedlyAndReplacesClosedWorkingPane(t *testing.T) {
 	controller.panes = controller.panes[1:]
 	controller.current = paneContext(controller.panes[1], "client")
 
-	target, err := n.Toggle(t.Context(), agents.NavigationGlobal)
+	target, err := n.Toggle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%2" {
 		t.Fatalf("replacement target = %+v, error = %v", target, err)
 	}
 
 	controller.current = paneContext(target, "client")
 
-	target, err = n.Toggle(t.Context(), agents.NavigationGlobal)
+	target, err = n.Toggle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%3" {
 		t.Fatalf("replacement return = %+v, error = %v", target, err)
 	}
@@ -85,7 +85,7 @@ func TestToggleRejectsStaleEndpointsAndCorruptStateWithoutNavigation(t *testing.
 
 			var logs bytes.Buffer
 
-			_, err := n.Toggle(zerolog.New(&logs).WithContext(t.Context()), agents.NavigationGlobal)
+			_, err := n.Toggle(zerolog.New(&logs).WithContext(t.Context()), agents.NavigationScopeGlobal)
 			if err == nil || len(controller.activated) != before || logs.Len() != 0 {
 				t.Fatalf(
 					"error = %v, activations = %v, logs = %q",
@@ -120,7 +120,7 @@ func TestToggleActivationFailurePreservesBothStatesAndIndependentRollbackFailure
 
 				_, err := n.Toggle(
 					zerolog.New(&logs).WithContext(t.Context()),
-					agents.NavigationGlobal,
+					agents.NavigationScopeGlobal,
 				)
 				if !errors.Is(err, errFakeActivation) ||
 					errors.Is(err, errFakeRollback) != rollbackFails ||
@@ -170,7 +170,7 @@ func TestFocusOrdinaryPaneAndUnavailableRegistryPreserveLastAgent(t *testing.T) 
 
 				controller.current = paneContext(target, "client")
 
-				target, err = n.Toggle(t.Context(), agents.NavigationGlobal)
+				target, err = n.Toggle(t.Context(), agents.NavigationScopeGlobal)
 				if err != nil || target.PaneID != "%2" {
 					t.Fatalf("target = %+v, error = %v", target, err)
 				}
@@ -184,7 +184,7 @@ func TestAgentNavigationChangesAgentWithoutChangingWorkingPaneAndNoopKeepsPair(t
 	_, controller := establishedToggle(t)
 	n := newFakeNavigator(t, controller, []aht.Session{idleSessionAt(controller.panes[2], 2)})
 
-	target, err := n.LatestIdle(t.Context(), agents.NavigationGlobal)
+	target, err := n.LatestIdle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%3" {
 		t.Fatalf("target = %+v, error = %v", target, err)
 	}
@@ -193,7 +193,7 @@ func TestAgentNavigationChangesAgentWithoutChangingWorkingPaneAndNoopKeepsPair(t
 	pairWrites := len(controller.toggleWrites)
 	historyWrites := len(controller.historyWrites)
 
-	if _, err := n.LatestIdle(t.Context(), agents.NavigationGlobal); err != nil {
+	if _, err := n.LatestIdle(t.Context(), agents.NavigationScopeGlobal); err != nil {
 		t.Fatal(err)
 	}
 
@@ -202,7 +202,7 @@ func TestAgentNavigationChangesAgentWithoutChangingWorkingPaneAndNoopKeepsPair(t
 		t.Fatal("already focused agent changed navigation state")
 	}
 
-	target, err = n.Toggle(t.Context(), agents.NavigationGlobal)
+	target, err = n.Toggle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%1" {
 		t.Fatalf("working target = %+v, error = %v", target, err)
 	}
@@ -228,14 +228,14 @@ func TestFocusLinkedAgentRecognizesOwnerAndKeepsInvokingSession(t *testing.T) {
 
 	controller.current = paneContext(target, "client")
 
-	target, err = n.Toggle(t.Context(), agents.NavigationGlobal)
+	target, err = n.Toggle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%1" {
 		t.Fatalf("linked return = %+v, error = %v", target, err)
 	}
 
 	controller.current = paneContext(target, "client")
 
-	target, err = n.Toggle(t.Context(), agents.NavigationGlobal)
+	target, err = n.Toggle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%2" || target.SessionID != "$1" {
 		t.Fatalf("linked agent = %+v, error = %v", target, err)
 	}

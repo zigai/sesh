@@ -96,8 +96,6 @@ var (
 	errAgentStatusBackoffFactorInvalid = errors.New(
 		"agent_status.backoff_factor must be a finite non-negative number",
 	)
-	errNilConfig = errors.New("cannot validate nil config")
-
 	errRemoteStaleAfterTooShort = errors.New(
 		"invalid remote timing: stale_after must be greater than heartbeat_interval",
 	)
@@ -556,7 +554,7 @@ func ValidateThemeConfig(theme ThemeConfig) error {
 
 func validateConfig(cfg *Config) error {
 	if cfg == nil {
-		return errNilConfig
+		return ErrNilConfig
 	}
 
 	validators := []func() error{

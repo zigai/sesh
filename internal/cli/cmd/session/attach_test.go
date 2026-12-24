@@ -137,10 +137,10 @@ func TestListLiveAttachSessionsDistinguishesNoServerFromQueryError(t *testing.T)
 		t.Fatalf("missing tmux server returned %+v, want empty", live)
 	}
 
-	canceled, cancel := context.WithCancel(t.Context())
+	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := listLiveAttachSessions(canceled, server); !errors.Is(err, context.Canceled) {
+	if _, err := listLiveAttachSessions(canceledCtx, server); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled query error = %v, want context.Canceled", err)
 	}
 }

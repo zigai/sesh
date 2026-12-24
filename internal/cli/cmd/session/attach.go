@@ -204,7 +204,7 @@ func (r *attachReads) hasActiveRestore(ctx context.Context, repoPath string) boo
 	}
 	defer func() { _ = repo.Close() }()
 
-	catalog, err := repo.Inspect(ctx)
+	catalog, err := repo.ReadCatalog(ctx)
 	if err != nil {
 		r.observe(ctx, &r.restore, "restore_operations", err)
 
@@ -346,7 +346,7 @@ func hasAttachedHistory(live []liveAttachSession) bool {
 }
 
 func autosaveLockBusy(ctx context.Context) bool {
-	lock, err := automation.TryAcquireSaveLock(ctx, automation.SaveLockPath())
+	lock, err := automation.AcquireSaveLockNonBlocking(ctx, automation.SaveLockPath())
 	if err != nil {
 		return errors.Is(err, automation.ErrSaveLockBusy)
 	}

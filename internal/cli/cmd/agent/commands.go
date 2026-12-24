@@ -520,7 +520,7 @@ func statusTrackerOptions(
 	resolved config.AgentStatusConfig,
 ) agents.TrackerOptions {
 	opts := agents.DefaultTrackerOptions()
-	opts.Palette = cfg.ResolvedPalette()
+	opts.Palette = cfg.ResolvedStatusStyles()
 	opts.ActiveBypass = resolved.ActiveBypass
 	opts.ClearFailedOnVisit = resolved.ClearFailedOnVisit
 

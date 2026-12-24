@@ -100,7 +100,7 @@ func (f settleFixture) register(t *testing.T, pid int, birth string) string {
 func (f settleFixture) states(t *testing.T) map[string]string {
 	t.Helper()
 
-	catalog, err := f.repository.Inspect(t.Context())
+	catalog, err := f.repository.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

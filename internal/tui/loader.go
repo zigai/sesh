@@ -110,10 +110,10 @@ func loadSessionRows(
 	deps Services,
 	moves ...agentRelocation,
 ) sessionLoadResultMsg {
-	return loadSessionRowsWithOptions(ctx, cfg, deps, inboxModeEnabled(cfg), moves...)
+	return loadSessionRowsWithInbox(ctx, cfg, deps, inboxModeEnabled(cfg), moves...)
 }
 
-func loadSessionRowsWithOptions(
+func loadSessionRowsWithInbox(
 	ctx context.Context,
 	cfg *config.Config,
 	deps Services,
@@ -274,7 +274,7 @@ func loadInitialSessionRows(
 ) sessionLoadResultMsg {
 	deps.Origin = nil
 
-	return loadSessionRowsWithOptions(ctx, cfg, deps, includeInbox)
+	return loadSessionRowsWithInbox(ctx, cfg, deps, includeInbox)
 }
 
 func applyAgentSummaries(
@@ -1375,7 +1375,7 @@ func (m *Model) handleSessionLoadResult(msg sessionLoadResultMsg) tea.Cmd {
 		m.syncTasksCommand(),
 		m.syncWorkCommand(),
 		m.taskRunTickCommand(false),
-		m.assignLoadedSessionKeys(msg.catalogErr == nil && msg.status != session.StatusPartial),
+		m.assignLoadedSessionKeys(msg.catalogErr == nil && msg.status != session.CatalogStatusPartial),
 	}
 
 	if wasLoading {
@@ -1499,7 +1499,7 @@ func (m *Model) handleRefresh() {
 }
 
 func (m *Model) applyCatalogStatus(status session.CatalogStatus) {
-	if status == session.StatusPartial {
+	if status == session.CatalogStatusPartial {
 		m.setDegradedSource(
 			degradedSourceCatalog,
 			"Session list is incomplete: some sources could not be read",

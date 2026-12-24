@@ -147,7 +147,7 @@ func TestOriginSwitchLogsOnlyItsFailureBoundary(t *testing.T) {
 
 	leaked := loggingTestWithCapturedStdStreams(t, func() {
 		trace := pressTestKey(t, model, keyCode(tea.KeyEnter))
-		if len(trace.results) != 1 || trace.quit || model.Result().Action != NoAction {
+		if len(trace.results) != 1 || trace.quit || model.Result().Action != ExitActionNone {
 			t.Fatalf(
 				"failed origin switch trace = %+v, result %+v",
 				trace,
@@ -238,7 +238,7 @@ func checkOriginSelectionOutcome(t *testing.T, refused bool) {
 
 	trace := runActionTrace(t, model, command)
 
-	detach := model.Result().Action == DetachOrigin
+	detach := model.Result().Action == ExitActionDetachOrigin
 	if calls != 1 || detach == refused || trace.quit == refused {
 		t.Fatalf(
 			"calls = %d, detach = %t, quit = %t",
@@ -278,7 +278,7 @@ func TestRemoteEntryDefersSSHUntilPickerCloses(t *testing.T) {
 		t.Fatal("remote entry did not release the picker")
 	}
 
-	if result := model.Result(); result.Action != AttachRemote || result.Target.ID != target.ID {
+	if result := model.Result(); result.Action != ExitActionAttachRemote || result.Target.ID != target.ID {
 		t.Fatalf("Result() = %+v, want a remote attach to %q", result, target.ID)
 	}
 }
@@ -290,7 +290,7 @@ func TestRemoteResumeAttachesItsPaneOnceTheSessionIsListed(t *testing.T) {
 
 	resumed := action.ResumedAgent{Item: "w1", Session: testLiveRef("$4", "api"), Pane: "%6"}
 	if cmd := model.followResume(action.Peer("vps"), resumed); cmd != nil ||
-		model.Result().Action != NoAction {
+		model.Result().Action != ExitActionNone {
 		t.Fatalf("resume before its session is listed = %+v, want the picker open", model.Result())
 	}
 
@@ -308,7 +308,7 @@ func TestRemoteResumeAttachesItsPaneOnceTheSessionIsListed(t *testing.T) {
 	}
 
 	result := model.Result()
-	if result.Action != AttachRemote || result.Target.ID != "$4" ||
+	if result.Action != ExitActionAttachRemote || result.Target.ID != "$4" ||
 		result.Target.RuntimeIdentity.ConnectionID != "vps" || result.PaneID != "%6" {
 		t.Fatalf("Result() = %+v, want a remote attach to vps $4 pane %%6", result)
 	}

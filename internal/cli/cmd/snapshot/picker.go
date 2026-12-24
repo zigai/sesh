@@ -35,7 +35,7 @@ type fileDescriptor interface {
 }
 
 func restorePickerEnabled(cmd *cobra.Command) bool {
-	return cmd != nil && getBoolFlag(cmd, "pick")
+	return cmd != nil && boolFlag(cmd, "pick")
 }
 
 func validateSnapshotRestorePicker(cmd *cobra.Command) error {
@@ -113,7 +113,7 @@ func loadSnapshotPickerEntries(
 	ctx context.Context,
 	repository *store.Repository,
 ) ([]snapshotpicker.Entry, error) {
-	catalog, err := repository.Inspect(ctx)
+	catalog, err := repository.ReadCatalog(ctx)
 	if err != nil {
 		return nil, oops.In("cli").With("operation", "inspect_snapshot_picker_repository").Wrap(err)
 	}
@@ -146,7 +146,7 @@ func loadSnapshotPickerEntries(
 
 		entries = append(entries, pickerEntry(
 			generation,
-			manifest.Finished,
+			manifest.FinishedUnixNano,
 			len(manifest.Sessions),
 			len(manifest.Windows),
 			len(manifest.Panes),

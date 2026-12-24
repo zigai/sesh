@@ -15,7 +15,7 @@ import (
 
 func removalFixture() Manifest {
 	return Manifest{
-		Format: "sesh", Version: Schema, Started: 1, Finished: 2,
+		Format: "sesh", Version: Schema, StartedUnixNano: 1, FinishedUnixNano: 2,
 		Source: Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",
@@ -457,7 +457,7 @@ func assertProvenanceRetained(tb rapid.TB, source Manifest, retained Manifest) {
 	}
 
 	if retained.Format != source.Format || retained.Version != source.Version ||
-		retained.Started != source.Started || retained.Finished != source.Finished {
+		retained.StartedUnixNano != source.StartedUnixNano || retained.FinishedUnixNano != source.FinishedUnixNano {
 		tb.Fatal("retained provenance changed")
 	}
 }

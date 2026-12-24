@@ -27,7 +27,7 @@ var (
 	)
 )
 
-type ServiceManager struct {
+type ServiceCommands struct {
 	Inspect func(context.Context, string, ...string) (string, error)
 	Run     func(context.Context, string, ...string) error
 }
@@ -67,7 +67,7 @@ func RefreshDefinitions(
 	definitions []ServiceDefinition,
 	plans []ArtifactPlan,
 	force bool,
-	manager ServiceManager,
+	manager ServiceCommands,
 ) (ApplyResult, ServiceRefreshResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, serviceRefreshTimeout)
 	defer cancel()
@@ -130,7 +130,7 @@ func RefreshDefinitions(
 func RetireDefinitions(
 	ctx context.Context,
 	retired []ArtifactPlan,
-	manager ServiceManager,
+	manager ServiceCommands,
 ) ([]string, error) {
 	if len(retired) == 0 {
 		return nil, nil
@@ -196,7 +196,7 @@ func RetireDirectoryDefinitions(retired []ArtifactPlan) ([]string, error) {
 	return removed, nil
 }
 
-func UnitStates(ctx context.Context, manager ServiceManager, names []string) ([]UnitState, error) {
+func UnitStates(ctx context.Context, manager ServiceCommands, names []string) ([]UnitState, error) {
 	ctx, cancel := context.WithTimeout(ctx, serviceRefreshTimeout)
 	defer cancel()
 
@@ -223,7 +223,7 @@ func retireDefinition(
 	ctx context.Context,
 	plan ArtifactPlan,
 	state string,
-	manager ServiceManager,
+	manager ServiceCommands,
 ) error {
 	existing, err := readDefinition(plan.Path)
 	if err != nil {
@@ -271,7 +271,7 @@ func removeOwnedDefinition(path string) error {
 
 func restartFailedUnits(
 	ctx context.Context,
-	manager ServiceManager,
+	manager ServiceCommands,
 	names []string,
 ) ([]string, error) {
 	var restarted []string
@@ -296,7 +296,7 @@ func prepareServiceRefresh(
 	definitions []ServiceDefinition,
 	plans []ArtifactPlan,
 	force bool,
-	manager ServiceManager,
+	manager ServiceCommands,
 ) (serviceRefreshPlan, error) {
 	var prepared serviceRefreshPlan
 
@@ -335,7 +335,7 @@ func validateRefreshPlans(definitions []ServiceDefinition, plans []ArtifactPlan)
 			return ErrPlanMismatch
 		}
 
-		if definition.Kind != KindSystemdService && definition.Kind != KindSystemdTimer {
+		if definition.Kind != ServiceKindSystemdService && definition.Kind != ServiceKindSystemdTimer {
 			return ErrUnsupportedPlatform
 		}
 	}
@@ -346,7 +346,7 @@ func validateRefreshPlans(definitions []ServiceDefinition, plans []ArtifactPlan)
 func inspectRefreshDefinition(
 	ctx context.Context,
 	definition ServiceDefinition,
-	manager ServiceManager,
+	manager ServiceCommands,
 	prepared *serviceRefreshPlan,
 ) error {
 	previous, err := readDefinition(definition.Path)
@@ -401,7 +401,7 @@ func systemdStartupDefinition(content string) string {
 	return startup.String()
 }
 
-func (manager ServiceManager) activeState(ctx context.Context, name string) (string, error) {
+func (manager ServiceCommands) activeState(ctx context.Context, name string) (string, error) {
 	state, err := manager.property(ctx, name, "ActiveState")
 	if err != nil {
 		return "", err
@@ -415,7 +415,7 @@ func (manager ServiceManager) activeState(ctx context.Context, name string) (str
 	}
 }
 
-func (manager ServiceManager) property(
+func (manager ServiceCommands) property(
 	ctx context.Context,
 	name string,
 	property string,
@@ -441,7 +441,7 @@ func (manager ServiceManager) property(
 	return strings.TrimSpace(output), nil
 }
 
-func (manager ServiceManager) run(ctx context.Context, arguments ...string) error {
+func (manager ServiceCommands) run(ctx context.Context, arguments ...string) error {
 	run := manager.Run
 	if run == nil {
 		run = runServiceCommand

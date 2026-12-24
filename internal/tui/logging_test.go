@@ -69,7 +69,7 @@ func loggingTestModel(t *testing.T, output *bytes.Buffer) *Model {
 
 	deps := Dependencies{
 		LoadCatalog: func(context.Context) (session.CatalogResult, error) {
-			return session.CatalogResult{Status: session.StatusComplete}, nil
+			return session.CatalogResult{Status: session.CatalogStatusComplete}, nil
 		},
 		TmuxSessionExists:   func(context.Context, string) (bool, error) { return false, nil },
 		TmuxCreateSession:   func(context.Context, string, string) error { return nil },
@@ -267,7 +267,7 @@ func TestLoaderLoggingRecordsOnlyHealthTransitions(t *testing.T) {
 	}
 
 	deps.LoadCatalog = func(context.Context) (session.CatalogResult, error) {
-		return session.CatalogResult{Status: session.StatusComplete}, nil
+		return session.CatalogResult{Status: session.CatalogStatusComplete}, nil
 	}
 
 	if err := model.loadSessions(); err != nil {
@@ -318,7 +318,7 @@ func TestLoaderLoggingRecordsPartialCatalogReloadAsOneDegradation(t *testing.T) 
 	deps.LoadCatalog = func(context.Context) (session.CatalogResult, error) {
 		return session.CatalogResult{
 			Sessions: []session.Session{{ID: "$1", Name: "live", Kind: session.KindLive}},
-			Status:   session.StatusPartial,
+			Status:   session.CatalogStatusPartial,
 		}, errLoggingTestCatalogFailure
 	}
 
@@ -329,7 +329,7 @@ func TestLoaderLoggingRecordsPartialCatalogReloadAsOneDegradation(t *testing.T) 
 	}
 
 	deps.LoadCatalog = func(context.Context) (session.CatalogResult, error) {
-		return session.CatalogResult{Status: session.StatusComplete}, nil
+		return session.CatalogResult{Status: session.CatalogStatusComplete}, nil
 	}
 
 	if err := model.loadSessions(); err != nil {
@@ -365,7 +365,7 @@ func TestSeededPopupStartupStaysPopulatedAndSilent(t *testing.T) {
 
 	model.handleSessionLoadResult(sessionLoadResultMsg{
 		sessions: sessions,
-		status:   session.StatusComplete,
+		status:   session.CatalogStatusComplete,
 	})
 
 	if records := loggingTestRecords(t, &output); len(records) != 0 {
@@ -385,7 +385,7 @@ func TestDeferredFirstFrameLogsAfterPaintWithEndToEndBreakdown(t *testing.T) {
 
 	model.handleSessionLoadResult(sessionLoadResultMsg{
 		sessions: []session.Session{{ID: "$1", Name: "alpha", Kind: session.KindLive}},
-		status:   session.StatusComplete,
+		status:   session.CatalogStatusComplete,
 	})
 
 	if records := loggingTestRecords(t, &output); len(records) != 0 {

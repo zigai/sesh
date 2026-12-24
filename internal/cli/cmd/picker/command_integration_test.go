@@ -36,7 +36,7 @@ func TestPickerCatalogKeepsLiveRowsWhenRepositoryCannotBeOpened(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	services, err := newServices(
+	services, err := openServices(
 		ctx,
 		resolvePickerTestWorkspace(t, config.DefaultConfig(), app.Locations{
 			Socket:     server.Endpoint().SocketPath,
@@ -63,7 +63,7 @@ func TestPickerCatalogKeepsLiveRowsWhenRepositoryCannotBeOpened(t *testing.T) {
 	})
 
 	catalog, err := services.LoadCatalog(ctx)
-	if err == nil || catalog.Status != session.StatusPartial || catalog.SavedErr == nil {
+	if err == nil || catalog.Status != session.CatalogStatusPartial || catalog.SavedErr == nil {
 		t.Fatalf(
 			"catalog status = %q, saved error = %v, error = %v; want a partial catalog that reports the repository",
 			catalog.Status,
@@ -95,7 +95,7 @@ func TestPickerServiceRejectsReplacementSessionBeforeMutation(t *testing.T) {
 	dirs := t.TempDir()
 	cfg := config.DefaultConfig()
 
-	services, err := newServices(ctx, resolvePickerTestWorkspace(t, cfg, app.Locations{
+	services, err := openServices(ctx, resolvePickerTestWorkspace(t, cfg, app.Locations{
 		Socket:     server.Endpoint().SocketPath,
 		Repository: filepath.Join(dirs, "repository"),
 		LeaseRoot:  filepath.Join(dirs, "leases"),
@@ -178,7 +178,7 @@ func TestPickerServicesAHTStorePathRouting(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.AgentStatus.StorePath = "/config/aht.json"
 
-		services, err := newServices(ctx, resolvePickerTestWorkspace(t, cfg, app.Locations{
+		services, err := openServices(ctx, resolvePickerTestWorkspace(t, cfg, app.Locations{
 			Socket: filepath.Join(
 				dirs,
 				"tmux.sock",
@@ -207,7 +207,7 @@ func TestPickerServicesAHTStorePathRouting(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.AgentStatus.StorePath = "/config/base/aht.json"
 
-		services, err := newServices(ctx, resolvePickerTestWorkspace(t, cfg, app.Locations{
+		services, err := openServices(ctx, resolvePickerTestWorkspace(t, cfg, app.Locations{
 			Socket: filepath.Join(
 				dirs,
 				"tmux.sock",

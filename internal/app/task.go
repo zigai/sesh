@@ -434,10 +434,10 @@ func (local *Local) offerTask(
 		return offered, oops.In("app").With("operation", "offer_task").Wrap(err)
 	}
 
-	return OfferedTask(offer), nil
+	return ActionTaskOffer(offer), nil
 }
 
-func OfferedTask(offer task.Offer) action.TaskOffered {
+func ActionTaskOffer(offer task.Offer) action.TaskOffered {
 	offered := action.TaskOffered{
 		Project:    offer.Project,
 		Harnesses:  make([]string, 0, len(offer.Harnesses)),
@@ -462,7 +462,7 @@ func OfferedTask(offer task.Offer) action.TaskOffered {
 
 	for name, ref := range offer.Refs {
 		offered.Refs[name] = action.OfferedRef{
-			Time:    ref.TimeUnix,
+			TimeUnix:    ref.TimeUnix,
 			Subject: ref.Subject,
 			Ahead:   ref.Ahead,
 			Behind:  ref.Behind,
@@ -565,13 +565,13 @@ func (local *Local) openTaskPopup(
 	ctx context.Context,
 	caller action.Caller,
 	_ action.OpenTaskPopup,
-) (action.ClosedTaskPopup, error) {
+) (action.ToggledTaskPopup, error) {
 	_, place, err := local.taskPlace(ctx, caller)
 	if err != nil {
-		return action.ClosedTaskPopup{Task: ""}, err
+		return action.ToggledTaskPopup{Task: ""}, err
 	}
 
-	result := action.ClosedTaskPopup{Task: place.Task}
+	result := action.ToggledTaskPopup{Task: place.Task}
 
 	client, err := local.callerClient(ctx, caller, place)
 	if err != nil {

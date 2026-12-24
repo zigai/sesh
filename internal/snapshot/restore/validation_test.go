@@ -346,14 +346,14 @@ func TestValidatePlanRejectsSelectWindowMissingWindowFinalizationDep(t *testing.
 		len(plan.SourceGraph.Windows),
 		len(plan.SourceGraph.Panes),
 	)
-	ctx := validationContext{
+	validationCtx := validationContext{
 		graph:      plan.SourceGraph,
 		tracker:    &tracker,
 		seenSteps:  make(map[string]int, len(corruptedSteps)),
 		groupNames: make(map[string]model.Bytes),
 	}
 
-	err = validatePlanSteps(corruptedSteps, ctx)
+	err = validatePlanSteps(corruptedSteps, validationCtx)
 	if err == nil {
 		err = tracker.checkFinalizationCoverage(plan.SourceGraph)
 	}
@@ -417,14 +417,14 @@ func TestValidatePlanRejectsSelectPaneBeforePaneTitle(t *testing.T) {
 		len(plan.SourceGraph.Windows),
 		len(plan.SourceGraph.Panes),
 	)
-	ctx := validationContext{
+	validationCtx := validationContext{
 		graph:      plan.SourceGraph,
 		tracker:    &tracker,
 		seenSteps:  make(map[string]int, len(corruptedSteps)),
 		groupNames: make(map[string]model.Bytes),
 	}
 
-	err = validatePlanSteps(corruptedSteps, ctx)
+	err = validatePlanSteps(corruptedSteps, validationCtx)
 	if err == nil {
 		err = tracker.checkFinalizationCoverage(plan.SourceGraph)
 	}

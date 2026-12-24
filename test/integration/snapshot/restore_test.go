@@ -145,7 +145,7 @@ func verifyOperationInCatalog(
 ) {
 	t.Helper()
 
-	catalog, err := repo.Inspect(ctx)
+	catalog, err := repo.ReadCatalog(ctx)
 	if err != nil {
 		t.Fatalf("repo.Inspect failed: %v", err)
 	}

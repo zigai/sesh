@@ -47,7 +47,7 @@ func newFinalSaveStatus() automation.FinalSaveStatus {
 		Bookkeeping:     true,
 		Incomplete:      false,
 		ServerPID:       0,
-		ServerStarted:   0,
+		ServerStartedUnix:   0,
 		Announcement:    false,
 	}
 }
@@ -103,7 +103,7 @@ func runAutosaveSaveIfDue(cmd *cobra.Command, _ []string) error {
 	return executeAutosaveSave(ctx, cmd, env)
 }
 
-func executeAutosaveSave(ctx context.Context, cmd *cobra.Command, env Env) error {
+func executeAutosaveSave(ctx context.Context, cmd *cobra.Command, env commandState) error {
 	processEnv, envErr := env.workspace.ProcessEnvironment()
 	if envErr != nil {
 		return envErr
@@ -143,7 +143,7 @@ func executeAutosaveSave(ctx context.Context, cmd *cobra.Command, env Env) error
 		return skipAutosaveWithoutSessions(ctx, cmd, env, repo)
 	}
 
-	lock, err := automation.TryAcquireSaveLock(ctx, automation.SaveLockPath())
+	lock, err := automation.AcquireSaveLockNonBlocking(ctx, automation.SaveLockPath())
 	if err != nil {
 		return handleAutosaveLockError(ctx, cmd, env, repo, err)
 	}
@@ -161,7 +161,7 @@ func executeAutosaveSave(ctx context.Context, cmd *cobra.Command, env Env) error
 func finishAutosave(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	repo *store.Repository,
 	lock *automation.SaveLock,
 	result engine.SaveResult,
@@ -303,7 +303,7 @@ func runAutosaveFinalSave(cmd *cobra.Command, _ []string) error {
 func runFinalSave(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	announced bool,
 ) (outcome, error, error) {
 	started := time.Now()
@@ -337,7 +337,7 @@ func runFinalSave(
 func executeFinalSave(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	announced bool,
 ) (outcome, automation.FinalSaveStatus, error) {
 	outcome := newOutcome(statusSaved, automation.ReasonShutdownAdmit)
@@ -389,7 +389,7 @@ func executeFinalSave(
 		)
 	}
 
-	status.ServerPID, status.ServerStarted = identity.PID, identity.Started.Unix()
+	status.ServerPID, status.ServerStartedUnix = identity.PID, identity.Started.Unix()
 
 	if skip, restorable := finalSaveSkipReason(
 		ctx,
@@ -476,7 +476,7 @@ func executeFinalSave(
 func finalSaveSkipReason(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	server *gotmux.Server,
 	repo *store.Repository,
 	identity gotmux.ServerIdentity,
@@ -541,19 +541,19 @@ func serverLost(reason string) bool {
 	return reason == "server_gone" || reason == "server_unavailable"
 }
 
-func (e Env) announcedStopSaved(ctx context.Context, identity gotmux.ServerIdentity) bool {
+func (e commandState) announcedStopSaved(ctx context.Context, identity gotmux.ServerIdentity) bool {
 	status, ok := e.readFinalSaveStatus(ctx)
 
 	return ok && status.CoversAnnouncedStop(identity.PID, identity.Started.Unix())
 }
 
-func (e Env) announcedStopSavedRecently(ctx context.Context) bool {
+func (e commandState) announcedStopSavedRecently(ctx context.Context) bool {
 	status, ok := e.readFinalSaveStatus(ctx)
 
 	return ok && status.CoversRecentAnnouncedStop(time.Now(), announcedStopWindow)
 }
 
-func (e Env) readFinalSaveStatus(ctx context.Context) (automation.FinalSaveStatus, bool) {
+func (e commandState) readFinalSaveStatus(ctx context.Context) (automation.FinalSaveStatus, bool) {
 	status, err := automation.ReadFinalSaveStatus(e.workspace.FinalSaveStatus)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -628,7 +628,7 @@ func finalSaveLockFailure(
 	)
 }
 
-func (e Env) failedSaveOutcome(result engine.SaveResult, saveErr error) outcome {
+func (e commandState) failedSaveOutcome(result engine.SaveResult, saveErr error) outcome {
 	outcome := newOutcome(statusFailed, automation.ReasonSaveFailed)
 	outcome.attempt = result.Attempt
 	outcome.generation = result.Generation
@@ -670,7 +670,7 @@ func handleFinalSaveError(
 	outcome.reason = reason
 }
 
-func (e Env) recordFinalSaveBookkeeping(
+func (e commandState) recordFinalSaveBookkeeping(
 	ctx context.Context,
 	outcome *outcome,
 	status *automation.FinalSaveStatus,
@@ -698,7 +698,7 @@ func (e Env) recordFinalSaveBookkeeping(
 	)
 }
 
-func (e Env) maintainAfterAutosave(
+func (e commandState) maintainAfterAutosave(
 	ctx context.Context,
 	repo *store.Repository,
 	decision automation.CompletionDecision,
@@ -736,7 +736,7 @@ func maintainAutosaveRepository(
 func skipAutosaveWithoutServer(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	repo *store.Repository,
 ) error {
 	restorable := env.reportRestorableSessions(ctx, repo)
@@ -753,7 +753,7 @@ func skipAutosaveWithoutServer(
 func skipAutosaveWithoutSessions(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	repo *store.Repository,
 ) error {
 	closeErr := wrapCloseError(repo.Close())
@@ -764,7 +764,7 @@ func skipAutosaveWithoutSessions(
 	return errors.Join(renderAutosaveResult(ctx, cmd, env, empty), closeErr)
 }
 
-func (e Env) recordCompletedAutosave(ctx context.Context, outcome *outcome) error {
+func (e commandState) recordCompletedAutosave(ctx context.Context, outcome *outcome) error {
 	bookkeepingCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bookkeepingTimeout)
 	defer cancel()
 
@@ -784,7 +784,7 @@ func (e Env) recordCompletedAutosave(ctx context.Context, outcome *outcome) erro
 func runLateStartupRestore(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	repo *store.Repository,
 	pending pendingRestore,
 ) error {
@@ -807,7 +807,7 @@ func runLateStartupRestore(
 func skipAutosaveWhileRestorePending(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	repo *store.Repository,
 	pending pendingRestore,
 ) error {
@@ -826,7 +826,7 @@ func skipAutosaveWhileRestorePending(
 func handleAutosaveLockError(
 	ctx context.Context,
 	cmd *cobra.Command,
-	env Env,
+	env commandState,
 	repo *store.Repository,
 	err error,
 ) error {

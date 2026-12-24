@@ -80,7 +80,7 @@ func assertReconciledPublication(t *testing.T, path string, id string) {
 		t.Fatal("reconciliation changed generation identity")
 	}
 
-	catalog, err := reopened.Inspect(t.Context())
+	catalog, err := reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

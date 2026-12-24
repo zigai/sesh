@@ -59,27 +59,27 @@ func TestSavedCatalogPreservesBytesAndNanosecondTimestamp(t *testing.T) {
 }
 
 func TestCatalogAbsentServerRetainsIndependentFailures(t *testing.T) {
-	if !serverAbsent(fmt.Errorf("query: %w", gotmux.ErrNoServer)) {
+	if !ServerAbsent(fmt.Errorf("query: %w", gotmux.ErrNoServer)) {
 		t.Fatal("missing server not classified")
 	}
 
 	for _, cause := range []error{context.Canceled, io.ErrUnexpectedEOF} {
-		if serverAbsent(fmt.Errorf("query: %w", errors.Join(gotmux.ErrNoServer, cause))) {
+		if ServerAbsent(fmt.Errorf("query: %w", errors.Join(gotmux.ErrNoServer, cause))) {
 			t.Fatal("independent failure hidden")
 		}
 	}
 
 	command := &gotmux.CommandError{Err: gotmux.ErrNoServer}
-	if !serverAbsent(command) {
+	if !ServerAbsent(command) {
 		t.Fatal("classified server absence not recognized")
 	}
 
-	if serverAbsent(fmt.Errorf("query: %w", errors.Join(command, io.ErrUnexpectedEOF))) {
+	if ServerAbsent(fmt.Errorf("query: %w", errors.Join(command, io.ErrUnexpectedEOF))) {
 		t.Fatal("classified command hid joined cleanup failure")
 	}
 
 	timedOut := &gotmux.CommandError{Err: command, Timeout: gotmux.TimeoutSourceCaller}
-	if serverAbsent(fmt.Errorf("query: %w", timedOut)) {
+	if ServerAbsent(fmt.Errorf("query: %w", timedOut)) {
 		t.Fatal("nested classified command hid outer timeout")
 	}
 }
@@ -139,8 +139,8 @@ func testSnapshotManifest(sessionName string, dir string, linkCount int) model.M
 	m := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1000,
-		Finished: 2000,
+		StartedUnixNano:  1000,
+		FinishedUnixNano: 2000,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",
@@ -210,7 +210,7 @@ func TestListCatalogNilOptionsReturnsEmpty(t *testing.T) {
 		t.Fatalf("ListCatalog() error = %v, want nil", err)
 	}
 
-	if result.Status != StatusComplete {
+	if result.Status != CatalogStatusComplete {
 		t.Fatalf("result.Status = %v, want complete", result.Status)
 	}
 
@@ -293,7 +293,7 @@ func TestCatalogListsSavedSessionsThroughLockFreeView(t *testing.T) {
 		t.Context(),
 		CatalogOptions{Repository: view, RepositorySource: repoPath},
 	)
-	if err != nil || result.Status != StatusComplete || len(result.Sessions) != 1 {
+	if err != nil || result.Status != CatalogStatusComplete || len(result.Sessions) != 1 {
 		t.Fatalf("catalog through view = %+v, %v; want one complete saved row", result, err)
 	}
 
@@ -321,7 +321,7 @@ func TestCatalogThroughViewOfMissingRepositoryIsComplete(t *testing.T) {
 		t.Context(),
 		CatalogOptions{Repository: view, RepositorySource: repoPath},
 	)
-	if err != nil || result.Status != StatusComplete || len(result.Sessions) != 0 {
+	if err != nil || result.Status != CatalogStatusComplete || len(result.Sessions) != 0 {
 		t.Fatalf("catalog of missing repository = %+v, %v; want complete and empty", result, err)
 	}
 }
@@ -401,7 +401,7 @@ func TestListCatalogConstituentFailureExposesPartialAndError(t *testing.T) {
 		t.Fatal("expected error on constituent failure, got nil")
 	}
 
-	if result.Status != StatusFailed && result.Status != StatusPartial {
+	if result.Status != CatalogStatusFailed && result.Status != CatalogStatusPartial {
 		t.Fatalf("result.Status = %v, want failed or partial", result.Status)
 	}
 
@@ -430,8 +430,8 @@ func TestListCatalogBoundsTotalInventory(t *testing.T) {
 	m := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1,
-		Finished: 2,
+		StartedUnixNano:  1,
+		FinishedUnixNano: 2,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",
@@ -506,7 +506,7 @@ func TestListCatalogBoundsTotalInventory(t *testing.T) {
 		t.Fatalf("ListCatalog() error = %v, want ErrCatalogLimitExceeded", err)
 	}
 
-	if result.Status != StatusPartial {
+	if result.Status != CatalogStatusPartial {
 		t.Fatalf("result.Status = %v, want StatusPartial", result.Status)
 	}
 
@@ -633,7 +633,7 @@ func TestListCatalogFailsLiveListingOnPrefetchError(t *testing.T) {
 			},
 		})
 		if !errors.Is(err, errPrefetch) || !errors.Is(result.LiveErr, errPrefetch) ||
-			result.Status != StatusFailed {
+			result.Status != CatalogStatusFailed {
 			t.Fatalf(
 				"held read %t: ListCatalog() = (%s, live %v), %v; want failed with the prefetch error",
 				held,
@@ -651,7 +651,7 @@ func TestListCatalogOverlapsPrefetchWithSavedSnapshotRead(t *testing.T) {
 		started: savedStarted,
 		listing: store.Listing{
 			Generation: store.Generation{ID: "gen-1"},
-			Finished:   1000,
+			FinishedUnixNano:   1000,
 			Sessions: []store.ListedSession{{
 				ID:        "s0",
 				Name:      model.Bytes("saved-only"),

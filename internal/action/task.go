@@ -20,7 +20,7 @@ var (
 		NeedsClient: true,
 		Interactive: true,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	},
@@ -65,7 +65,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (NewTask, error) {
@@ -111,7 +111,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (OfferTask, error) {
@@ -129,7 +129,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(Subject, Values) (OpenTab, error) { return OpenTab{}, nil }, func(OpenedTab) string { return "" })
@@ -146,12 +146,12 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	},
 		func(Subject, Values) (OpenTaskPopup, error) { return OpenTaskPopup{}, nil },
-		func(ClosedTaskPopup) string { return "" },
+		func(ToggledTaskPopup) string { return "" },
 	)
 
 	TaskRelayout = define(Descriptor{
@@ -167,7 +167,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (RelayoutTask, error) {
@@ -187,7 +187,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, _ Values) (SleepTask, error) {
@@ -206,7 +206,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, _ Values) (WakeTask, error) {
@@ -232,7 +232,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, _ Values) (OpenTask, error) {
@@ -256,7 +256,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: true,
-		Remote:      RemoteOffByDefault,
+		Remote:      RemoteAccessOffByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, values Values) (FinishTask, error) {
@@ -281,7 +281,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: true,
-		Remote:      RemoteOffByDefault,
+		Remote:      RemoteAccessOffByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, _ Values) (MergeTask, error) {
@@ -302,7 +302,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, func(subject Subject, values Values) (RunTaskAction, error) {
@@ -360,7 +360,7 @@ type OfferedLocation struct {
 }
 
 type OfferedRef struct {
-	Time    int64  `json:"time"`
+	TimeUnix    int64  `json:"time"`
 	Subject string `json:"subject"`
 	Ahead   int    `json:"ahead"`
 	Behind  int    `json:"behind"`
@@ -372,7 +372,7 @@ type OpenedTab struct{}
 
 type OpenTaskPopup struct{}
 
-type ClosedTaskPopup struct {
+type ToggledTaskPopup struct {
 	Task string `json:"task"`
 }
 

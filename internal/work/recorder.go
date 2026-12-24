@@ -27,7 +27,7 @@ const maxIssueMessageBytes = 256
 
 type transcriptStamp struct {
 	size    int64
-	modTime int64
+	modTimeUnixNano int64
 }
 
 type Recorder struct {
@@ -329,7 +329,7 @@ func statTranscript(path string) (transcriptStamp, error) {
 		return transcriptStamp{}, fmt.Errorf("stat transcript: %w", err)
 	}
 
-	return transcriptStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}, nil
+	return transcriptStamp{size: info.Size(), modTimeUnixNano: info.ModTime().UnixNano()}, nil
 }
 
 func conversationTitle(conversation history.Conversation) string {

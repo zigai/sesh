@@ -108,7 +108,7 @@ func LoadInto(target *Config, opts ...LoadOption) error {
 		return oops.In("config").
 			Code("config_invalid").
 			With("operation", "load", "reason", "nil_target").
-			Wrap(errNilConfig)
+			Wrap(ErrNilConfig)
 	}
 
 	options := &loadOptions{

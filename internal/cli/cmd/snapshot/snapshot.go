@@ -357,7 +357,7 @@ func runSnapshotHistory(cmd *cobra.Command, _ []string) error {
 		return oops.In("cli").With("operation", "open_repository").Wrap(err)
 	}
 
-	catalog, inspectErr := repo.Inspect(ctx)
+	catalog, inspectErr := repo.ReadCatalog(ctx)
 	if inspectErr != nil {
 		inspectErr = oops.In("cli").With("operation", "inspect_repository").Wrap(inspectErr)
 	}
@@ -567,7 +567,7 @@ func runSnapshotVerify(cmd *cobra.Command, _ []string) error {
 	return renderVerifyTable(cmd, targetGen, manifest)
 }
 
-func getBoolFlag(cmd *cobra.Command, name string) bool {
+func boolFlag(cmd *cobra.Command, name string) bool {
 	if cmd == nil || cmd.Flags().Lookup(name) == nil {
 		return false
 	}

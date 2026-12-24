@@ -90,7 +90,7 @@ func TestAgentNavigationActivatesTargetWindow(t *testing.T) {
 		agents.CurrentTarget{PaneID: current.PaneID},
 	)
 
-	selected, err := navigator.NextIdle(ctx, agents.NavigationGlobal)
+	selected, err := navigator.NextAttention(ctx, agents.NavigationScopeGlobal)
 	if err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestAgentNavigationCrossesWindowsWithinSession(t *testing.T) {
 		agents.CurrentTarget{PaneID: current.PaneID},
 	)
 
-	selected, err := navigator.NextIdle(ctx, agents.NavigationCurrentSession)
+	selected, err := navigator.NextAttention(ctx, agents.NavigationScopeCurrentSession)
 	if err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
@@ -194,7 +194,7 @@ func assertClientFollowsAgent(t *testing.T, explicitClient bool) {
 
 	navigator := newTestNavigator(t, server, statePath, targetSelector)
 
-	selected, err := navigator.NextIdle(ctx, agents.NavigationGlobal)
+	selected, err := navigator.NextAttention(ctx, agents.NavigationScopeGlobal)
 	if err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
@@ -364,7 +364,7 @@ func TestAgentNavigationLeavesUnrelatedClientsUntouched(t *testing.T) {
 		agents.CurrentTarget{PaneID: current.PaneID, Client: invokingClient},
 	)
 
-	if _, err := navigator.NextIdle(ctx, agents.NavigationGlobal); err != nil {
+	if _, err := navigator.NextAttention(ctx, agents.NavigationScopeGlobal); err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
 
@@ -401,7 +401,7 @@ func TestAgentNavigationSkipsStaleRegistryPanes(t *testing.T) {
 		agents.CurrentTarget{PaneID: current.PaneID},
 	)
 
-	_, err = navigator.NextIdle(ctx, agents.NavigationGlobal)
+	_, err = navigator.NextAttention(ctx, agents.NavigationScopeGlobal)
 	if !errors.Is(err, agents.ErrNoTargetPane) {
 		t.Fatalf("error = %v, want ErrNoTargetPane for a reused pane", err)
 	}
@@ -539,7 +539,7 @@ func TestAgentNavigationFocusesSharedWindowInRequestedSession(t *testing.T) {
 		agents.CurrentTarget{PaneID: current.PaneID, SessionID: groupedSessionID},
 	)
 
-	selected, err := navigator.NextIdle(ctx, agents.NavigationCurrentSession)
+	selected, err := navigator.NextAttention(ctx, agents.NavigationScopeCurrentSession)
 	if err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
@@ -645,7 +645,7 @@ func TestAgentNavigationUsesVerifiedAmbientContext(t *testing.T) {
 	statePath := writeRegistry(t, paneFixture(target, string(aht.ActivityWaiting)))
 	navigator := newTestNavigator(t, server, statePath, agents.CurrentTarget{})
 
-	selected, err := navigator.NextIdle(ctx, agents.NavigationGlobal)
+	selected, err := navigator.NextAttention(ctx, agents.NavigationScopeGlobal)
 	if err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
@@ -681,7 +681,7 @@ func TestAgentNavigationRejectsUnverifiedAmbientContext(t *testing.T) {
 	statePath := writeRegistry(t, paneFixture(target, string(aht.ActivityWaiting)))
 	navigator := newTestNavigator(t, server, statePath, agents.CurrentTarget{})
 
-	_, err = navigator.NextIdle(ctx, agents.NavigationGlobal)
+	_, err = navigator.NextAttention(ctx, agents.NavigationScopeGlobal)
 	if !errors.Is(err, agents.ErrCurrentContextUnknown) {
 		t.Fatalf("error = %v, want ErrCurrentContextUnknown for an unverified daemon", err)
 	}
@@ -761,7 +761,7 @@ func assertClientNavigatesNext(
 		agents.CurrentTarget{PaneID: current.PaneID, Client: client},
 	)
 
-	selected, err := nav.NextIdle(ctx, agents.NavigationCurrentSession)
+	selected, err := nav.NextAttention(ctx, agents.NavigationScopeCurrentSession)
 	if err != nil {
 		t.Fatalf("Client %s NextIdle failed: %v", client, err)
 	}
@@ -824,7 +824,7 @@ func TestAgentNavigationBackRejectsRespawnedPaneIncarnation(t *testing.T) {
 		agents.CurrentTarget{PaneID: current.PaneID},
 	)
 
-	if _, err := navigator.NextIdle(ctx, agents.NavigationGlobal); err != nil {
+	if _, err := navigator.NextAttention(ctx, agents.NavigationScopeGlobal); err != nil {
 		t.Fatalf("NextIdle failed: %v", err)
 	}
 

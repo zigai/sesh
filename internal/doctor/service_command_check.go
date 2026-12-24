@@ -94,10 +94,10 @@ func (s *Service) checkServiceUnits() []Result {
 		}
 	}
 
-	return s.serviceUnitsResult(checked, stale, unreadable)
+	return s.unitsResult(checked, stale, unreadable)
 }
 
-func (s *Service) serviceUnitsResult(checked int, stale []string, unreadable []string) []Result {
+func (s *Service) unitsResult(checked int, stale []string, unreadable []string) []Result {
 	if len(stale) > 0 {
 		return []Result{
 			newResult(

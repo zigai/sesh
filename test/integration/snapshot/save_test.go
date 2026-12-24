@@ -208,7 +208,7 @@ func TestSaveLeaseContentionLeavesRepositoryUnchanged(t *testing.T) {
 		t.Fatalf("expected save to fail with deadline exceeded, got: %v", saveErr)
 	}
 
-	catalog, err := r2.Inspect(t.Context())
+	catalog, err := r2.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestSaveCanceledAdmissionLeavesRepositoryUnchanged(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

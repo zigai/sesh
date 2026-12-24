@@ -188,7 +188,7 @@ func TestStandaloneLiveEnterDefersTerminalAttachToApplication(t *testing.T) {
 	model := newTestModelWithDeps(Dependencies{
 		TmuxIsInsideTmux: func() bool { return false },
 		PrepareEntry: func(_ context.Context, s session.Session) (Result, error) {
-			return Result{Action: AttachLocal, Target: s}, nil
+			return Result{Action: ExitActionAttachLocal, Target: s}, nil
 		},
 	})
 	model.mode = modeFullscreen
@@ -218,7 +218,7 @@ func TestStandaloneLiveEnterDefersTerminalAttachToApplication(t *testing.T) {
 	}
 
 	result := res.Result()
-	if result.Action != AttachLocal {
+	if result.Action != ExitActionAttachLocal {
 		t.Fatalf("Result().Action = %v, want AttachLocal", result.Action)
 	}
 
@@ -352,7 +352,7 @@ func TestActionsPreserveImmutableTargetIdentityDuringConcurrentRefresh(t *testin
 
 			<-refreshCompleted
 
-			return Result{Action: SwitchSession, Target: s}, nil
+			return Result{Action: ExitActionSwitchSession, Target: s}, nil
 		},
 	})
 	model.mode = modeInline

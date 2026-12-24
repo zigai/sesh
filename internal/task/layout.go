@@ -28,7 +28,7 @@ const (
 )
 
 const (
-	rearrangeWindow arrangeMode = iota
+	arrangeExistingWindow arrangeMode = iota
 	arrangeNewWindow
 )
 
@@ -85,7 +85,7 @@ func (s *Service) Relayout(ctx context.Context, place Place, name string) error 
 		return taskError("relayout_task", fmt.Errorf("find task window: %w", err))
 	}
 
-	return taskError("relayout_task", s.arrange(ctx, window, record, name, rearrangeWindow, nil))
+	return taskError("relayout_task", s.arrange(ctx, window, record, name, arrangeExistingWindow, nil))
 }
 
 func (s *Service) arrange(
@@ -734,8 +734,8 @@ func (c *cell) split(pane string, sideBySide bool, before bool, size int) {
 	}
 }
 
-func sizeOf(isAdded bool, size int, total int) int {
-	if isAdded {
+func sizeOf(added bool, size int, total int) int {
+	if added {
 		return size
 	}
 

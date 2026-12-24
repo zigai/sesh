@@ -25,7 +25,7 @@ type Policy struct {
 func PolicyFor(cfg *config.Config, descriptor Descriptor) Policy {
 	policy := Policy{
 		Confirm:     descriptor.Destructive,
-		AllowRemote: descriptor.Remote == RemoteOnByDefault,
+		AllowRemote: descriptor.Remote == RemoteAccessOnByDefault,
 	}
 
 	var override config.ActionConfig
@@ -41,7 +41,7 @@ func PolicyFor(cfg *config.Config, descriptor Descriptor) Policy {
 		policy.AllowRemote = *override.AllowRemote
 	}
 
-	if descriptor.Remote == RemoteNever {
+	if descriptor.Remote == RemoteAccessNever {
 		policy.AllowRemote = false
 	}
 
@@ -64,7 +64,7 @@ func ValidateConfig(cfg *config.Config) error {
 			}
 
 			if override.AllowRemote != nil && *override.AllowRemote &&
-				entry.Describe().Remote == RemoteNever {
+				entry.Describe().Remote == RemoteAccessNever {
 				return oops.In("action").
 					Code("config_invalid").
 					With("operation", "validate_config", "reason", "remote_not_supported").

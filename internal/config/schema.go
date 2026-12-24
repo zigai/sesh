@@ -497,9 +497,9 @@ func (c *Config) ResolvedAgentStatusColors() AgentStatusThemeConfig {
 	return colors
 }
 
-func (c *Config) ResolvedPalette() map[string]string {
+func (c *Config) ResolvedStatusStyles() map[string]string {
 	if c == nil {
-		return DefaultConfig().ResolvedPalette()
+		return DefaultConfig().ResolvedStatusStyles()
 	}
 
 	statusCfg := c.AgentStatus

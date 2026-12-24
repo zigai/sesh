@@ -45,7 +45,7 @@ func TestAttentionActionsOwnPrivacySafeNavigationRecords(t *testing.T) {
 
 			n := newFakeNavigator(t, controller, []aht.Session{s})
 			if operation == "toggle" {
-				if _, err := n.LatestIdle(t.Context(), agents.NavigationGlobal); err != nil {
+				if _, err := n.LatestIdle(t.Context(), agents.NavigationScopeGlobal); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -90,13 +90,13 @@ func navigateLoggedAction(
 
 	switch operation {
 	case "waiting":
-		_, err = n.Waiting(ctx, agents.NavigationGlobal)
+		_, err = n.Waiting(ctx, agents.NavigationScopeGlobal)
 	case "failed":
-		_, err = n.Failed(ctx, agents.NavigationGlobal)
+		_, err = n.Failed(ctx, agents.NavigationScopeGlobal)
 	case "unread":
-		_, err = n.UnreadIdle(ctx, agents.NavigationGlobal, nil)
+		_, err = n.UnreadIdle(ctx, agents.NavigationScopeGlobal, nil)
 	case "toggle":
-		_, err = n.Toggle(ctx, agents.NavigationGlobal)
+		_, err = n.Toggle(ctx, agents.NavigationScopeGlobal)
 	}
 
 	if err != nil {
@@ -119,7 +119,7 @@ func TestUnreadIdleUsesObservedTransitionAndReturnsCurrentObservation(t *testing
 		},
 	)
 
-	visit, err := n.UnreadIdle(t.Context(), agents.NavigationGlobal, nil)
+	visit, err := n.UnreadIdle(t.Context(), agents.NavigationScopeGlobal, nil)
 	if err != nil || visit.Pane.PaneID != "%2" ||
 		!visit.ActivityChanged.Equal(idleSessionAt(panes[1], 3).ActivityChangedAt) ||
 		visit.Origin == nil ||
@@ -140,7 +140,7 @@ func TestUnreadIdleUsesObservedTransitionAndReturnsCurrentObservation(t *testing
 	)
 	controller.current = paneContext(panes[1], "client")
 
-	second, err := n.UnreadIdle(t.Context(), agents.NavigationGlobal, visits)
+	second, err := n.UnreadIdle(t.Context(), agents.NavigationScopeGlobal, visits)
 	if err != nil || second.Pane.PaneID != "%3" {
 		t.Fatalf("second = %+v, error = %v", second, err)
 	}
@@ -159,7 +159,7 @@ func TestUnreadIdleUsesObservedTransitionAndReturnsCurrentObservation(t *testing
 
 	last, err := n.UnreadIdle(
 		zerolog.New(&logs).WithContext(t.Context()),
-		agents.NavigationGlobal,
+		agents.NavigationScopeGlobal,
 		visits,
 	)
 	if !errors.Is(err, agents.ErrNoTargetPane) || last.Origin == nil || logs.Len() != 0 {

@@ -145,7 +145,7 @@ func activeWindowID(
 func paneActive(t *testing.T, ctx context.Context, server *gotmux.Server, paneID string) bool {
 	t.Helper()
 
-	panes, err := agents.ObservePanes(ctx, server)
+	panes, err := agents.ReadPanes(ctx, server)
 	if err != nil {
 		t.Fatalf("observing panes: %v", err)
 	}
@@ -181,7 +181,7 @@ func livePaneFor(
 ) agents.PaneLocation {
 	t.Helper()
 
-	panes, err := agents.ObservePanes(ctx, server)
+	panes, err := agents.ReadPanes(ctx, server)
 	if err != nil {
 		t.Fatalf("observing panes: %v", err)
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/zigai/sesh/internal/snapshot/store"
 )
 
-func (e Env) reportRestorableSessions(ctx context.Context, repo *store.Repository) int {
+func (e commandState) reportRestorableSessions(ctx context.Context, repo *store.Repository) int {
 	if e.workspace.History == "" || e.lastSavedUnix <= 0 {
 		return 0
 	}

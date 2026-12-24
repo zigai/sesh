@@ -42,7 +42,7 @@ func TestProcessDeathAtInitializationBoundaries(t *testing.T) {
 
 			reopened := openRepository(t, path)
 
-			catalog, err := reopened.Inspect(t.Context())
+			catalog, err := reopened.ReadCatalog(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +77,7 @@ func TestProcessDeathRepeatedInterruption(t *testing.T) {
 
 	reopened := openRepository(t, path)
 
-	catalog, err := reopened.Inspect(t.Context())
+	catalog, err := reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestProcessDeathConcurrentOpen(t *testing.T) {
 
 	r := openRepository(t, path)
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func runWorkerVerify(t *testing.T, path string) {
 
 	r := openRepository(t, path)
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func runWorkerConcurrent(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

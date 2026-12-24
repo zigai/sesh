@@ -28,8 +28,8 @@ func commitTimedFixture(t *testing.T, r *Repository, started int64, finished int
 	}
 
 	m, artifacts := snapshotFixture()
-	m.Started = started
-	m.Finished = finished
+	m.StartedUnixNano = started
+	m.FinishedUnixNano = finished
 
 	generation, err := r.Commit(t.Context(), attempt.ID, m, artifacts)
 	if err != nil {
@@ -90,7 +90,7 @@ func TestRetentionPolicyCountPruning(t *testing.T) {
 
 	reopened := openRepository(t, path)
 
-	catalog, err := reopened.Inspect(t.Context())
+	catalog, err := reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +450,7 @@ func TestRetentionPreservesLatestAttemptSafeguards(t *testing.T) {
 		t.Fatalf("expected ErrRecoveryRequired after retention with failed attempt, got %v", err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +637,7 @@ func TestRetentionCatalogMembershipOnlyNoPhysicalDeletion(t *testing.T) {
 
 	reopened := openRepository(t, path)
 
-	catalog, err := reopened.Inspect(t.Context())
+	catalog, err := reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -698,7 +698,7 @@ func TestConcurrentRetentionPinDelete(t *testing.T) {
 
 	wg.Go(func() {
 		for range 5 {
-			catalog, err := r.Inspect(ctx)
+			catalog, err := r.ReadCatalog(ctx)
 			if err != nil || len(catalog.Generations) == 0 {
 				continue
 			}
@@ -720,7 +720,7 @@ func TestConcurrentRetentionPinDelete(t *testing.T) {
 	})
 	wg.Wait()
 
-	catalog, err := r.Inspect(ctx)
+	catalog, err := r.ReadCatalog(ctx)
 	if err != nil {
 		t.Fatalf("catalog corrupt after concurrent operations: %v", err)
 	}
@@ -741,7 +741,7 @@ func TestRetentionNoOpDoesNotPublishOrReplaceCatalog(t *testing.T) {
 		commitSnapshotAt(t, r, now)
 	}
 
-	catalogBefore, err := r.Inspect(t.Context())
+	catalogBefore, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -767,7 +767,7 @@ func TestRetentionNoOpDoesNotPublishOrReplaceCatalog(t *testing.T) {
 		}
 	}
 
-	catalogAfter, err := r.Inspect(t.Context())
+	catalogAfter, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -906,7 +906,7 @@ func TestRetentionRemovesGenerationsWithUnsupportedSchema(t *testing.T) {
 				t.Fatalf("removed generations mismatch (-want +got):\n%s", diff)
 			}
 
-			catalog, err := r.Inspect(t.Context())
+			catalog, err := r.ReadCatalog(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -957,8 +957,8 @@ func commitCompleteSnapshotAt(t *testing.T, r *Repository, finishedTime time.Tim
 	}
 
 	m, artifacts := snapshotFixture()
-	m.Started = finishedTime.UnixNano() - int64(time.Millisecond)
-	m.Finished = finishedTime.UnixNano()
+	m.StartedUnixNano = finishedTime.UnixNano() - int64(time.Millisecond)
+	m.FinishedUnixNano = finishedTime.UnixNano()
 	m.Source.Consistency = "checkpoint"
 
 	for i := range m.Evidence {

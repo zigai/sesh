@@ -22,12 +22,12 @@ import (
 const (
 	Version = 3
 
-	FinishedByPR   FinishReason = "pr"
-	FinishedByUser FinishReason = "user"
+	FinishReasonByPR   FinishReason = "pr"
+	FinishReasonByUser FinishReason = "user"
 
-	LinkBranch    LinkSource = "branch"
-	LinkUser      LinkSource = "user"
-	LinkDismissed LinkSource = "dismissed"
+	LinkSourceBranch    LinkSource = "branch"
+	LinkSourceUser      LinkSource = "user"
+	LinkSourceDismissed LinkSource = "dismissed"
 
 	maxFileBytes = 8 << 20
 	idPrefix     = "w"
@@ -218,7 +218,7 @@ func (s *State) Unpin(id string) error {
 
 func (s *State) Link(id string, pr PRLink) error {
 	return s.change(id, func(item *Item) error {
-		pr.Source = LinkUser
+		pr.Source = LinkSourceUser
 		item.PRs = slices.DeleteFunc(
 			item.PRs,
 			func(linked PRLink) bool { return linked.Number == pr.Number },
@@ -233,13 +233,13 @@ func (s *State) Unlink(id string, number int) error {
 	return s.change(id, func(item *Item) error {
 		index := slices.IndexFunc(
 			item.PRs,
-			func(linked PRLink) bool { return linked.Number == number && linked.Source != LinkDismissed },
+			func(linked PRLink) bool { return linked.Number == number && linked.Source != LinkSourceDismissed },
 		)
 		if index < 0 {
 			return ErrNotLinked
 		}
 
-		item.PRs[index].Source = LinkDismissed
+		item.PRs[index].Source = LinkSourceDismissed
 
 		return nil
 	})
@@ -262,15 +262,15 @@ func (i Item) Pinned() bool {
 	return i.PinnedAtUnix != 0
 }
 
-func (i Item) Linked() []PRLink {
+func (i Item) LinkedPRs() []PRLink {
 	return slices.DeleteFunc(
 		slices.Clone(i.PRs),
-		func(pr PRLink) bool { return pr.Source == LinkDismissed },
+		func(pr PRLink) bool { return pr.Source == LinkSourceDismissed },
 	)
 }
 
 func (i Item) PRsEnded() bool {
-	linked := i.Linked()
+	linked := i.LinkedPRs()
 
 	return len(linked) > 0 &&
 		!slices.ContainsFunc(linked, func(pr PRLink) bool { return !pr.Ended() })
@@ -278,7 +278,7 @@ func (i Item) PRsEnded() bool {
 
 func (i Item) latestPREnd() int64 {
 	var latest int64
-	for _, pr := range i.Linked() {
+	for _, pr := range i.LinkedPRs() {
 		latest = max(latest, pr.EndedAtUnix)
 	}
 
@@ -554,7 +554,7 @@ func (i Item) validLifecycle() bool {
 		if i.FinishedAtUnix != 0 {
 			return false
 		}
-	case FinishedByPR, FinishedByUser:
+	case FinishReasonByPR, FinishReasonByUser:
 		if i.FinishedAtUnix == 0 {
 			return false
 		}
@@ -566,7 +566,7 @@ func (i Item) validLifecycle() bool {
 
 	for _, pr := range i.PRs {
 		if pr.Number <= 0 || numbers[pr.Number] ||
-			(pr.Source != LinkBranch && pr.Source != LinkUser && pr.Source != LinkDismissed) {
+			(pr.Source != LinkSourceBranch && pr.Source != LinkSourceUser && pr.Source != LinkSourceDismissed) {
 			return false
 		}
 

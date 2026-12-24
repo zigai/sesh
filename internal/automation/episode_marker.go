@@ -25,7 +25,7 @@ const UnsavedShutdownMarkerName = "unsaved-shutdown.json"
 const maxEpisodeMarkerBytes = 4096
 
 type episodeMarker struct {
-	ReportedFor int64 `json:"reportedFor"`
+	ReportedForUnix int64 `json:"reportedFor"`
 }
 
 func ServerLossMarkerPath(historyPath string) string {
@@ -40,8 +40,8 @@ func UnsavedShutdownMarkerPath(historyPath string) string {
 	return filepath.Join(filepath.Dir(historyPath), UnsavedShutdownMarkerName)
 }
 
-func EpisodeUnreported(path string, stamp int64) (bool, error) {
-	if stamp <= 0 {
+func EpisodeUnreported(path string, stampUnix int64) (bool, error) {
+	if stampUnix <= 0 {
 		return false, nil
 	}
 
@@ -50,11 +50,11 @@ func EpisodeUnreported(path string, stamp int64) (bool, error) {
 		return false, err
 	}
 
-	return marker.ReportedFor != stamp, nil
+	return marker.ReportedForUnix != stampUnix, nil
 }
 
-func RecordEpisodeReported(path string, stamp int64) (returnErr error) {
-	data, err := json.Marshal(episodeMarker{ReportedFor: stamp})
+func RecordEpisodeReported(path string, stampUnix int64) (returnErr error) {
+	data, err := json.Marshal(episodeMarker{ReportedForUnix: stampUnix})
 	if err != nil {
 		return oops.In("automation").
 			Code("episode_marker_failed").
@@ -100,11 +100,11 @@ func readEpisodeMarker(path string) (episodeMarker, error) {
 	dir, name, err := privatefs.OpenParent(path, false)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return episodeMarker{ReportedFor: 0}, nil
+			return episodeMarker{ReportedForUnix: 0}, nil
 		}
 
 		return episodeMarker{
-			ReportedFor: 0,
+			ReportedForUnix: 0,
 		}, oops.In("automation").
 			Code("episode_marker_failed").
 			With("operation", "open_episode_marker_dir").
@@ -121,11 +121,11 @@ func readEpisodeMarkerFile(dir *privatefs.Dir, name string) (episodeMarker, erro
 	file, err := dir.File(name, unix.O_RDONLY)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return episodeMarker{ReportedFor: 0}, nil
+			return episodeMarker{ReportedForUnix: 0}, nil
 		}
 
 		return episodeMarker{
-			ReportedFor: 0,
+			ReportedForUnix: 0,
 		}, oops.In("automation").
 			Code("episode_marker_failed").
 			With("operation", "open_episode_marker").
@@ -137,7 +137,7 @@ func readEpisodeMarkerFile(dir *privatefs.Dir, name string) (episodeMarker, erro
 
 	if err := errors.Join(readErr, closeErr); err != nil {
 		return episodeMarker{
-			ReportedFor: 0,
+			ReportedForUnix: 0,
 		}, oops.In("automation").
 			Code("episode_marker_failed").
 			With("operation", "read_episode_marker").
@@ -145,9 +145,9 @@ func readEpisodeMarkerFile(dir *privatefs.Dir, name string) (episodeMarker, erro
 	}
 
 	marker, err := strictjson.Decode[episodeMarker](data)
-	if err != nil || len(data) > maxEpisodeMarkerBytes || marker.ReportedFor < 0 {
+	if err != nil || len(data) > maxEpisodeMarkerBytes || marker.ReportedForUnix < 0 {
 		return episodeMarker{
-			ReportedFor: 0,
+			ReportedForUnix: 0,
 		}, oops.In("automation").
 			Code("episode_marker_failed").
 			With("operation", "decode_episode_marker").

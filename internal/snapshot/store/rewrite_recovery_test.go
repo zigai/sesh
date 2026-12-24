@@ -54,7 +54,7 @@ func registerPendingRewriteFixture(
 
 	r.fault = nil
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func testResumeRewriteTerminalCompleted(t *testing.T, r *Repository, sourceID st
 func testResumeRewriteTerminalRetired(t *testing.T, r *Repository) {
 	t.Helper()
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestResumeRewritePendingAllSessionRetirement(t *testing.T) {
 		t.Fatalf("unexpected result: state=%s empty=%v", result.State, result.Empty)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func testBoundaryFullySyncedStage(t *testing.T) {
 
 	r.fault = nil
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func testBoundaryRenamedGeneration(t *testing.T) {
 
 	r.fault = nil
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +401,7 @@ func testBoundaryRenamedGeneration(t *testing.T) {
 		t.Fatalf("unexpected res: %+v", res)
 	}
 
-	finalCatalog, err := r.Inspect(t.Context())
+	finalCatalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func testBoundaryPartialStageFiles(t *testing.T) {
 
 	mutationID, removal := registerPendingRewriteFixture(t, r, source.ID, []string{"s0"})
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func testForeignFileInStaging(t *testing.T) {
 	source := commitMultiSessionFixture(t, r)
 	mutationID, _ := registerPendingRewriteFixture(t, r, source.ID, []string{"s0"})
 
-	catalog, _ := r.Inspect(t.Context())
+	catalog, _ := r.ReadCatalog(t.Context())
 	rw := catalog.Rewrites[catalog.rewriteIndex(mutationID)]
 
 	staging, _ := r.root.Child("staging", false)
@@ -546,7 +546,7 @@ func testForeignArtifactInStaging(t *testing.T) {
 	source := commitMultiSessionFixture(t, r)
 	mutationID, _ := registerPendingRewriteFixture(t, r, source.ID, []string{"s0"})
 
-	catalog, _ := r.Inspect(t.Context())
+	catalog, _ := r.ReadCatalog(t.Context())
 	rw := catalog.Rewrites[catalog.rewriteIndex(mutationID)]
 
 	staging, _ := r.root.Child("staging", false)
@@ -578,7 +578,7 @@ func testForeignFileInGenerations(t *testing.T) {
 	source := commitMultiSessionFixture(t, r)
 	mutationID, _ := registerPendingRewriteFixture(t, r, source.ID, []string{"s0"})
 
-	catalog, _ := r.Inspect(t.Context())
+	catalog, _ := r.ReadCatalog(t.Context())
 	rw := catalog.Rewrites[catalog.rewriteIndex(mutationID)]
 
 	generations, _ := r.root.Child("generations", false)
@@ -607,7 +607,7 @@ func testCorruptManifestDigestInGenerations(t *testing.T) {
 	source := commitMultiSessionFixture(t, r)
 	mutationID, _ := registerPendingRewriteFixture(t, r, source.ID, []string{"s0"})
 
-	catalog, _ := r.Inspect(t.Context())
+	catalog, _ := r.ReadCatalog(t.Context())
 	rw := catalog.Rewrites[catalog.rewriteIndex(mutationID)]
 
 	generations, _ := r.root.Child("generations", false)
@@ -638,7 +638,7 @@ func testBothStagingAndGenerationsExist(t *testing.T) {
 	source := commitMultiSessionFixture(t, r)
 	mutationID, _ := registerPendingRewriteFixture(t, r, source.ID, []string{"s0"})
 
-	catalog, _ := r.Inspect(t.Context())
+	catalog, _ := r.ReadCatalog(t.Context())
 	rw := catalog.Rewrites[catalog.rewriteIndex(mutationID)]
 
 	staging, _ := r.root.Child("staging", false)
@@ -666,7 +666,7 @@ func testSourceGenMissingFromCatalog(t *testing.T) {
 	source := commitMultiSessionFixture(t, r)
 	mutationID, _ := registerPendingRewriteFixture(t, r, source.ID, []string{"s0"})
 
-	catalog, _ := r.Inspect(t.Context())
+	catalog, _ := r.ReadCatalog(t.Context())
 	catalog.Generations = slices.DeleteFunc(
 		catalog.Generations,
 		func(g Generation) bool { return g.ID == source.ID },
@@ -693,7 +693,7 @@ func testTamperedPendingSessionsInCatalog(t *testing.T) {
 	source := commitMultiSessionFixture(t, r)
 	mutationID, _ := registerPendingRewriteFixture(t, r, source.ID, []string{"s0"})
 
-	catalog, _ := r.Inspect(t.Context())
+	catalog, _ := r.ReadCatalog(t.Context())
 	idx := catalog.rewriteIndex(mutationID)
 	catalog.Rewrites[idx].Artifacts = []string{"a0"}
 
@@ -734,7 +734,7 @@ func testRewriteCurrentMakesReplacementCurrent(t *testing.T) {
 	r := openRepository(t, path)
 	source := commitMultiSessionFixture(t, r)
 
-	catalog, _ := r.Inspect(t.Context())
+	catalog, _ := r.ReadCatalog(t.Context())
 	if catalog.Current != source.ID {
 		t.Fatalf("expected current to be source %s, got %s", source.ID, catalog.Current)
 	}
@@ -746,7 +746,7 @@ func testRewriteCurrentMakesReplacementCurrent(t *testing.T) {
 		t.Fatalf("ResumeRewrite failed: %v", err)
 	}
 
-	finalCatalog, _ := r.Inspect(t.Context())
+	finalCatalog, _ := r.ReadCatalog(t.Context())
 	if finalCatalog.Current != res.Replacement.ID {
 		t.Fatalf(
 			"expected Current to be replacement %s, got %s",
@@ -776,7 +776,7 @@ func testRewriteOldGenPreservesNewerSaveCurrent(t *testing.T) {
 
 	g2 := commitMultiSessionFixture(t, r)
 
-	catalogAfterSave, _ := r.Inspect(t.Context())
+	catalogAfterSave, _ := r.ReadCatalog(t.Context())
 	if catalogAfterSave.Current != g2.ID {
 		t.Fatalf("expected Current to be new save %s, got %s", g2.ID, catalogAfterSave.Current)
 	}
@@ -786,7 +786,7 @@ func testRewriteOldGenPreservesNewerSaveCurrent(t *testing.T) {
 		t.Fatalf("ResumeRewrite on old generation failed: %v", err)
 	}
 
-	finalCatalog, _ := r.Inspect(t.Context())
+	finalCatalog, _ := r.ReadCatalog(t.Context())
 	if finalCatalog.Current != g2.ID {
 		t.Fatalf(
 			"Current was incorrectly overwritten with old rewrite replacement %s, want %s",
@@ -824,7 +824,7 @@ func testRetiringOldGenPreservesNewerSaveCurrent(t *testing.T) {
 		t.Fatalf("expected retired result, got %+v", res)
 	}
 
-	finalCatalog, _ := r.Inspect(t.Context())
+	finalCatalog, _ := r.ReadCatalog(t.Context())
 	if finalCatalog.Current != g2.ID {
 		t.Fatalf(
 			"retiring older generation cleared Current! got %s, want %s",
@@ -1104,7 +1104,7 @@ func TestResumeRewriteConcurrentDuplicate(t *testing.T) {
 
 	rFinal := openRepository(t, path)
 
-	catalog, err := rFinal.Inspect(t.Context())
+	catalog, err := rFinal.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

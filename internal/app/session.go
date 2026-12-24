@@ -54,7 +54,7 @@ func (local *Local) createSession(
 		return created, oops.In("app").With("operation", "create_session").Wrap(err)
 	}
 
-	row, err := local.findLive(ctx, string(handle.ID()))
+	row, err := local.requireLive(ctx, string(handle.ID()))
 	if err != nil {
 		return created, err
 	}
@@ -265,7 +265,7 @@ func (local *Local) liveTarget(
 		return session.Session{}, action.Wrap(action.CodeInvalidArgument, errLiveRequired)
 	}
 
-	row, err := local.findLive(ctx, ref.ID)
+	row, err := local.requireLive(ctx, ref.ID)
 	if err != nil {
 		return session.Session{}, err
 	}
@@ -282,7 +282,7 @@ func (local *Local) liveTarget(
 	return row, nil
 }
 
-func (local *Local) findLive(ctx context.Context, id string) (session.Session, error) {
+func (local *Local) requireLive(ctx context.Context, id string) (session.Session, error) {
 	rows, err := local.liveSessions(ctx)
 	if err != nil {
 		return session.Session{}, err

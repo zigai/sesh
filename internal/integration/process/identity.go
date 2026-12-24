@@ -41,12 +41,12 @@ func ParseIdentity(s string) (Identity, error) {
 		return Identity{BootID: "", StartTime: 0}, wrapError(ErrMalformedIdentity, "parse_identity")
 	}
 
-	bootID, startStr, ok := strings.Cut(s, ":")
+	bootID, start, ok := strings.Cut(s, ":")
 	if !ok || !isCanonicalUUID(bootID) {
 		return Identity{BootID: "", StartTime: 0}, wrapError(ErrMalformedIdentity, "parse_identity")
 	}
 
-	startTime, ok := parseCanonicalStartTime(startStr)
+	startTime, ok := parseCanonicalStartTime(start)
 	if !ok {
 		return Identity{BootID: "", StartTime: 0}, wrapError(ErrMalformedIdentity, "parse_identity")
 	}

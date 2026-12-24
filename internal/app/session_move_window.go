@@ -73,7 +73,7 @@ func (local *Local) moveWindowTarget(
 	// An ID-only destination from the picker binder is resolved on this local
 	// server, never interpreted as a session name or a remote endpoint.
 	if ref.Name == "" {
-		row, err := local.findLive(ctx, ref.ID)
+		row, err := local.requireLive(ctx, ref.ID)
 		if err != nil {
 			return session.Session{}, err
 		}

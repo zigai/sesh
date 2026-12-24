@@ -76,7 +76,7 @@ func RegisterRestore(t *testing.T, repoPath string, pid int, birth string) strin
 		}
 	}()
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,8 +119,8 @@ func fixtureManifest(digest string, length int64) model.Manifest {
 	return model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  fixtureStarted,
-		Finished: fixtureFinished,
+		StartedUnixNano:  fixtureStarted,
+		FinishedUnixNano: fixtureFinished,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",

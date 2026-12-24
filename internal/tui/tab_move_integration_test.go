@@ -94,7 +94,7 @@ func TestTabMoveMenuThroughDispatcherRefreshesLiveAgentOwnership(t *testing.T) {
 			model.config.Inbox.Collapsed = nil
 			metadata := inbox.State{
 				Version: inbox.Version,
-				Unseen:  []inbox.Unseen{{Key: "untouched", At: 123}},
+				Unseen:  []inbox.Unseen{{Key: "untouched", AtUnixNano: 123}},
 			}
 			model.inbox = metadata
 			model.deps.Inbox = &memoryInbox{state: metadata}

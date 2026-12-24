@@ -1126,8 +1126,8 @@ func commitTestFixture(t *testing.T, r *store.Repository, complete bool) store.G
 	m := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1,
-		Finished: 2,
+		StartedUnixNano:  1,
+		FinishedUnixNano: 2,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",
@@ -1216,8 +1216,8 @@ func commitObservationalTestFixture(t *testing.T, r *store.Repository) store.Gen
 	m := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1,
-		Finished: 2,
+		StartedUnixNano:  1,
+		FinishedUnixNano: 2,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",

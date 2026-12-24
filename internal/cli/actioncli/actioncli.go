@@ -88,7 +88,7 @@ func Command[In, Out any](
 		addParamFlag(cmd, param)
 	}
 
-	if definition.Remote != action.RemoteNever {
+	if definition.Remote != action.RemoteAccessNever {
 		cmd.Flags().
 			String(ConnectionFlag, "", "Run on this configured remote connection instead of this machine")
 	}

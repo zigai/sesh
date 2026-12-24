@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	NavigationGlobal NavigationScope = iota
-	NavigationCurrentSession
+	NavigationScopeGlobal NavigationScope = iota
+	NavigationScopeCurrentSession
 )
 
 const (

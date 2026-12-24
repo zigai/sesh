@@ -103,7 +103,7 @@ func assertSaveBlockedBeforeRegistration(
 		t.Fatalf("contended save reached registration or capture: %#v, %v", blocked, err)
 	}
 
-	catalog, err := contended.Inspect(ctx)
+	catalog, err := contended.ReadCatalog(ctx)
 	if err != nil || len(catalog.Attempts) != 0 {
 		t.Fatalf("contended save changed catalog: %#v, %v", catalog, err)
 	}

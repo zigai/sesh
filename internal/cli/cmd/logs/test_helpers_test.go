@@ -21,9 +21,9 @@ const (
 	exitCodeCancel = action.ExitCodeCanceled
 )
 
-type logReviewWriter func([]byte) (int, error)
+type logWriterFunc func([]byte) (int, error)
 
-func (w logReviewWriter) Write(p []byte) (int, error) { return w(p) }
+func (w logWriterFunc) Write(p []byte) (int, error) { return w(p) }
 
 func runtimeConfig(t *testing.T, level string) (string, string) {
 	t.Helper()
@@ -73,7 +73,7 @@ func executeLogsCommandWithCancellation(
 
 	var output io.Writer = &stdout
 	if canceled {
-		output = logReviewWriter(func(p []byte) (int, error) {
+		output = logWriterFunc(func(p []byte) (int, error) {
 			n, err := stdout.Write(p)
 
 			cancel()

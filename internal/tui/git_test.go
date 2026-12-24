@@ -74,7 +74,7 @@ func gitTestModel(t *testing.T) *Model {
 
 	model.displayMode = displayModeAgents
 	model.applySessionRows(
-		sessionLoadResultMsg{sessions: gitTestSessions(), status: session.StatusComplete},
+		sessionLoadResultMsg{sessions: gitTestSessions(), status: session.CatalogStatusComplete},
 	)
 
 	return model
@@ -434,7 +434,7 @@ func TestAgentGitRefreshKeepsCountsUntilACompleteScanSucceeds(t *testing.T) {
 
 	rows := gitTestSessions()[:1]
 	rows[0].Agents = []session.AgentSession{{PaneID: "%1", CWD: directory}}
-	model.applySessionRows(sessionLoadResultMsg{sessions: rows, status: session.StatusComplete})
+	model.applySessionRows(sessionLoadResultMsg{sessions: rows, status: session.CatalogStatusComplete})
 	model.displayMode = displayModeAgents
 	model = updateTestModel(t, model, tea.WindowSizeMsg{Width: 100, Height: 20})
 	model = updateTestModel(t, model, model.loadAgentGitCommand()())

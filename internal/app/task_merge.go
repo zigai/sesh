@@ -84,7 +84,7 @@ func (local *Local) RunTaskMerge(
 
 	started := task.Run{
 		Action: task.MergeAction, Window: task.MergeAction, Status: task.RunRunning, ExitCode: 0,
-		StartedAt: time.Now().Unix(), FinishedAt: 0,
+		StartedAtUnix: time.Now().Unix(), FinishedAtUnix: 0,
 	}
 	if err := service.RecordRun(ctx, id, started); err != nil {
 		return run, oops.In("app").With("operation", "record_task_merge").Wrap(err)
@@ -121,7 +121,7 @@ func (local *Local) RunTaskMerge(
 	}
 
 	finished := started
-	finished.Status, finished.ExitCode, finished.FinishedAt = task.RunOK, exitCode, time.Now().
+	finished.Status, finished.ExitCode, finished.FinishedAtUnix = task.RunOK, exitCode, time.Now().
 		Unix()
 
 	if mergeErr != nil {

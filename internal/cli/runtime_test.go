@@ -1067,12 +1067,12 @@ func TestHumanFinalizationReportsPrimaryAndCleanupFailures(t *testing.T) {
 
 func (failingRuntimeWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
-type shortWriteReviewWriter func([]byte) (int, error)
+type shortWriteWriterFunc func([]byte) (int, error)
 
-func (w shortWriteReviewWriter) Write(p []byte) (int, error) { return w(p) }
+func (w shortWriteWriterFunc) Write(p []byte) (int, error) { return w(p) }
 
 func TestStreamingBufferDetectsShortWrite(t *testing.T) {
-	writer := shortWriteReviewWriter(func([]byte) (int, error) { return 0, nil })
+	writer := shortWriteWriterFunc(func([]byte) (int, error) { return 0, nil })
 
 	output := commandBuffer{output: writer, streaming: true}
 	if _, err := output.Write([]byte("record\n")); !errors.Is(err, io.ErrShortWrite) {

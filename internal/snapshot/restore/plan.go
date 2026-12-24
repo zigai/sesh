@@ -54,7 +54,7 @@ func BuildPlan(m model.Manifest, selected []string) (Plan, error) {
 	// configuration on the target tmux server stays authoritative.
 	m = withoutPinnedWindowSize(m)
 
-	requested, err := validateSelection(m, selected)
+	requested, err := resolveSelection(m, selected)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -169,7 +169,7 @@ func validatePaneTitles(panes []model.Pane) error {
 	return nil
 }
 
-func validateSelection(m model.Manifest, selected []string) ([]string, error) {
+func resolveSelection(m model.Manifest, selected []string) ([]string, error) {
 	if len(selected) == 0 {
 		return nil, planFailure("selection", "empty_selection", ErrInvalid)
 	}

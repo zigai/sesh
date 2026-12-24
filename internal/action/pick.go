@@ -18,7 +18,7 @@ var PickPopup = define(Descriptor{
 	NeedsClient: true,
 	Interactive: true,
 	Destructive: false,
-	Remote:      RemoteNever,
+	Remote:      RemoteAccessNever,
 	InPicker:    false,
 	check:       nil,
 }, func(_ Subject, values Values) (OpenPicker, error) {

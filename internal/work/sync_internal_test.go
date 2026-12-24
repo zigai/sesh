@@ -67,11 +67,11 @@ func synced(item Item, found ...PRLink) Item {
 func TestAnOpenPullRequestThatMergesFinishesTheItem(t *testing.T) {
 	for _, ended := range []task.PRState{task.PRMerged, task.PRClosed} {
 		item := synced(
-			linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkBranch)),
+			linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkSourceBranch)),
 			prOpenedBeforeStart(4, ended, ""),
 		)
 
-		if !item.Finished() || item.FinishedBy != FinishedByPR || item.PRs[0].Source != LinkBranch {
+		if !item.Finished() || item.FinishedBy != FinishReasonByPR || item.PRs[0].Source != LinkSourceBranch {
 			t.Errorf(
 				"after the pull request was %s, item = %+v, want it finished by its pull request",
 				ended,
@@ -84,8 +84,8 @@ func TestAnOpenPullRequestThatMergesFinishesTheItem(t *testing.T) {
 func TestABranchPullRequestOpenedAndMergedBetweenSyncsFinishesTheItem(t *testing.T) {
 	item := synced(linkedItem(), prOpenedBeforeStart(4, task.PRMerged, ""))
 
-	if !item.Finished() || item.FinishedBy != FinishedByPR || len(item.Linked()) != 1 ||
-		item.PRs[0].Source != LinkBranch {
+	if !item.Finished() || item.FinishedBy != FinishReasonByPR || len(item.LinkedPRs()) != 1 ||
+		item.PRs[0].Source != LinkSourceBranch {
 		t.Errorf(
 			"item = %+v, want the merged pull request linked and the item finished by it",
 			item,
@@ -118,7 +118,7 @@ func TestABranchPullRequestOpenedAfterTheLastTurnIsNotLinked(t *testing.T) {
 }
 
 func TestALinkedPullRequestOutsideTheConversationIsStillRefreshed(t *testing.T) {
-	linked := prOpenedBeforeStart(4, task.PROpen, LinkUser)
+	linked := prOpenedBeforeStart(4, task.PROpen, LinkSourceUser)
 	linked.CreatedAtUnix = startedAt - 7200
 
 	quiet := linkedItem(linked)
@@ -131,13 +131,13 @@ func TestALinkedPullRequestOutsideTheConversationIsStillRefreshed(t *testing.T) 
 		quiet,
 		refreshed,
 	); item.PRs[0].URL != refreshed.URL ||
-		item.PRs[0].Source != LinkUser {
+		item.PRs[0].Source != LinkSourceUser {
 		t.Errorf("item = %+v, want #4 refreshed and still linked by the user", item)
 	}
 }
 
 func TestAPullRequestThatEndedBeforeTheLatestPromptDoesNotFinishTheItem(t *testing.T) {
-	prompted := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkBranch))
+	prompted := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkSourceBranch))
 	prompted.PromptAtUnix = startedAt + 120
 
 	if item := synced(
@@ -153,11 +153,11 @@ func TestAPullRequestThatEndedBeforeTheLatestPromptDoesNotFinishTheItem(t *testi
 }
 
 func TestAPromptThatFollowedTheMergeReopensAnItemTheSyncFinishedFirst(t *testing.T) {
-	item := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkBranch))
+	item := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkSourceBranch))
 	item.Harness = "claude"
 
 	finished := synced(item, prOpenedBeforeStart(4, task.PRMerged, ""))
-	if !finished.Finished() || finished.FinishedBy != FinishedByPR {
+	if !finished.Finished() || finished.FinishedBy != FinishReasonByPR {
 		t.Fatalf("item = %+v, want it finished by its pull request", finished)
 	}
 
@@ -183,9 +183,9 @@ func TestAResumedItemWhosePullRequestEndedBeforeIsNotFinishedAgain(t *testing.T)
 	state := State{
 		Version: Version,
 		LastID:  1,
-		Items:   []Item{linkedItem(prOpenedBeforeStart(4, task.PRMerged, LinkBranch))},
+		Items:   []Item{linkedItem(prOpenedBeforeStart(4, task.PRMerged, LinkSourceBranch))},
 	}
-	state.Items[0].FinishedAtUnix, state.Items[0].FinishedBy = startedAt+90, FinishedByPR
+	state.Items[0].FinishedAtUnix, state.Items[0].FinishedBy = startedAt+90, FinishReasonByPR
 
 	if err := state.Reopen("w1", time.Unix(startedAt+600, 0)); err != nil {
 		t.Fatalf("Reopen() error = %v", err)
@@ -197,7 +197,7 @@ func TestAResumedItemWhosePullRequestEndedBeforeIsNotFinishedAgain(t *testing.T)
 }
 
 func TestATaskItemIsNeitherLinkedNorFinishedBySync(t *testing.T) {
-	inTask := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkUser))
+	inTask := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkSourceUser))
 	inTask.Task = "t3"
 
 	if item := synced(
@@ -211,7 +211,7 @@ func TestATaskItemIsNeitherLinkedNorFinishedBySync(t *testing.T) {
 }
 
 func TestAPinnedItemStaysOpenWhenItsPullRequestEnds(t *testing.T) {
-	pinned := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkBranch))
+	pinned := linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkSourceBranch))
 	pinned.PinnedAtUnix = syncedAt.Unix()
 
 	if item := synced(pinned, prOpenedBeforeStart(4, task.PRMerged, "")); item.Finished() {
@@ -222,8 +222,8 @@ func TestAPinnedItemStaysOpenWhenItsPullRequestEnds(t *testing.T) {
 func TestAnItemWithAnOpenLinkedPullRequestStaysOpen(t *testing.T) {
 	item := synced(
 		linkedItem(
-			prOpenedBeforeStart(4, task.PROpen, LinkBranch),
-			prOpenedBeforeStart(9, task.PROpen, LinkUser),
+			prOpenedBeforeStart(4, task.PROpen, LinkSourceBranch),
+			prOpenedBeforeStart(9, task.PROpen, LinkSourceUser),
 		),
 		prOpenedBeforeStart(4, task.PRMerged, ""),
 		prOpenedBeforeStart(9, task.PROpen, ""),
@@ -237,14 +237,14 @@ func TestAnItemWithAnOpenLinkedPullRequestStaysOpen(t *testing.T) {
 func TestAnUnlinkedPullRequestIsNotLinkedAgainOrCounted(t *testing.T) {
 	item := synced(
 		linkedItem(
-			prOpenedBeforeStart(4, task.PROpen, LinkDismissed),
-			prOpenedBeforeStart(9, task.PROpen, LinkUser),
+			prOpenedBeforeStart(4, task.PROpen, LinkSourceDismissed),
+			prOpenedBeforeStart(9, task.PROpen, LinkSourceUser),
 		),
 		prOpenedBeforeStart(4, task.PROpen, ""),
 		prOpenedBeforeStart(9, task.PRMerged, ""),
 	)
 
-	if item.PRs[0].Source != LinkDismissed || !item.Finished() {
+	if item.PRs[0].Source != LinkSourceDismissed || !item.Finished() {
 		t.Errorf("item = %+v, want #4 still unlinked and the item finished by #9", item)
 	}
 }
@@ -253,7 +253,7 @@ func TestABranchChangeKeepsTheEarlierPullRequestLinked(t *testing.T) {
 	state := State{
 		Version: Version,
 		LastID:  1,
-		Items:   []Item{linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkBranch))},
+		Items:   []Item{linkedItem(prOpenedBeforeStart(4, task.PROpen, LinkSourceBranch))},
 	}
 	state.apply(
 		map[string]refresh{
@@ -266,7 +266,7 @@ func TestABranchChangeKeepsTheEarlierPullRequestLinked(t *testing.T) {
 		syncedAt,
 	)
 
-	if linked := state.Items[0].Linked(); len(linked) != 2 || state.Items[0].Branch != "next" {
+	if linked := state.Items[0].LinkedPRs(); len(linked) != 2 || state.Items[0].Branch != "next" {
 		t.Errorf("item = %+v, want #4 and #7 linked on branch next", state.Items[0])
 	}
 }
@@ -305,7 +305,7 @@ func TestGitHubPullRequestTimesBecomeTheLinkLifetime(t *testing.T) {
 func finishedAt(id string, at time.Time, dir string) Item {
 	item := linkedItem()
 	item.ID, item.Conversation, item.Directory = id, id, dir
-	item.FinishedAtUnix, item.FinishedBy = at.Unix(), FinishedByUser
+	item.FinishedAtUnix, item.FinishedBy = at.Unix(), FinishReasonByUser
 
 	return item
 }
@@ -541,7 +541,7 @@ printf '%s' '[{"number":9,"state":"OPEN","url":"https://example.test/pull/9","is
 	linked := map[string][]int{}
 
 	for _, item := range state.Items {
-		for _, pr := range item.Linked() {
+		for _, pr := range item.LinkedPRs() {
 			linked[item.ID] = append(linked[item.ID], pr.Number)
 		}
 	}
@@ -554,7 +554,7 @@ printf '%s' '[{"number":9,"state":"OPEN","url":"https://example.test/pull/9","is
 func TestAMissingGHStopsPullRequestLookupsForLaterItems(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 
-	first := linkedItem(prOpenedBeforeStart(5, task.PROpen, LinkBranch))
+	first := linkedItem(prOpenedBeforeStart(5, task.PROpen, LinkSourceBranch))
 	first.Directory = t.TempDir()
 
 	second := first

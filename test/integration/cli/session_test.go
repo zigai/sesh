@@ -1032,7 +1032,7 @@ func (f *cliSessionFixture) savedGenerationNames(t *testing.T) []string {
 		}
 	}()
 
-	catalog, err := repo.Inspect(t.Context())
+	catalog, err := repo.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

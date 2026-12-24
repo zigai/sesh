@@ -41,7 +41,7 @@ func stagedRewriteFixture(t *testing.T) (*Repository, string, Rewrite) {
 
 	r.fault = nil
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestResumeRewriteRetainsUnsafeEntryCause(t *testing.T) {
 func assertPendingRewriteSource(t *testing.T, r *Repository, rw Rewrite) {
 	t.Helper()
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

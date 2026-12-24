@@ -17,7 +17,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (OpenProject, error) {
@@ -37,7 +37,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (CloneProject, error) {
@@ -64,7 +64,7 @@ var (
 		NeedsClient: true,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	}, func(_ Subject, values Values) (CreateProject, error) {
@@ -83,7 +83,7 @@ var (
 		NeedsClient: true,
 		Interactive: true,
 		Destructive: false,
-		Remote:      RemoteNever,
+		Remote:      RemoteAccessNever,
 		InPicker:    false,
 		check:       nil,
 	},

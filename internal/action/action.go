@@ -27,9 +27,9 @@ const (
 )
 
 const (
-	RemoteNever RemoteAccess = iota
-	RemoteOffByDefault
-	RemoteOnByDefault
+	RemoteAccessNever RemoteAccess = iota
+	RemoteAccessOffByDefault
+	RemoteAccessOnByDefault
 )
 
 const (

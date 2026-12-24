@@ -30,9 +30,9 @@ func NewBridgeClient(socketPath string, token string) *BridgeClient {
 	return &BridgeClient{SocketPath: socketPath, Token: token, Timeout: bridgeClientTimeout}
 }
 
-func (client *BridgeClient) GetCatalog(ctx context.Context) (BridgeCatalog, error) {
+func (client *BridgeClient) FetchCatalog(ctx context.Context) (BridgeCatalog, error) {
 	response, err := client.exchange(ctx, Message{
-		Type: TypeCatalogRequest, Token: "", OK: false, Error: "",
+		Type: MessageTypeCatalogRequest, Token: "", OK: false, Error: "",
 		OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 		OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -41,7 +41,7 @@ func (client *BridgeClient) GetCatalog(ctx context.Context) (BridgeCatalog, erro
 		return BridgeCatalog{}, oops.In("remote").With("operation", "get_catalog").Wrap(err)
 	}
 
-	if response.Type != TypeCatalogResponse || !response.OK {
+	if response.Type != MessageTypeCatalogResponse || !response.OK {
 		return BridgeCatalog{}, oops.In("remote").
 			With("operation", "get_catalog").
 			With("reason", response.Error).
@@ -62,7 +62,7 @@ func (client *BridgeClient) RequestSwitch(
 	target OriginSession,
 ) error {
 	response, err := client.exchange(ctx, Message{
-		Type:                  TypeSwitchRequest,
+		Type:                  MessageTypeSwitchRequest,
 		Token:                 "",
 		OK:                    false,
 		Error:                 "",
@@ -82,7 +82,7 @@ func (client *BridgeClient) RequestSwitch(
 		return oops.In("remote").With("operation", "request_switch").Wrap(err)
 	}
 
-	if response.Type != TypeSwitchResponse || !response.OK {
+	if response.Type != MessageTypeSwitchResponse || !response.OK {
 		return oops.In("remote").
 			With("operation", "request_switch").
 			With("reason", response.Error).
@@ -98,7 +98,7 @@ func (client *BridgeClient) RequestOpen(ctx context.Context, target OpenTarget) 
 	}
 
 	response, err := client.exchange(ctx, Message{
-		Type:                  TypeOpenRequest,
+		Type:                  MessageTypeOpenRequest,
 		Token:                 "",
 		OK:                    false,
 		Error:                 "",
@@ -118,7 +118,7 @@ func (client *BridgeClient) RequestOpen(ctx context.Context, target OpenTarget) 
 		return oops.In("remote").With("operation", "request_open").Wrap(err)
 	}
 
-	if response.Type != TypeOpenResponse || !response.OK {
+	if response.Type != MessageTypeOpenResponse || !response.OK {
 		return oops.In("remote").
 			With("operation", "request_open").
 			With("reason", response.Error).
@@ -193,7 +193,7 @@ func (client *BridgeClient) exchange(parent context.Context, request Message) (M
 
 func authenticateBridge(connection net.Conn, reader *bufio.Reader, token string) error {
 	if err := WriteMessage(connection, Message{
-		Type: TypeAuthRequest, Token: token, OK: false, Error: "",
+		Type: MessageTypeAuthRequest, Token: token, OK: false, Error: "",
 		OriginID: "", OriginLabel: "", CatalogGeneration: 0, Sessions: nil, TargetID: "",
 		TargetServerPID: 0, TargetServerStartedAt: time.Time{}, TargetCreatedAt: time.Time{},
 		OpenTarget: "", OpenLine: 0, OpenColumn: 0,
@@ -206,7 +206,7 @@ func authenticateBridge(connection net.Conn, reader *bufio.Reader, token string)
 		return oops.In("remote").With("operation", "authenticate_bridge").Wrap(err)
 	}
 
-	if authResponse.Type != TypeAuthResponse || !authResponse.OK {
+	if authResponse.Type != MessageTypeAuthResponse || !authResponse.OK {
 		return oops.In("remote").With("operation", "authenticate_bridge").Wrap(ErrBridgeAuthFailed)
 	}
 

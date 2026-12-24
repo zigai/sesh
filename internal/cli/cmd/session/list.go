@@ -214,7 +214,7 @@ func hintSavedSessions(cmd *cobra.Command, server *gotmux.Server, empty bool) {
 	if empty {
 		count = engine.RestorableSessionCount(cmd.Context(), repo)
 	} else {
-		missing = engine.FindUnrestored(cmd.Context(), server, repo).Sessions
+		missing = engine.UnrestoredSessions(cmd.Context(), server, repo).Sessions
 	}
 
 	if err := repo.Close(); err != nil {

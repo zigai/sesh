@@ -485,7 +485,7 @@ func drawManifest(rt *rapid.T) Manifest {
 	poolSize := rapid.IntRange(0, 3).Draw(rt, "artifactCount")
 
 	m := Manifest{
-		Format: "sesh", Version: Schema, Started: 1, Finished: 2,
+		Format: "sesh", Version: Schema, StartedUnixNano: 1, FinishedUnixNano: 2,
 		Source: Source{
 			TmuxVersion: "3.6", LibraryVersion: "v0.3.0", Consistency: "observed",
 			Options:     drawOptions(rt, "server"),

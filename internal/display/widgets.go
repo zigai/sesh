@@ -21,7 +21,7 @@ func renderWidget(
 	value string,
 	state layout.State,
 ) (string, string, layout.State) {
-	if state == layout.Unsupported {
+	if state == layout.StateUnsupported {
 		return "", "", state
 	}
 
@@ -40,20 +40,20 @@ func renderWidget(
 }
 
 func renderBarWidget(item token, value string, state layout.State) (string, string, layout.State) {
-	if state == layout.Pending {
+	if state == layout.StatePending {
 		return strings.Repeat("░", item.width), "muted", state
 	}
 
-	if state != layout.Present {
+	if state != layout.StatePresent {
 		return "", "", state
 	}
 
 	percent, err := strconv.Atoi(value)
 	if err != nil {
-		return "", "", layout.Absent
+		return "", "", layout.StateAbsent
 	}
 
-	return percentageBar(percent, item.width), item.role, layout.Present
+	return percentageBar(percent, item.width), item.role, layout.StatePresent
 }
 
 func renderTodoWidget(
@@ -63,20 +63,20 @@ func renderTodoWidget(
 	state layout.State,
 ) (string, string, layout.State) {
 	other, otherState := resolver.ResolveSessionFormatCell(item.secondary)
-	if otherState == layout.Unsupported {
-		return "", "", layout.Unsupported
+	if otherState == layout.StateUnsupported {
+		return "", "", layout.StateUnsupported
 	}
 
 	barWidth := item.width - fractionPrefixWidth
-	if state == layout.Pending || otherState == layout.Pending {
-		return "--/-- " + strings.Repeat("▱", barWidth), "muted", layout.Pending
+	if state == layout.StatePending || otherState == layout.StatePending {
+		return "--/-- " + strings.Repeat("▱", barWidth), "muted", layout.StatePending
 	}
 
 	done, doneErr := strconv.Atoi(value)
 
 	total, totalErr := strconv.Atoi(other)
 	if doneErr != nil || totalErr != nil || total <= 0 {
-		return "", "", layout.Absent
+		return "", "", layout.StateAbsent
 	}
 
 	done = min(max(done, 0), widgetCountCap)
@@ -93,18 +93,18 @@ func renderTodoWidget(
 	) + strings.Repeat(
 		"▱",
 		barWidth-filled,
-	), item.role, layout.Present
+	), item.role, layout.StatePresent
 }
 
 func renderSpinnerWidget(item token, resolver Resolver) (string, string, layout.State) {
 	if !resolver.WidgetWorking() {
-		return "", "", layout.Absent
+		return "", "", layout.StateAbsent
 	}
 
 	frame := resolver.WidgetFrame()
 	frames := []string{"⠋", "⠙", "⠹", "⠸"}
 
-	return frames[((frame%len(frames))+len(frames))%len(frames)], item.role, layout.Present
+	return frames[((frame%len(frames))+len(frames))%len(frames)], item.role, layout.StatePresent
 }
 
 func renderBadgeWidget(
@@ -112,13 +112,13 @@ func renderBadgeWidget(
 	value string,
 	state layout.State,
 ) (string, string, layout.State) {
-	if state != layout.Present {
+	if state != layout.StatePresent {
 		return "", "", state
 	}
 
 	count, err := strconv.Atoi(value)
 	if err != nil || count <= 0 {
-		return "", "", layout.Absent
+		return "", "", layout.StateAbsent
 	}
 
 	role := ""
@@ -127,10 +127,10 @@ func renderBadgeWidget(
 	}
 
 	if count > widgetCountCap {
-		return "99+", role, layout.Present
+		return "99+", role, layout.StatePresent
 	}
 
-	return strconv.Itoa(count), role, layout.Present
+	return strconv.Itoa(count), role, layout.StatePresent
 }
 
 func percentageBar(percent int, width int) string {

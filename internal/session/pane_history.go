@@ -37,16 +37,12 @@ type HistorySummary struct {
 	Lines       int
 }
 
-func ServerAbsent(err error) bool {
-	return serverAbsent(err)
-}
-
 func ListPaneHistory(ctx context.Context, server *gotmux.Server) ([]PaneHistory, error) {
 	if server == nil {
 		return nil, nil
 	}
 
-	probeInfo, absent, err := probeServerProbe(ctx, server)
+	probeInfo, absent, err := probeServer(ctx, server)
 	if err != nil || absent {
 		return []PaneHistory{}, err
 	}
@@ -121,12 +117,12 @@ func SummarizePaneHistory(panes []PaneHistory) []HistorySummary {
 	return summaries
 }
 
-func probeServerProbe(ctx context.Context, server *gotmux.Server) (gotmux.ServerInfo, bool, error) {
+func probeServer(ctx context.Context, server *gotmux.Server) (gotmux.ServerInfo, bool, error) {
 	var zeroInfo gotmux.ServerInfo
 
 	probeInfo, err := server.Probe(ctx)
 	if err != nil {
-		if serverAbsent(err) {
+		if ServerAbsent(err) {
 			return zeroInfo, true, nil
 		}
 
@@ -145,7 +141,7 @@ func listSessionInfos(
 ) ([]gotmux.SessionInfo, bool, error) {
 	sessionInfos, err := server.Sessions(ctx)
 	if err != nil {
-		if serverAbsent(err) {
+		if ServerAbsent(err) {
 			return nil, true, nil
 		}
 
@@ -202,7 +198,7 @@ func verifyPostProbe(
 ) error {
 	postProbe, err := server.Probe(ctx)
 	if err != nil {
-		if serverAbsent(err) {
+		if ServerAbsent(err) {
 			return nil
 		}
 
@@ -228,7 +224,7 @@ func querySessionPanes(
 ) ([]gotmux.PaneInfo, error) {
 	panes, err := sessInfo.Handle().Panes(ctx)
 	if err != nil {
-		if serverAbsent(err) || errors.Is(err, gotmux.ErrNotFound) {
+		if ServerAbsent(err) || errors.Is(err, gotmux.ErrNotFound) {
 			return nil, nil
 		}
 

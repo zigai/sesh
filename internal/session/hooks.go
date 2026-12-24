@@ -211,9 +211,9 @@ func ValidateHookConfig(cfg config.HookConfig, eventName string) error {
 	return nil
 }
 
-func ResolveHookTimeout(globalTimeoutStr string, hookTimeoutStr string) (time.Duration, error) {
-	if hookTimeoutStr != "" {
-		d, err := time.ParseDuration(hookTimeoutStr)
+func ResolveHookTimeout(globalTimeout string, hookTimeout string) (time.Duration, error) {
+	if hookTimeout != "" {
+		d, err := time.ParseDuration(hookTimeout)
 		if err != nil || d <= 0 {
 			return 0, oops.In("session").
 				Code("invalid_hook_config").
@@ -224,8 +224,8 @@ func ResolveHookTimeout(globalTimeoutStr string, hookTimeoutStr string) (time.Du
 		return d, nil
 	}
 
-	if globalTimeoutStr != "" {
-		d, err := time.ParseDuration(globalTimeoutStr)
+	if globalTimeout != "" {
+		d, err := time.ParseDuration(globalTimeout)
 		if err != nil || d <= 0 {
 			return 0, oops.In("session").
 				Code("invalid_hook_config").

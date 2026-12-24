@@ -89,8 +89,6 @@ type commandRuntime struct {
 	started     time.Time
 }
 
-type commandResultError = clibase.CommandResultError
-
 type commandBuffer struct {
 	buffer    bytes.Buffer
 	output    io.Writer
@@ -431,12 +429,12 @@ func (r *commandRuntime) finish(err error) error {
 }
 
 func (r *commandRuntime) logOutcome(err error) {
-	duration := time.Since(r.started).Milliseconds()
+	durationMillis := time.Since(r.started).Milliseconds()
 	logger := r.logger()
 
 	if err == nil {
 		logger.Info().Str("component", "cli").Str("operation", r.operation).Str("status", "ok").
-			Int64("duration_ms", duration).Msg("command finished")
+			Int64("duration_ms", durationMillis).Msg("command finished")
 
 		return
 	}
@@ -446,7 +444,7 @@ func (r *commandRuntime) logOutcome(err error) {
 			Str("component", "cli").
 			Str("operation", r.operation).
 			Str("status", "canceled").
-			Int64("duration_ms", duration).
+			Int64("duration_ms", durationMillis).
 			Msg("command canceled")
 
 		return
@@ -457,7 +455,7 @@ func (r *commandRuntime) logOutcome(err error) {
 		Str("operation", r.operation).
 		Str("status", "failed").
 		Str("reason", clibase.JSONErrorCode(err)).
-		Int64("duration_ms", duration).
+		Int64("duration_ms", durationMillis).
 		Func(logging.Cause(err))
 
 	if step, ok := errorstep.Owned(err, "cli"); ok {
@@ -590,7 +588,7 @@ func copyStagedBuffers(
 ) error {
 	var outputErr error
 
-	_, hasResult := errors.AsType[*commandResultError](runErr)
+	_, hasResult := errors.AsType[*clibase.CommandResultError](runErr)
 	if !output.failed && !output.streaming &&
 		(runErr == nil || clibase.CommandErrorWasRendered(runErr) ||
 			errors.Is(runErr, clibase.ErrSubcommandRequired) || hasResult) {

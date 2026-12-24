@@ -30,8 +30,8 @@ func TestGHScanSharesRepositoryBranchResultAndRetainsMinuteCache(t *testing.T) {
 
 		return ghEntry{
 			at: at,
-			pr: ghCell("#12", "", layout.Present),
-			ci: ghCell("passing", "success", layout.Present),
+			pr: ghCell("#12", "", layout.StatePresent),
+			ci: ghCell("passing", "success", layout.StatePresent),
 		}, nil
 	}
 	directory := t.TempDir()
@@ -44,7 +44,7 @@ func TestGHScanSharesRepositoryBranchResultAndRetainsMinuteCache(t *testing.T) {
 	at := time.Now()
 
 	entries, rows, _ := scanGHWithQuery(t.Context(), targets, nil, nil, at, true, query)
-	if got := rows["%1"][display.FieldAgentPR]; got.State != layout.Present || got.Text != "#12" {
+	if got := rows["%1"][display.FieldAgentPR]; got.State != layout.StatePresent || got.Text != "#12" {
 		t.Fatalf("PR cell = %+v", got)
 	}
 
@@ -52,7 +52,7 @@ func TestGHScanSharesRepositoryBranchResultAndRetainsMinuteCache(t *testing.T) {
 		t.Fatalf("CI cell = %q", got)
 	}
 
-	if got := rows["%3"][display.FieldAgentPR].State; got != layout.Unsupported {
+	if got := rows["%3"][display.FieldAgentPR].State; got != layout.StateUnsupported {
 		t.Fatalf("remote PR state = %v", got)
 	}
 
@@ -85,8 +85,8 @@ func ghTargetsForRepos(t *testing.T, count int) []ghTarget {
 func presentGHEntry(at time.Time, number string) ghEntry {
 	return ghEntry{
 		at:  at,
-		pr:  ghCell(number, "", layout.Present),
-		ci:  ghCell("passing", "success", layout.Present),
+		pr:  ghCell(number, "", layout.StatePresent),
+		ci:  ghCell("passing", "success", layout.StatePresent),
 		err: nil,
 	}
 }
@@ -148,7 +148,7 @@ func TestGHScanQueriesDistinctRepositoriesConcurrentlyWithinTheWorkerLimit(t *te
 	}
 
 	for _, target := range targets {
-		if got := rows[target.paneID][display.FieldAgentPR].State; got != layout.Present {
+		if got := rows[target.paneID][display.FieldAgentPR].State; got != layout.StatePresent {
 			t.Fatalf("%s PR state = %v, want present", target.paneID, got)
 		}
 	}
@@ -203,7 +203,7 @@ func TestGHScanLeavesUnreachedRepositoriesPendingWhenCancelled(t *testing.T) {
 		t.Fatalf("canceled scan ran %v, cached %d, outcome %+v", called, len(entries), outcome)
 	}
 
-	if got := rows["%0"][display.FieldAgentPR].State; got != layout.Pending {
+	if got := rows["%0"][display.FieldAgentPR].State; got != layout.StatePending {
 		t.Fatalf("PR state = %v, want pending", got)
 	}
 }
@@ -225,8 +225,8 @@ func TestGHCacheSharesFreshEntriesAndBacksOffFailingRepositories(t *testing.T) {
 		if target.key.repo == "repo-1" && failing {
 			return ghEntry{
 				at: at,
-				pr: ghCell("", "", layout.Pending),
-				ci: ghCell("", "", layout.Pending),
+				pr: ghCell("", "", layout.StatePending),
+				ci: ghCell("", "", layout.StatePending),
 			}, failure
 		}
 
@@ -250,7 +250,7 @@ func TestGHCacheSharesFreshEntriesAndBacksOffFailingRepositories(t *testing.T) {
 		t.Fatalf("backed-off scan outcome = %+v, want the cached failure", outcome)
 	}
 
-	if got := rows["%1"][display.FieldAgentPR].State; got != layout.Pending {
+	if got := rows["%1"][display.FieldAgentPR].State; got != layout.StatePending {
 		t.Fatalf("failing repository PR state = %v, want pending", got)
 	}
 
@@ -282,8 +282,8 @@ func TestGHScanKeepsTheLastKnownResultWhenARefreshFails(t *testing.T) {
 	fail := func(_ context.Context, _ ghTarget, at time.Time) (ghEntry, error) {
 		return ghEntry{
 				at: at,
-				pr: ghCell("", "", layout.Pending),
-				ci: ghCell("", "", layout.Pending),
+				pr: ghCell("", "", layout.StatePending),
+				ci: ghCell("", "", layout.StatePending),
 			},
 			errors.New(
 				"timed out",
@@ -299,7 +299,7 @@ func TestGHScanKeepsTheLastKnownResultWhenARefreshFails(t *testing.T) {
 		t.Fatal("refresh failure not reported")
 	}
 
-	if got := rows["%0"][display.FieldAgentPR]; got.Text != "#9" || got.State != layout.Present {
+	if got := rows["%0"][display.FieldAgentPR]; got.Text != "#9" || got.State != layout.StatePresent {
 		t.Fatalf("PR after a failed refresh = %+v, want the last known result", got)
 	}
 }
@@ -368,7 +368,7 @@ func TestGHScanReportsUnsupportedWithoutCLI(t *testing.T) {
 		nil,
 		time.Now(),
 	)
-	if got := rows["%1"][display.FieldAgentCI].State; got != layout.Unsupported {
+	if got := rows["%1"][display.FieldAgentCI].State; got != layout.StateUnsupported {
 		t.Fatalf("CI state without gh = %v", got)
 	}
 }
@@ -579,7 +579,7 @@ func newGHTestModel(t *testing.T, ctx context.Context) *Model {
 				{PaneID: "%1", CWD: directory, Status: session.AgentStatusRunning},
 			},
 		},
-	}, status: session.StatusComplete})
+	}, status: session.CatalogStatusComplete})
 
 	return model
 }

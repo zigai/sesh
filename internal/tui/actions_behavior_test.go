@@ -44,7 +44,7 @@ func runPopupLiveEnterAction(t *testing.T, model *Model) sessionActionResultMsg 
 
 	if msg.err != nil ||
 		!msg.quit ||
-		msg.exit.Action != SwitchSession ||
+		msg.exit.Action != ExitActionSwitchSession ||
 		msg.exit.Target.Name != testSupportSessionDevName ||
 		msg.operation != tuiOperationEnterLiveSession {
 		t.Fatalf("popup live enter msg = %#v, want typed deferred switch", msg)
@@ -95,7 +95,7 @@ func TestEnterLiveRowPreparesSwitchWithoutRestore(t *testing.T) {
 	deps.PrepareEntry = func(_ context.Context, target session.Session) (Result, error) {
 		prepared = target.Name
 
-		return Result{Action: SwitchSession, Target: target}, nil
+		return Result{Action: ExitActionSwitchSession, Target: target}, nil
 	}
 	deps.RestoreSavedSession = func(_ context.Context, name string) error {
 		t.Fatalf("RestoreSavedSession(%q) called for live row", name)
@@ -133,7 +133,7 @@ func TestEnterLiveRowKeepsPickerOpenWhenEntryIsRefused(t *testing.T) {
 	model.filtered = []session.Session{{Name: testSupportSessionDevName, Kind: session.KindLive}}
 
 	dependenciesForTest(model).PrepareEntry = func(context.Context, session.Session) (Result, error) {
-		return Result{Action: NoAction}, errTmuxUnavailable
+		return Result{Action: ExitActionNone}, errTmuxUnavailable
 	}
 
 	msg := runEnterAction(t, model)
@@ -145,7 +145,7 @@ func TestEnterLiveRowKeepsPickerOpenWhenEntryIsRefused(t *testing.T) {
 	}
 
 	if !errors.Is(msg.err, errTmuxUnavailable) || cmd != nil ||
-		next.Result().Action != NoAction || next.statusLevel != statusError {
+		next.Result().Action != ExitActionNone || next.statusLevel != statusError {
 		t.Fatalf(
 			"refused entry = err %v, cmd %v, result %+v, status %v; want an error with the picker open",
 			msg.err,
@@ -182,7 +182,7 @@ func TestEnterAgentPaneRecordsViewedState(t *testing.T) {
 
 	model = updateTestModel(t, model, msg)
 
-	if got := model.state.GetLastAgentView(row.HistoryIdentity(), "%7"); got == 0 {
+	if got := model.state.LastAgentViewUnixNano(row.HistoryIdentity(), "%7"); got == 0 {
 		t.Fatal("agent enter did not record viewed state")
 	}
 }
@@ -210,12 +210,12 @@ func TestEnterLiveSessionLeavesHistoryToTheHost(t *testing.T) {
 	model = updateTestModel(t, model, msg)
 
 	identity := model.sessions[0].HistoryIdentity()
-	if model.state.GetLastSwitch(identity) != 0 ||
-		model.state.GetLastAgentView(identity, "%7") != 0 {
+	if model.state.LastSwitchUnix(identity) != 0 ||
+		model.state.LastAgentViewUnixNano(identity, "%7") != 0 {
 		t.Fatal("live session enter recorded history before the host switched")
 	}
 
-	if result := model.Result(); result.Action != SwitchSession ||
+	if result := model.Result(); result.Action != ExitActionSwitchSession ||
 		result.Target.ActivePaneID != "%7" {
 		t.Fatalf("Result() = %+v, want a switch to dev that keeps its active pane", result)
 	}
@@ -233,7 +233,7 @@ func TestEnterLiveRowInPopupDefersSwitchUntilAfterQuit(t *testing.T) {
 	deps.PrepareEntry = func(_ context.Context, target session.Session) (Result, error) {
 		t.Fatalf("PrepareEntry(%q) called in a popup, want the host to revalidate", target.Name)
 
-		return Result{Action: NoAction}, nil
+		return Result{Action: ExitActionNone}, nil
 	}
 
 	saveCalls := 0
@@ -283,7 +283,7 @@ func TestEnterAgentRowInPopupDefersPaneSwitchUntilAfterQuit(t *testing.T) {
 
 	msg := runEnterAction(t, model)
 
-	if msg.err != nil || msg.exit.Action != SwitchSession || !msg.quit ||
+	if msg.err != nil || msg.exit.Action != ExitActionSwitchSession || !msg.quit ||
 		msg.operation != tuiOperationActivateAgentPane {
 		t.Fatalf("popup agent enter msg = %#v, want deferred pane switch", msg)
 	}
@@ -340,7 +340,7 @@ func TestEnterRemoteRowReportsUnsupportedStatus(t *testing.T) {
 	}
 	deps.PrepareEntry = func(_ context.Context, target session.Session) (Result, error) {
 		t.Fatalf("PrepareEntry(%q) called for a remote row", target.Name)
-		return Result{Action: NoAction}, nil
+		return Result{Action: ExitActionNone}, nil
 	}
 	model.deps.Remote = nil
 
@@ -389,7 +389,7 @@ func TestEnterOriginBridgeRowReportsUnsupportedStatus(t *testing.T) {
 	deps := dependenciesForTest(model)
 	deps.PrepareEntry = func(_ context.Context, target session.Session) (Result, error) {
 		t.Fatalf("PrepareEntry(%q) called for an origin row", target.Name)
-		return Result{Action: NoAction}, nil
+		return Result{Action: ExitActionNone}, nil
 	}
 
 	handler := model.handleEnter()
@@ -483,7 +483,7 @@ func TestEnterSavedRowRestoresThenEntersRestoredSession(t *testing.T) {
 		t.Fatalf("entry after restore = %+v, want the restored session", trace.entered)
 	}
 
-	if trace.entered.exit.Action != SwitchSession ||
+	if trace.entered.exit.Action != ExitActionSwitchSession ||
 		trace.entered.exit.Target.Name != testSupportSessionArchiveName {
 		t.Fatalf("entry exit after restore = %+v, want a switch to archive", trace.entered.exit)
 	}
@@ -709,7 +709,7 @@ func TestDeleteSavedRowRemovesState(t *testing.T) {
 		t.Fatalf("DeleteSavedSession() name = %q, want archive", deleted)
 	}
 
-	if model.state.GetLastSwitch(identity) != 0 {
+	if model.state.LastSwitchUnix(identity) != 0 {
 		t.Fatal("archive switch history was not removed")
 	}
 }
@@ -748,7 +748,7 @@ func TestDeleteLiveDetachedRowKillsAndDeletesSavedRecord(t *testing.T) {
 		t.Fatalf("DeleteSavedSession() name = %q, want dev", deleted)
 	}
 
-	if model.state.GetLastSwitch(identity) != 0 {
+	if model.state.LastSwitchUnix(identity) != 0 {
 		t.Fatal("dev switch history was not removed")
 	}
 }
@@ -838,7 +838,7 @@ func TestDeleteSelectedRowMovesSelectionToPreviousEntry(t *testing.T) {
 				{Name: testSupportSessionAlphaName, Kind: session.KindSaved},
 				{Name: "gamma", Kind: session.KindSaved},
 			},
-			Status: session.StatusComplete,
+			Status: session.CatalogStatusComplete,
 		}, nil
 	}
 
@@ -964,7 +964,7 @@ func runSnapshotCaptureSubtest(t *testing.T) {
 				Sessions: []session.Session{
 					{Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 	})

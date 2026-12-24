@@ -30,8 +30,8 @@ func snapshotFixture() (model.Manifest, map[string]io.Reader) {
 	m := model.Manifest{
 		Format:   "sesh",
 		Version:  model.Schema,
-		Started:  1,
-		Finished: 2,
+		StartedUnixNano:  1,
+		FinishedUnixNano: 2,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",
@@ -356,7 +356,7 @@ func TestConcurrentAttemptsAndCanceledLock(t *testing.T) {
 		}
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestPendingAttemptOfGoneSaveIsSettledAndLiveOneIsKept(t *testing.T) {
 
 	reopened := openRepository(t, path)
 
-	catalog, err = reopened.Inspect(t.Context())
+	catalog, err = reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +465,7 @@ func verifyPublication(t *testing.T, path string, prior string, attempt string, 
 		t.Fatal(err)
 	}
 
-	catalog, err := reopened.Inspect(t.Context())
+	catalog, err := reopened.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

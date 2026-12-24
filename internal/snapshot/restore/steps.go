@@ -156,7 +156,7 @@ type entityIndexes struct {
 
 type groupRoles struct {
 	leaderOf   map[string]string
-	isFollower map[string]bool
+	followers map[string]bool
 	groupOf    map[string]string
 	nameOf     map[string]model.Bytes
 }
@@ -466,7 +466,7 @@ func buildGroupRoles(g model.Manifest) groupRoles {
 
 	return groupRoles{
 		leaderOf:   leaderOf,
-		isFollower: isFollower,
+		followers: isFollower,
 		groupOf:    groupOf,
 		nameOf:     nameOf,
 	}
@@ -508,7 +508,7 @@ func assignWindowOwnership(g model.Manifest, roles groupRoles, idx entityIndexes
 	initialWindowIndex := make(map[string]int, len(g.Sessions))
 
 	for _, s := range g.Sessions {
-		if roles.isFollower[s.ID] {
+		if roles.followers[s.ID] {
 			continue
 		}
 
@@ -736,7 +736,7 @@ func (p *stepPlanner) planNonFollowerSessions() []Step {
 	}
 
 	for _, s := range p.graph.Sessions {
-		if p.roles.isFollower[s.ID] {
+		if p.roles.followers[s.ID] {
 			continue
 		}
 
@@ -918,7 +918,7 @@ func (p *stepPlanner) planSharedLinks() []Step {
 
 	for _, s := range p.graph.Sessions {
 		if p.reg.closeBootstrapStepID[s.ID] == "" && p.own.initialWindowOf[s.ID] == "" &&
-			!p.roles.isFollower[s.ID] {
+			!p.roles.followers[s.ID] {
 			stepID := "close-bootstrap:" + s.ID
 			deps := slices.Clone(p.reg.linkStepIDs[s.ID])
 			slices.Sort(deps)
@@ -1021,7 +1021,7 @@ func (p *stepPlanner) sessionNavigationDependencies(s model.Session) []string {
 		deps = append(deps, cb)
 	}
 
-	if p.roles.isFollower[s.ID] {
+	if p.roles.followers[s.ID] {
 		grpID := p.roles.groupOf[s.ID]
 
 		leader := p.roles.leaderOf[grpID]

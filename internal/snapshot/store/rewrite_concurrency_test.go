@@ -79,7 +79,7 @@ func verifySameSourcePinRaceOutcome(
 ) {
 	t.Helper()
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("catalog corrupt after race: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestConcurrentRewriteAndDifferentSourcePinRace(t *testing.T) {
 		)
 	}
 
-	catalog, err := rMain.Inspect(t.Context())
+	catalog, err := rMain.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("catalog corrupt after race: %v", err)
 	}
@@ -297,7 +297,7 @@ func TestConcurrentRewriteAndUnrelatedSaveRace(t *testing.T) {
 		)
 	}
 
-	catalog, err := rMain.Inspect(t.Context())
+	catalog, err := rMain.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("catalog corrupt: %v", err)
 	}
@@ -414,7 +414,7 @@ func TestConcurrentDuplicateSameIDRewriteRace(t *testing.T) {
 		t.Fatalf("racing same-ID rewrites returned differing results: %s", diff)
 	}
 
-	catalog, err := rMain.Inspect(t.Context())
+	catalog, err := rMain.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("catalog corrupt: %v", err)
 	}
@@ -466,7 +466,7 @@ func TestConcurrentSameIDConflictingRewriteRace(t *testing.T) {
 		t.Fatalf("expected exactly one winner and one ErrConflict: err1=%v err2=%v", err1, err2)
 	}
 
-	catalog, err := rMain.Inspect(t.Context())
+	catalog, err := rMain.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("catalog corrupt: %v", err)
 	}
@@ -550,7 +550,7 @@ func TestConcurrentRewriteAndRetentionRace(t *testing.T) {
 		t.Fatal("unrelated current source lost", err)
 	}
 
-	catalog, err := rMain.Inspect(t.Context())
+	catalog, err := rMain.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("catalog corrupt: %v", err)
 	}

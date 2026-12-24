@@ -72,7 +72,7 @@ type cachedPRResult struct {
 
 type prFinder struct {
 	defaultBranches map[string]string
-	hasRemotes      map[string]bool
+	remoteByRepo      map[string]bool
 	branchPRs       map[string]cachedPRResult
 	viewedPRs       map[string]cachedPRResult
 }
@@ -95,7 +95,7 @@ func SyncEvery(ctx context.Context, store Store, interval time.Duration) {
 	syncOnTicks(ctx, store, ticker.C)
 }
 
-func ViewPR(ctx context.Context, dir string, number int) (PRLink, error) {
+func FetchPR(ctx context.Context, dir string, number int) (PRLink, error) {
 	var viewed ghPR
 
 	if err := runGH(
@@ -282,26 +282,26 @@ func syncOnTicks(ctx context.Context, store Store, ticks <-chan time.Time) {
 func newPRFinder() *prFinder {
 	return &prFinder{
 		defaultBranches: make(map[string]string),
-		hasRemotes:      make(map[string]bool),
+		remoteByRepo:      make(map[string]bool),
 		branchPRs:       make(map[string]cachedPRResult),
 		viewedPRs:       make(map[string]cachedPRResult),
 	}
 }
 
 func (f *prFinder) hasRemote(ctx context.Context, dir string) bool {
-	if cached, ok := f.hasRemotes[dir]; ok {
+	if cached, ok := f.remoteByRepo[dir]; ok {
 		return cached
 	}
 
 	if loc, ok := git.Locate(dir); ok {
 		if loc.CommonDir == "" {
-			f.hasRemotes[dir] = false
+			f.remoteByRepo[dir] = false
 
 			return false
 		}
 
-		if present, resolved := loc.HasRemote(); resolved {
-			f.hasRemotes[dir] = present
+		if present, resolved := loc.LookupRemote(); resolved {
+			f.remoteByRepo[dir] = present
 
 			return present
 		}
@@ -309,7 +309,7 @@ func (f *prFinder) hasRemote(ctx context.Context, dir string) bool {
 
 	out, err := git.Output(ctx, dir, "remote")
 	present := err == nil && strings.TrimSpace(out) != ""
-	f.hasRemotes[dir] = present
+	f.remoteByRepo[dir] = present
 
 	return present
 }
@@ -337,13 +337,13 @@ func (f *prFinder) branchPR(ctx context.Context, dir string, branch string) (PRL
 	return pr, err
 }
 
-func (f *prFinder) viewPR(ctx context.Context, dir string, number int) (PRLink, error) {
+func (f *prFinder) fetchPR(ctx context.Context, dir string, number int) (PRLink, error) {
 	key := dir + "\x00" + strconv.Itoa(number)
 	if cached, ok := f.viewedPRs[key]; ok {
 		return cached.pr, cached.err
 	}
 
-	pr, err := ViewPR(ctx, dir, number)
+	pr, err := FetchPR(ctx, dir, number)
 	f.viewedPRs[key] = cachedPRResult{pr: pr, err: err}
 
 	return pr, err
@@ -364,13 +364,13 @@ func (f *prFinder) find(ctx context.Context, item Item, branch string) ([]PRLink
 		}
 	}
 
-	for _, linked := range item.Linked() {
+	for _, linked := range item.LinkedPRs() {
 		if linked.Ended() ||
 			slices.ContainsFunc(found, func(pr PRLink) bool { return pr.Number == linked.Number }) {
 			continue
 		}
 
-		pr, err := f.viewPR(ctx, item.Directory, linked.Number)
+		pr, err := f.fetchPR(ctx, item.Directory, linked.Number)
 		if err != nil {
 			return nil, err
 		}
@@ -426,7 +426,7 @@ func (i Item) withFound(found []PRLink, now time.Time) Item {
 	}
 
 	if !i.Pinned() && !i.Finished() && i.endedByPRs() {
-		i.FinishedAtUnix, i.FinishedBy = now.Unix(), FinishedByPR
+		i.FinishedAtUnix, i.FinishedBy = now.Unix(), FinishReasonByPR
 	}
 
 	return i
@@ -463,7 +463,7 @@ func (i Item) withPR(pr PRLink) Item {
 
 	index := slices.IndexFunc(i.PRs, func(linked PRLink) bool { return linked.Number == pr.Number })
 	if index < 0 {
-		pr.Source = LinkBranch
+		pr.Source = LinkSourceBranch
 		i.PRs = append(i.PRs, pr)
 
 		return i

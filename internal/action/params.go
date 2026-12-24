@@ -17,8 +17,8 @@ const (
 )
 
 const (
-	SuggestNone Suggestion = iota
-	SuggestSessionDirectory
+	SuggestionNone Suggestion = iota
+	SuggestionSessionDirectory
 )
 
 var (
@@ -180,7 +180,7 @@ func (param Param) checkScalar(value string) (string, error) {
 func newParam(name string, kind ParamKind, usage string) Param {
 	return Param{
 		Name: name, Kind: kind, Usage: usage, Short: "", Default: "", Choices: nil,
-		Required: false, Positional: false, FromQuery: false, Suggest: SuggestNone, CreateWith: "",
+		Required: false, Positional: false, FromQuery: false, Suggest: SuggestionNone, CreateWith: "",
 	}
 }
 

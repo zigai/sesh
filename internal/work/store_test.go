@@ -20,7 +20,7 @@ func retainedItem(id string, dir string) work.Item {
 
 func finishedRetainedItem(id string, dir string, at time.Time) work.Item {
 	item := retainedItem(id, dir)
-	item.FinishedAtUnix, item.FinishedBy = at.Unix(), work.FinishedByUser
+	item.FinishedAtUnix, item.FinishedBy = at.Unix(), work.FinishReasonByUser
 
 	return item
 }

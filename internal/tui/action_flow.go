@@ -241,7 +241,7 @@ func prompted(param action.Param) bool {
 		return false
 	}
 
-	return param.Required || param.Suggest != action.SuggestNone
+	return param.Required || param.Suggest != action.SuggestionNone
 }
 
 func (m *Model) promptParam(request pendingAction, param action.Param) func() (tea.Model, tea.Cmd) {
@@ -275,7 +275,7 @@ func (m *Model) promptParam(request pendingAction, param action.Param) func() (t
 }
 
 func (m *Model) suggestedPath(request pendingAction, param action.Param) (string, error) {
-	if param.Suggest != action.SuggestSessionDirectory {
+	if param.Suggest != action.SuggestionSessionDirectory {
 		return param.Default, nil
 	}
 
@@ -510,7 +510,7 @@ func (m *Model) followAction(msg actionResultMsg) tea.Cmd {
 		}
 	case action.SwitchedSession:
 		if at.Kind == action.LocationOrigin {
-			m.result = Result{Action: DetachOrigin}
+			m.result = Result{Action: ExitActionDetachOrigin}
 
 			return tea.Quit
 		}

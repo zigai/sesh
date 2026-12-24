@@ -166,13 +166,13 @@ func RunAttachPrepare(
 	bootstrap AttachBootstrap,
 	opts AttachCommandOptions,
 ) (AttachPrepareResult, error) {
-	prepareContext, cancel := context.WithTimeout(
+	prepareCtx, cancel := context.WithTimeout(
 		ctx,
 		ParsedDuration(remote.ConnectTimeout, defaultConnect)+attachResultGrace,
 	)
 	defer cancel()
 
-	command, err := NewAttachPrepareCommand(prepareContext, remote, connection, bootstrap, opts)
+	command, err := NewAttachPrepareCommand(prepareCtx, remote, connection, bootstrap, opts)
 	if err != nil {
 		return AttachPrepareResult{}, err
 	}
@@ -184,7 +184,7 @@ func RunAttachPrepare(
 	output, err := command.Output()
 	if err != nil {
 		return AttachPrepareResult{}, errors.Join(
-			ClassifySSHFailure(prepareContext.Err(), diagnostics.String()),
+			ClassifySSHFailure(prepareCtx.Err(), diagnostics.String()),
 			oops.In("remote").With("operation", "run_attach_prepare").Wrap(err),
 		)
 	}

@@ -186,7 +186,7 @@ func compactHistoryThroughRetention(t *testing.T, r *Repository) Catalog {
 		t.Fatal(err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

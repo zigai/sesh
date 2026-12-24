@@ -22,9 +22,9 @@ import (
 
 const (
 	maxCatalogInventory               = 4096
-	StatusComplete      CatalogStatus = "complete"
-	StatusPartial       CatalogStatus = "partial"
-	StatusFailed        CatalogStatus = "failed"
+	CatalogStatusComplete      CatalogStatus = "complete"
+	CatalogStatusPartial       CatalogStatus = "partial"
+	CatalogStatusFailed        CatalogStatus = "failed"
 )
 
 var ErrCurrentSessionAmbiguous = errors.New("current pane belongs to multiple sessions")
@@ -72,7 +72,7 @@ type catalogWindowLink struct {
 func ListCatalog(ctx context.Context, opts CatalogOptions) (CatalogResult, error) {
 	result := CatalogResult{
 		Sessions: nil,
-		Status:   StatusComplete,
+		Status:   CatalogStatusComplete,
 		LiveErr:  nil,
 		SavedErr: nil,
 	}
@@ -121,7 +121,7 @@ func ListCatalog(ctx context.Context, opts CatalogOptions) (CatalogResult, error
 		combinedExceeded
 
 	if failed > 0 && failed == requested && !limitExceeded && len(result.Sessions) == 0 {
-		result.Status = StatusFailed
+		result.Status = CatalogStatusFailed
 		cause := selectCatalogError(result.LiveErr, result.SavedErr)
 
 		return result, oops.In("session").
@@ -131,7 +131,7 @@ func ListCatalog(ctx context.Context, opts CatalogOptions) (CatalogResult, error
 	}
 
 	if failed > 0 || limitExceeded {
-		result.Status = StatusPartial
+		result.Status = CatalogStatusPartial
 
 		cause := selectCatalogError(result.LiveErr, result.SavedErr)
 		if cause == nil && limitExceeded {
@@ -193,9 +193,9 @@ func ListSaved(
 	count := min(len(listing.Sessions), maxCatalogInventory)
 	result := make([]Session, 0, count)
 
-	activityTime := time.Unix(0, listing.Finished)
-	if listing.Finished == 0 && listing.Started != 0 {
-		activityTime = time.Unix(0, listing.Started)
+	activityTime := time.Unix(0, listing.FinishedUnixNano)
+	if listing.FinishedUnixNano == 0 && listing.StartedUnixNano != 0 {
+		activityTime = time.Unix(0, listing.StartedUnixNano)
 	}
 
 	for i := range count {
@@ -623,7 +623,7 @@ func fetchLiveSessions(
 	}
 
 	if err != nil {
-		if serverAbsent(err) {
+		if ServerAbsent(err) {
 			return nil, nil
 		}
 
@@ -633,7 +633,7 @@ func fetchLiveSessions(
 	return live, nil
 }
 
-func serverAbsent(err error) bool {
+func ServerAbsent(err error) bool {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		causes := joined.Unwrap()
 		if len(causes) == 0 {
@@ -641,7 +641,7 @@ func serverAbsent(err error) bool {
 		}
 
 		for _, cause := range causes {
-			if !serverAbsent(cause) {
+			if !ServerAbsent(cause) {
 				return false
 			}
 		}
@@ -656,7 +656,7 @@ func serverAbsent(err error) bool {
 
 	cause := errors.Unwrap(err)
 	if _, nested := errors.AsType[*gotmux.CommandError](cause); nested {
-		return serverAbsent(cause)
+		return ServerAbsent(cause)
 	}
 
 	if classified {
@@ -664,7 +664,7 @@ func serverAbsent(err error) bool {
 	}
 
 	if cause != nil {
-		return serverAbsent(cause)
+		return ServerAbsent(cause)
 	}
 
 	return errors.Is(err, gotmux.ErrNoServer)

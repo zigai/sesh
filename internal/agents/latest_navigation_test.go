@@ -42,7 +42,7 @@ func TestLatestIdleSelectsMostRecentTransitionAndBackReturnsToOrigin(t *testing.
 	old.UpdatedAt = time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	n := newFakeNavigator(t, controller, []aht.Session{old, idleSessionAt(panes[1], 2)})
 
-	target, err := n.LatestIdle(t.Context(), agents.NavigationGlobal)
+	target, err := n.LatestIdle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%2" {
 		t.Fatalf("target = %+v, err = %v", target, err)
 	}
@@ -82,7 +82,7 @@ func TestLatestIdleTiesUsePaneOrderAndCurrentWinnerDoesNotWriteHistory(t *testin
 		[]aht.Session{idleSessionAt(panes[2], 1), idleSessionAt(panes[0], 1)},
 	)
 
-	target, err := n.LatestIdle(t.Context(), agents.NavigationGlobal)
+	target, err := n.LatestIdle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%1" {
 		t.Fatalf("target = %+v, err = %v", target, err)
 	}
@@ -113,7 +113,7 @@ func TestLatestIdleFiltersServerBeforeDeduplication(t *testing.T) {
 		[]aht.Session{idleSessionAt(otherPane, 5), idleSessionAt(panes[1], 2)},
 	)
 
-	target, err := n.LatestIdle(t.Context(), agents.NavigationGlobal)
+	target, err := n.LatestIdle(t.Context(), agents.NavigationScopeGlobal)
 	if err != nil || target.PaneID != "%2" || target.ServerSocket != defaultServerSocket {
 		t.Fatalf("target = %+v, err = %v", target, err)
 	}
@@ -144,7 +144,7 @@ func TestLatestIdleLocalScopeRetargetsLinkedWindow(t *testing.T) {
 		[]aht.Session{idleSessionAt(panes[1], 2), idleSessionAt(panes[2], 5)},
 	)
 
-	target, err := n.LatestIdle(t.Context(), agents.NavigationCurrentSession)
+	target, err := n.LatestIdle(t.Context(), agents.NavigationScopeCurrentSession)
 	if err != nil || target.PaneID != "%2" || target.SessionID != "$1" ||
 		target.WindowIndex != "4" {
 		t.Fatalf("target = %+v, err = %v", target, err)
@@ -187,7 +187,7 @@ func TestLatestIdleRejectsIneligibleRecordsWithoutSuccessLogs(t *testing.T) {
 			var output bytes.Buffer
 
 			ctx := zerolog.New(&output).WithContext(t.Context())
-			_, err := n.LatestIdle(ctx, agents.NavigationGlobal)
+			_, err := n.LatestIdle(ctx, agents.NavigationScopeGlobal)
 
 			enriched, ok := oops.AsOops(err)
 			if !errors.Is(err, agents.ErrNoTargetPane) || !ok || enriched.Code() != "not_found" {
@@ -210,7 +210,7 @@ func TestLatestIdleLogsOnlyPrivacySafeOwnedSuccess(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		scope agents.NavigationScope
-	}{{"global", agents.NavigationGlobal}, {"current_session", agents.NavigationCurrentSession}} {
+	}{{"global", agents.NavigationScopeGlobal}, {"current_session", agents.NavigationScopeCurrentSession}} {
 		t.Run(tc.name, func(t *testing.T) {
 			scope := tc.scope
 
@@ -241,7 +241,7 @@ func TestLatestIdleLogsOnlyPrivacySafeOwnedSuccess(t *testing.T) {
 			r := records[0]
 
 			wantScope := "global"
-			if scope == agents.NavigationCurrentSession {
+			if scope == agents.NavigationScopeCurrentSession {
 				wantScope = "current_session"
 			}
 
@@ -282,7 +282,7 @@ func TestLatestIdleActivationFailurePreservesCauseAndHistory(t *testing.T) {
 
 	var output bytes.Buffer
 
-	_, err := n.LatestIdle(zerolog.New(&output).WithContext(t.Context()), agents.NavigationGlobal)
+	_, err := n.LatestIdle(zerolog.New(&output).WithContext(t.Context()), agents.NavigationScopeGlobal)
 	if !errors.Is(err, errFakeActivation) || controller.history != "" || output.Len() != 0 {
 		t.Fatalf("error = %v, history = %q, logs = %s", err, controller.history, output.String())
 	}

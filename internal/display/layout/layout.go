@@ -11,21 +11,21 @@ import (
 )
 
 const (
-	Absent State = iota
-	Present
-	Unsupported
-	Pending
+	StateAbsent State = iota
+	StatePresent
+	StateUnsupported
+	StatePending
 )
 
 const (
-	Left Alignment = iota
-	Right
-	Center
+	AlignmentLeft Alignment = iota
+	AlignmentRight
+	AlignmentCenter
 )
 
 const (
-	TruncateRight TruncateSide = iota
-	TruncateLeft
+	TruncateSideRight TruncateSide = iota
+	TruncateSideLeft
 )
 
 const (
@@ -126,7 +126,7 @@ func Measure(specs []ColumnSpec, rows [][]Cell) [][]CellWidths {
 	for i, row := range rows {
 		measured[i] = make([]CellWidths, len(specs))
 		for j, spec := range specs {
-			if j >= len(row) || (row[j].State != Present && row[j].State != Pending) {
+			if j >= len(row) || (row[j].State != StatePresent && row[j].State != StatePending) {
 				continue
 			}
 
@@ -464,11 +464,11 @@ func paintColumn(plan ColumnPlan, cells []Cell, index int, theme Theme) string {
 	left := 0
 
 	switch spec.Align {
-	case Right:
+	case AlignmentRight:
 		left = padding
-	case Center:
+	case AlignmentCenter:
 		left = padding / centerPaddingSides
-	case Left:
+	case AlignmentLeft:
 		left = 0
 	}
 
@@ -501,7 +501,7 @@ func cellText(plan ColumnPlan, cells []Cell, index int) string {
 	}
 
 	cell := cells[index]
-	if cell.State != Present && cell.State != Pending {
+	if cell.State != StatePresent && cell.State != StatePending {
 		return ""
 	}
 
@@ -540,7 +540,7 @@ func truncate(value string, width int, side TruncateSide) string {
 		return mark
 	}
 
-	if side == TruncateLeft {
+	if side == TruncateSideLeft {
 		return TruncateLeftWithMark(value, width, mark)
 	}
 
@@ -743,7 +743,7 @@ func groupNeighbors(plan ColumnPlan, cells []Cell, group string, index int) (int
 
 func presentGroupField(plan ColumnPlan, cells []Cell, index int) bool {
 	return !plan.specs[index].Separator && plan.Columns[index].Visible && index < len(cells) &&
-		cells[index].State == Present &&
+		cells[index].State == StatePresent &&
 		cells[index].Text != ""
 }
 

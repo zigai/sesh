@@ -43,7 +43,7 @@ func TestCatalogCorruptionFailsClosed(t *testing.T) {
 			r := openRepository(t, path)
 			commitCompleteFixture(t, r)
 
-			catalog, err := r.Inspect(t.Context())
+			catalog, err := r.ReadCatalog(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}

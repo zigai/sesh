@@ -39,7 +39,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, bindSaveSnapshot, func(out SavedSnapshot) string {
@@ -88,7 +88,7 @@ var (
 		NeedsClient: false,
 		Interactive: false,
 		Destructive: false,
-		Remote:      RemoteOnByDefault,
+		Remote:      RemoteAccessOnByDefault,
 		InPicker:    false,
 		check:       nil,
 	}, bindRestoreSnapshot, func(out RestoredSnapshot) string {

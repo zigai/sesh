@@ -10,12 +10,12 @@ func TestFieldMetadataDescribesProviderAndRowKind(t *testing.T) {
 		session  bool
 		agent    bool
 	}{
-		{field: FieldSessionName, provider: ProviderSession, bound: 0, session: true, agent: true},
-		{field: FieldStatusAge, provider: ProviderClock, bound: 0, session: false, agent: true},
-		{field: FieldAgentGitGlyph, provider: ProviderGit, bound: 1, session: false, agent: true},
+		{field: FieldSessionName, provider: FieldProviderSession, bound: 0, session: true, agent: true},
+		{field: FieldStatusAge, provider: FieldProviderClock, bound: 0, session: false, agent: true},
+		{field: FieldAgentGitGlyph, provider: FieldProviderGit, bound: 1, session: false, agent: true},
 		{
 			field:    FieldCurrentMarker,
-			provider: ProviderSession,
+			provider: FieldProviderSession,
 			bound:    markerCellWidth,
 			session:  true,
 			agent:    true,

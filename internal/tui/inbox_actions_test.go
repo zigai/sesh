@@ -84,27 +84,27 @@ func TestInboxUpdatesDropLocalEntriesThatNoLongerAffectARow(t *testing.T) {
 	store := seedInboxState(model, inbox.State{
 		Version: inbox.Version,
 		Snoozes: []inbox.Snooze{
-			{Key: "/claude/conversation-replied", Until: 0, SnoozedAt: hourAgo},
-			{Key: "/claude/conversation-resting", Until: 0, SnoozedAt: hourAgo},
-			{Key: "/claude/conversation-working", Until: 0, SnoozedAt: hourAgo},
-			{Key: "/claude/conversation-gone", Until: 0, SnoozedAt: hourAgo},
+			{Key: "/claude/conversation-replied", UntilUnix: 0, SnoozedAtUnix: hourAgo},
+			{Key: "/claude/conversation-resting", UntilUnix: 0, SnoozedAtUnix: hourAgo},
+			{Key: "/claude/conversation-working", UntilUnix: 0, SnoozedAtUnix: hourAgo},
+			{Key: "/claude/conversation-gone", UntilUnix: 0, SnoozedAtUnix: hourAgo},
 			{
 				Key:       "/claude/conversation-later",
-				Until:     now.Add(time.Hour).Unix(),
-				SnoozedAt: hourAgo,
+				UntilUnix:     now.Add(time.Hour).Unix(),
+				SnoozedAtUnix: hourAgo,
 			},
 			{
 				Key:       "/claude/conversation-elapsed",
-				Until:     now.Add(-time.Minute).Unix(),
-				SnoozedAt: hourAgo,
+				UntilUnix:     now.Add(-time.Minute).Unix(),
+				SnoozedAtUnix: hourAgo,
 			},
-			{Key: "devbox/claude/conversation-away", Until: 0, SnoozedAt: hourAgo},
+			{Key: "devbox/claude/conversation-away", UntilUnix: 0, SnoozedAtUnix: hourAgo},
 		},
 		Unseen: []inbox.Unseen{
-			{Key: "/claude/conversation-viewed", At: hourAgo},
-			{Key: "/claude/conversation-unread", At: now.Add(-time.Minute).UnixNano()},
-			{Key: "/claude/conversation-gone", At: hourAgo},
-			{Key: "devbox/claude/conversation-away", At: hourAgo},
+			{Key: "/claude/conversation-viewed", AtUnixNano: hourAgo},
+			{Key: "/claude/conversation-unread", AtUnixNano: now.Add(-time.Minute).UnixNano()},
+			{Key: "/claude/conversation-gone", AtUnixNano: hourAgo},
+			{Key: "devbox/claude/conversation-away", AtUnixNano: hourAgo},
 		},
 	})
 	refreshInbox(model)
@@ -179,13 +179,13 @@ func TestInboxUpdatesDropEntriesOfConnectedHostsOnly(t *testing.T) {
 	store := seedInboxState(model, inbox.State{
 		Version: inbox.Version,
 		Snoozes: []inbox.Snooze{
-			{Key: "devbox/claude/conversation-there", Until: 0, SnoozedAt: hourAgo},
-			{Key: "devbox/claude/conversation-gone", Until: 0, SnoozedAt: hourAgo},
-			{Key: "laptop/claude/conversation-away", Until: 0, SnoozedAt: hourAgo},
+			{Key: "devbox/claude/conversation-there", UntilUnix: 0, SnoozedAtUnix: hourAgo},
+			{Key: "devbox/claude/conversation-gone", UntilUnix: 0, SnoozedAtUnix: hourAgo},
+			{Key: "laptop/claude/conversation-away", UntilUnix: 0, SnoozedAtUnix: hourAgo},
 		},
 		Unseen: []inbox.Unseen{
-			{Key: "devbox/claude/conversation-gone", At: hourAgo},
-			{Key: "laptop/claude/conversation-away", At: hourAgo},
+			{Key: "devbox/claude/conversation-gone", AtUnixNano: hourAgo},
+			{Key: "laptop/claude/conversation-away", AtUnixNano: hourAgo},
 		},
 	})
 	refreshInbox(model)
@@ -211,8 +211,8 @@ func TestInboxUpdatesKeepEntriesTheyHaveNotLoaded(t *testing.T) {
 	})
 
 	store := seedInboxState(model, inbox.State{Version: inbox.Version, Snoozes: nil, Unseen: nil})
-	store.state.Put(
-		inbox.Snooze{Key: "/claude/conversation-newer", Until: 0, SnoozedAt: now.UnixNano()},
+	store.state.PutSnooze(
+		inbox.Snooze{Key: "/claude/conversation-newer", UntilUnix: 0, SnoozedAtUnix: now.UnixNano()},
 	)
 	store.state.MarkUnseen("/claude/conversation-newer", now)
 

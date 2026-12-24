@@ -107,10 +107,10 @@ func (adapter *testServiceAdapter) PrepareEntry(
 	}
 
 	if !adapter.deps.TmuxIsInsideTmux() {
-		return Result{Action: AttachLocal, Target: target}, nil
+		return Result{Action: ExitActionAttachLocal, Target: target}, nil
 	}
 
-	return Result{Action: SwitchSession, Target: target}, nil
+	return Result{Action: ExitActionSwitchSession, Target: target}, nil
 }
 
 func (adapter *testServiceAdapter) Accepts(at action.Location, id action.ID) bool {
@@ -574,7 +574,7 @@ func setDefaultTmuxDependencies(deps *Dependencies) {
 		deps.LoadCatalog = func(context.Context) (session.CatalogResult, error) {
 			return session.CatalogResult{
 				Sessions: []session.Session{},
-				Status:   session.StatusComplete,
+				Status:   session.CatalogStatusComplete,
 				LiveErr:  nil,
 				SavedErr: nil,
 			}, nil
@@ -1042,7 +1042,7 @@ func (m *Model) RenderView() string {
 
 func switchedSession(model *Model) string {
 	result := model.Result()
-	if result.Action != SwitchSession {
+	if result.Action != ExitActionSwitchSession {
 		return ""
 	}
 
@@ -1051,7 +1051,7 @@ func switchedSession(model *Model) string {
 
 func switchedPane(model *Model) string {
 	result := model.Result()
-	if result.Action != SwitchSession {
+	if result.Action != ExitActionSwitchSession {
 		return ""
 	}
 

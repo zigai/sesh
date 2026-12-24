@@ -635,12 +635,12 @@ func TestStreamSupervisorLimitsConcurrentConnects(t *testing.T) {
 
 	var starts atomic.Int32
 
-	command := func(commandContext context.Context, _ string, _ ...string) *exec.Cmd {
+	command := func(commandCtx context.Context, _ string, _ ...string) *exec.Cmd {
 		starts.Add(1)
 
 		started <- struct{}{}
 
-		return exec.CommandContext(commandContext, "sh", "-c", "sleep 60")
+		return exec.CommandContext(commandCtx, "sh", "-c", "sleep 60")
 	}
 
 	supervisor := newStreamSupervisor(updates, command)

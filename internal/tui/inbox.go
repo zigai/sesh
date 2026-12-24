@@ -541,7 +541,7 @@ func (m *Model) inboxPR(item inboxItem) string {
 func rowPR(item inboxItem) (int, string) {
 	switch item.kind {
 	case inboxClosedRow:
-		if linked := item.work.Linked(); len(linked) > 0 {
+		if linked := item.work.LinkedPRs(); len(linked) > 0 {
 			return linked[len(linked)-1].Number, linkedPRs(item.work)
 		}
 	case inboxTaskRow:
@@ -589,7 +589,7 @@ func agentlessTaskRow(live task.Live) session.AgentSession {
 	agent.Harness = record.Harness
 	agent.CWD = record.Directory
 	agent.Status = session.AgentStatusIdle
-	agent.StatusSince = time.Unix(record.CreatedAt, 0)
+	agent.StatusSince = time.Unix(record.CreatedAtUnix, 0)
 	agent.InitialIdle = true
 
 	if !live.Present {

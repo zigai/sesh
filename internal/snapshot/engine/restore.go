@@ -1475,7 +1475,7 @@ func logRestoreSuccess(ctx context.Context, result RestoreResult) {
 		Int("shell_panes", outcomes.shell).
 		Int("unrecovered_panes", outcomes.unrecovered).
 		Int("directory_fallback_panes", outcomes.directoryFallback).
-		Int64("duration_ms", restoreDuration(ctx))
+		Int64("duration_ms", restoreDurationMillis(ctx))
 
 	if len(result.SessionsSkipped) > 0 {
 		event = event.Array("skipped_sessions", skippedSessionsArray(result.SessionsSkipped))
@@ -1521,7 +1521,7 @@ func tallyRestoredPanes(panes []restore.PaneResult) restoredPaneTally {
 	return tally
 }
 
-func restoreDuration(ctx context.Context) int64 {
+func restoreDurationMillis(ctx context.Context) int64 {
 	started, ok := ctx.Value(restoreStartedKey{}).(time.Time)
 	if !ok {
 		return 0
@@ -1544,7 +1544,7 @@ func restoreFailure(ctx context.Context, phase string, err error) error {
 		Str("status", status).
 		Str("phase", phase).
 		Str("reason", reason).
-		Int64("duration_ms", restoreDuration(ctx)).
+		Int64("duration_ms", restoreDurationMillis(ctx)).
 		Func(logging.Cause(err))
 
 	if verification, ok := errors.AsType[*verificationError](err); ok {

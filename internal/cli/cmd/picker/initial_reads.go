@@ -29,7 +29,7 @@ type initialReads struct {
 	finished       bool
 }
 
-func openInitialReads(
+func startInitialReads(
 	ctx context.Context,
 	server *gotmux.Server,
 	agentStore agents.SnapshotSource,

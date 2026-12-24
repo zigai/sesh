@@ -121,7 +121,7 @@ func InspectStartupState(ctx context.Context, repository *store.Repository) (Sta
 	state := new(StartupState)
 	state.RepositoryPresent = true
 
-	catalog, err := repository.Inspect(ctx)
+	catalog, err := repository.ReadCatalog(ctx)
 	if err != nil {
 		return StartupState{}, oops.In("automation").
 			Code("startup_inspect_failed").

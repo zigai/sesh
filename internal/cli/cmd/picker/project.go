@@ -280,7 +280,7 @@ func projectPickerEntries(
 		return nil, err
 	}
 
-	sessions, err := project.NewSessions(server).LiveSessions(ctx)
+	sessions, err := project.NewSessions(server).Live(ctx)
 	if err != nil && !errors.Is(err, gotmux.ErrNoServer) {
 		return nil, err
 	}

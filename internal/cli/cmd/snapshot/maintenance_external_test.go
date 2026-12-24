@@ -55,7 +55,7 @@ func TestSnapshotPruneUsesConfigAndOnlyChangedFlagsOverridePolicy(t *testing.T) 
 		}
 	})
 
-	catalog, err := repository.Inspect(t.Context())
+	catalog, err := repository.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

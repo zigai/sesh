@@ -87,7 +87,7 @@ func (r *Repository) Close() error {
 	return nil
 }
 
-func (r *Repository) Inspect(ctx context.Context) (Catalog, error) {
+func (r *Repository) ReadCatalog(ctx context.Context) (Catalog, error) {
 	lock, err := r.root.Lock(ctx, "repository.lock")
 	if err != nil {
 		return Catalog{}, repositoryError(

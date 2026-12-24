@@ -359,18 +359,18 @@ func runHooksList(ctx context.Context, cmd *cobra.Command, validate bool) error 
 	}
 
 	summary := hookEventSummary(cfg)
-	timeout := hookTimeoutSeconds(cfg)
+	timeoutSeconds := hookTimeoutSeconds(cfg)
 
 	if clibase.JSONOutputEnabled(ctx, cmd) {
 		return clibase.WriteJSONResult(
 			cmd,
-			hooksResultJSON{TimeoutSeconds: timeout, Events: summary},
+			hooksResultJSON{TimeoutSeconds: timeoutSeconds, Events: summary},
 		)
 	}
 
 	var out []byte
 
-	out = append(out, fmt.Sprintf("Timeout: %ds\n", timeout)...)
+	out = append(out, fmt.Sprintf("Timeout: %ds\n", timeoutSeconds)...)
 
 	for _, event := range summary {
 		out = append(out, fmt.Sprintf("%-22s %d\n", event.Event, event.Commands)...)

@@ -26,7 +26,7 @@ func (m *Model) runLiveSessionAction(target session.Session) tea.Cmd {
 				err:            nil,
 				sessionName:    target.Name,
 				target:         target,
-				exit:           Result{Action: SwitchSession, Target: target},
+				exit:           Result{Action: ExitActionSwitchSession, Target: target},
 				quit:           true,
 				statePersisted: false,
 				agentView:      nil,
@@ -52,7 +52,7 @@ func (m *Model) runLiveSessionAction(target session.Session) tea.Cmd {
 					Wrap(err),
 				sessionName:    target.Name,
 				target:         target,
-				exit:           Result{Action: NoAction},
+				exit:           Result{Action: ExitActionNone},
 				quit:           false,
 				statePersisted: false,
 				agentView:      nil,
@@ -82,7 +82,7 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 				err:            errSelectedAgentPaneMissing,
 				sessionName:    sessionName,
 				target:         target,
-				exit:           Result{Action: NoAction},
+				exit:           Result{Action: ExitActionNone},
 				quit:           false,
 				statePersisted: false,
 				agentView:      nil,
@@ -97,7 +97,7 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 				err:            nil,
 				sessionName:    sessionName,
 				target:         target,
-				exit:           Result{Action: SwitchSession, Target: target, PaneID: agent.PaneID},
+				exit:           Result{Action: ExitActionSwitchSession, Target: target, PaneID: agent.PaneID},
 				quit:           true,
 				statePersisted: false,
 				agentView:      nil,
@@ -121,7 +121,7 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 				err:            err,
 				sessionName:    sessionName,
 				target:         target,
-				exit:           Result{Action: NoAction},
+				exit:           Result{Action: ExitActionNone},
 				quit:           false,
 				statePersisted: false,
 				agentView:      nil,
@@ -137,7 +137,7 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 					Wrap(err),
 				sessionName:    sessionName,
 				target:         target,
-				exit:           Result{Action: NoAction},
+				exit:           Result{Action: ExitActionNone},
 				quit:           false,
 				statePersisted: false,
 				agentView:      nil,
@@ -149,7 +149,7 @@ func (m *Model) runAgentSessionAction(target session.Session, agent session.Agen
 			err:            nil,
 			sessionName:    sessionName,
 			target:         target,
-			exit:           Result{Action: NoAction},
+			exit:           Result{Action: ExitActionNone},
 			quit:           true,
 			statePersisted: true,
 			agentView:      view,
@@ -188,7 +188,7 @@ func (m *Model) logSessionActionResult(msg sessionActionResultMsg) {
 		return
 	}
 
-	if m.mode == modePopup && msg.exit.Action == SwitchSession {
+	if m.mode == modePopup && msg.exit.Action == ExitActionSwitchSession {
 		switch msg.operation {
 		case tuiOperationEnterLiveSession, tuiOperationActivateAgentPane:
 			return
@@ -223,7 +223,7 @@ func (m *Model) logSessionActionResult(msg sessionActionResultMsg) {
 }
 
 func (m *Model) handleSessionActionResult(msg sessionActionResultMsg) (tea.Model, tea.Cmd) {
-	if msg.exit.Action == AttachLocal && msg.err == nil {
+	if msg.exit.Action == ExitActionAttachLocal && msg.err == nil {
 		m.result = msg.exit
 		m.clearStatus()
 
@@ -243,12 +243,12 @@ func (m *Model) handleSessionActionResult(msg sessionActionResultMsg) (tea.Model
 
 	m.result = msg.exit
 
-	if msg.quit && msg.exit.Action == SwitchSession {
+	if msg.quit && msg.exit.Action == ExitActionSwitchSession {
 		return m, tea.Quit
 	}
 
 	if msg.target.Origin == session.OriginBridge && msg.quit {
-		m.result = Result{Action: DetachOrigin}
+		m.result = Result{Action: ExitActionDetachOrigin}
 	}
 
 	if msg.quit {
@@ -368,7 +368,7 @@ func (m *Model) attachRemote(target session.Session, paneID string) func() (tea.
 	}
 
 	return func() (tea.Model, tea.Cmd) {
-		m.result = Result{Action: AttachRemote, Target: target, PaneID: paneID}
+		m.result = Result{Action: ExitActionAttachRemote, Target: target, PaneID: paneID}
 
 		return m, tea.Quit
 	}

@@ -343,7 +343,7 @@ func validateTaskWindow(prefix string, window TaskWindow, harnesses []string) er
 
 func validateTaskPane(pane TaskPaneConfig, seen map[string]bool) error {
 	switch {
-	case !ValidHarnessName(pane.Name):
+	case !ValidConfigName(pane.Name):
 		return errTaskPaneName
 	case pane.Name == TaskPaneAgent:
 		return errTaskPaneReserved
@@ -399,7 +399,7 @@ func validateTaskLayout(
 
 func validateTaskLayoutShape(layout TaskLayoutConfig, seen map[string]bool) error {
 	switch {
-	case layout.Name != "" && !ValidHarnessName(layout.Name):
+	case layout.Name != "" && !ValidConfigName(layout.Name):
 		return errTaskLayoutName
 	case seen[layout.Name]:
 		return errTaskLayoutDuplicate

@@ -122,7 +122,7 @@ func (s *Service) Wake(ctx context.Context, id string) (Woken, error) {
 	})
 }
 
-func (s *Service) WakeHere(ctx context.Context, id string) (Woken, error) {
+func (s *Service) MarkAwake(ctx context.Context, id string) (Woken, error) {
 	return s.wake(ctx, id, func(Live, Woken) error { return nil })
 }
 

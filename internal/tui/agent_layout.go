@@ -133,19 +133,19 @@ func (m *Model) configuredColumnPriority() []string {
 
 func spacerCell(hasRight bool) rowlayout.Cell {
 	if !hasRight {
-		return rowlayout.Cell{Text: "", Role: "", Variants: nil, State: rowlayout.Absent}
+		return rowlayout.Cell{Text: "", Role: "", Variants: nil, State: rowlayout.StateAbsent}
 	}
 
-	return rowlayout.Cell{Text: " ", Role: "", Variants: nil, State: rowlayout.Present}
+	return rowlayout.Cell{Text: " ", Role: "", Variants: nil, State: rowlayout.StatePresent}
 }
 
 func agentSpacerSpec(rightSpecs []rowlayout.ColumnSpec) rowlayout.ColumnSpec {
 	if len(rightSpecs) == 0 {
 		return rowlayout.ColumnSpec{
-			ID: "right_spacer", Align: rowlayout.Left, Min: 0, FlexMin: 0, Max: 0,
+			ID: "right_spacer", Align: rowlayout.AlignmentLeft, Min: 0, FlexMin: 0, Max: 0,
 			Reserve: 0, Flex: false, Grow: false,
 			ShrinkPriority: columnPriorityRight, HidePriority: columnPriorityRight,
-			TruncateSide: rowlayout.TruncateRight, Group: "", Separator: false,
+			TruncateSide: rowlayout.TruncateSideRight, Group: "", Separator: false,
 			AttachedTo: "",
 		}
 	}
@@ -156,10 +156,10 @@ func agentSpacerSpec(rightSpecs []rowlayout.ColumnSpec) rowlayout.ColumnSpec {
 	}
 
 	return rowlayout.ColumnSpec{
-		ID: "right_spacer", Align: rowlayout.Left, Min: 1, FlexMin: 0, Max: 0,
+		ID: "right_spacer", Align: rowlayout.AlignmentLeft, Min: 1, FlexMin: 0, Max: 0,
 		Reserve: 1, Flex: false, Grow: true,
 		ShrinkPriority: priority, HidePriority: priority,
-		TruncateSide: rowlayout.TruncateRight, Group: "", Separator: false,
+		TruncateSide: rowlayout.TruncateSideRight, Group: "", Separator: false,
 		AttachedTo: "",
 	}
 }
@@ -247,9 +247,9 @@ func agentColumnSpec(
 
 	flex, flexMin := columnFlexBounds(part.Field, info)
 
-	truncate := rowlayout.TruncateRight
+	truncate := rowlayout.TruncateSideRight
 	if info.TruncateLeft || part.Alignment == display.AlignmentRight {
-		truncate = rowlayout.TruncateLeft
+		truncate = rowlayout.TruncateSideLeft
 	}
 
 	sidePrefix := "L"
@@ -335,14 +335,14 @@ func columnFlexBounds(field string, info display.FieldMetadata) (bool, int) {
 func agentAlignment(align display.Alignment) rowlayout.Alignment {
 	switch align {
 	case display.AlignmentRight:
-		return rowlayout.Right
+		return rowlayout.AlignmentRight
 	case display.AlignmentCenter:
-		return rowlayout.Center
+		return rowlayout.AlignmentCenter
 	case display.AlignmentNone, display.AlignmentLeft:
-		return rowlayout.Left
+		return rowlayout.AlignmentLeft
 	}
 
-	return rowlayout.Left
+	return rowlayout.AlignmentLeft
 }
 
 func columnPriorities(
@@ -384,14 +384,14 @@ func defaultColumnPriority(field string, info display.FieldMetadata, rightSide b
 	}
 
 	if !rightSide {
-		if info.Provider == display.ProviderClock {
+		if info.Provider == display.FieldProviderClock {
 			return columnPriorityLeftSecondary
 		}
 
 		return columnPriorityLeft
 	}
 
-	if info.Provider == display.ProviderGit {
+	if info.Provider == display.FieldProviderGit {
 		return defaultGitColumnPriority(field)
 	}
 
@@ -484,9 +484,9 @@ func agentBaseCell(
 	index int,
 	part display.Part,
 ) rowlayout.Cell {
-	state := rowlayout.Absent
+	state := rowlayout.StateAbsent
 	if part.Value != "" {
-		state = rowlayout.Present
+		state = rowlayout.StatePresent
 	}
 
 	if part.StateKnown {
@@ -495,7 +495,7 @@ func agentBaseCell(
 
 	if !agentHasGit(values.agent) &&
 		(isGitPart(part) || (part.Field == "" && index+1 < len(parts) && isGitPart(parts[index+1]))) {
-		state = rowlayout.Absent
+		state = rowlayout.StateAbsent
 	}
 
 	return rowlayout.Cell{
@@ -505,7 +505,7 @@ func agentBaseCell(
 }
 
 func agentCellText(part display.Part) string {
-	if info, ok := display.FieldInfo(part.Field); ok && info.Provider == display.ProviderCustom {
+	if info, ok := display.FieldInfo(part.Field); ok && info.Provider == display.FieldProviderCustom {
 		return part.Value
 	}
 
@@ -561,9 +561,9 @@ func agentReportedCell(
 		}
 	}
 
-	if part.Field == display.FieldAgentPR && cell.State != rowlayout.Present {
+	if part.Field == display.FieldAgentPR && cell.State != rowlayout.StatePresent {
 		if recorded := values.model.recordedPR(values.agent); recorded != "" {
-			cell.Text, cell.State = recorded, rowlayout.Present
+			cell.Text, cell.State = recorded, rowlayout.StatePresent
 		}
 	}
 
@@ -575,7 +575,7 @@ func agentCompactCell(
 	part display.Part,
 	cell rowlayout.Cell,
 ) rowlayout.Cell {
-	if part.Field == "" && cell.State == rowlayout.Present {
+	if part.Field == "" && cell.State == rowlayout.StatePresent {
 		if compact := collapseSpaces(cell.Text); compact != cell.Text &&
 			ansi.StringWidth(compact) < ansi.StringWidth(cell.Text) {
 			cell.Variants = []string{compact}
@@ -587,9 +587,9 @@ func agentCompactCell(
 	if info, ok := display.FieldInfo(
 		part.Field,
 	); ok && info.Compact != "" &&
-		cell.State == rowlayout.Present {
+		cell.State == rowlayout.StatePresent {
 		compact, compactState := values.ResolveSessionFormatCell(info.Compact)
-		if compactState == rowlayout.Present &&
+		if compactState == rowlayout.StatePresent &&
 			ansi.StringWidth(compact) < ansi.StringWidth(cell.Text) {
 			cell.Variants = []string{stripANSIControl(compact)}
 		}
@@ -634,17 +634,17 @@ func agentProviderID(field string) providers.ID {
 	}
 
 	switch info.Provider {
-	case display.ProviderGit:
+	case display.FieldProviderGit:
 		return providers.Git
-	case display.ProviderClock:
+	case display.FieldProviderClock:
 		return providers.Clock
-	case display.ProviderAHT:
+	case display.FieldProviderAHT:
 		return providers.AHT
-	case display.ProviderResource:
+	case display.FieldProviderResource:
 		return providers.Resource
-	case display.ProviderGH:
+	case display.FieldProviderGH:
 		return providers.GH
-	case display.ProviderSession, display.ProviderAgent, display.ProviderCustom:
+	case display.FieldProviderSession, display.FieldProviderAgent, display.FieldProviderCustom:
 		return ""
 	}
 
@@ -674,9 +674,9 @@ func (m *Model) publishClockCells(now time.Time) {
 			for _, field := range definition.Fields {
 				value := values.ResolveSessionFormatField(field)
 
-				state := rowlayout.Absent
+				state := rowlayout.StateAbsent
 				if value != "" {
-					state = rowlayout.Present
+					state = rowlayout.StatePresent
 				}
 
 				fields[field] = rowlayout.Cell{Text: value, Role: "", Variants: nil, State: state}
@@ -691,7 +691,7 @@ func (m *Model) publishClockCells(now time.Time) {
 
 func isGitPart(part display.Part) bool {
 	info, ok := display.FieldInfo(part.Field)
-	return ok && info.Provider == display.ProviderGit
+	return ok && info.Provider == display.FieldProviderGit
 }
 
 func (m *Model) writePlannedAgentRow(
@@ -827,9 +827,9 @@ func (m *Model) writePlannedSessionRow(
 func sessionRowCells(parts []display.Part) []rowlayout.Cell {
 	cells := make([]rowlayout.Cell, len(parts))
 	for i, part := range parts {
-		state := rowlayout.Absent
+		state := rowlayout.StateAbsent
 		if part.Value != "" {
-			state = rowlayout.Present
+			state = rowlayout.StatePresent
 		}
 
 		if part.StateKnown {
@@ -838,7 +838,7 @@ func sessionRowCells(parts []display.Part) []rowlayout.Cell {
 
 		var variants []string
 
-		if part.Field == "" && state == rowlayout.Present {
+		if part.Field == "" && state == rowlayout.StatePresent {
 			if compact := collapseSpaces(
 				part.Value,
 			); ansi.StringWidth(

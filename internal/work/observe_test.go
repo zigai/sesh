@@ -171,7 +171,7 @@ func finishedState(t *testing.T) work.State {
 	state := emptyState()
 	state.Observe([]work.Sighting{sighting("c1", "%1", 100)}, observedAt, branchMain)
 
-	if err := state.Finish("w1", work.FinishedByUser, observedAt); err != nil {
+	if err := state.Finish("w1", work.FinishReasonByUser, observedAt); err != nil {
 		t.Fatalf("Finish() error = %v", err)
 	}
 
@@ -235,7 +235,7 @@ func TestUnlinkingAPullRequestKeepsItOutOfTheLinkedOnes(t *testing.T) {
 		t.Fatalf("Unlink() error = %v", err)
 	}
 
-	if item := state.Items[0]; len(item.Linked()) != 0 || len(item.PRs) != 1 {
+	if item := state.Items[0]; len(item.LinkedPRs()) != 0 || len(item.PRs) != 1 {
 		t.Errorf("item = %+v, want the pull request remembered but not linked", item)
 	}
 
@@ -300,7 +300,7 @@ func taskState(t *testing.T) work.State {
 		state.Observe([]work.Sighting{seen}, observedAt, branchMain)
 	}
 
-	if err := state.Finish("w2", work.FinishedByUser, observedAt); err != nil {
+	if err := state.Finish("w2", work.FinishReasonByUser, observedAt); err != nil {
 		t.Fatalf("Finish() error = %v", err)
 	}
 
@@ -309,18 +309,18 @@ func taskState(t *testing.T) work.State {
 
 func TestFinishingATaskFinishesItsConversationsInTheMainCheckout(t *testing.T) {
 	state := taskState(t)
-	state.FinishTask("t1", work.FinishedByPR, "/code/shop", observedAt.Add(time.Hour))
+	state.FinishTask("t1", work.FinishReasonByPR, "/code/shop", observedAt.Add(time.Hour))
 
 	open, earlier, other := state.Items[0], state.Items[1], state.Items[2]
 
-	if open.FinishedBy != work.FinishedByPR ||
+	if open.FinishedBy != work.FinishReasonByPR ||
 		open.FinishedAtUnix != observedAt.Add(time.Hour).Unix() ||
 		open.Task != "" ||
 		open.Directory != "/code/shop" {
 		t.Errorf("open item = %+v, want it finished by pr, detached and in /code/shop", open)
 	}
 
-	if earlier.FinishedBy != work.FinishedByUser || earlier.FinishedAtUnix != observedAt.Unix() ||
+	if earlier.FinishedBy != work.FinishReasonByUser || earlier.FinishedAtUnix != observedAt.Unix() ||
 		earlier.Task != "" ||
 		earlier.Directory != "/code/shop" {
 		t.Errorf(
@@ -336,7 +336,7 @@ func TestFinishingATaskFinishesItsConversationsInTheMainCheckout(t *testing.T) {
 
 func TestFinishingATaskWithoutADirectoryKeepsWhereItsConversationsRan(t *testing.T) {
 	state := taskState(t)
-	state.FinishTask("t1", work.FinishedByUser, "", observedAt)
+	state.FinishTask("t1", work.FinishReasonByUser, "", observedAt)
 
 	if item := state.Items[0]; item.Directory != "/trees/shop-t1" || item.Task != "" ||
 		!item.Finished() {

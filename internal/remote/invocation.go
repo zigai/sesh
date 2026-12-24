@@ -225,7 +225,7 @@ func (s InvocationStore) Resolve(
 	return errors.Join(resolveErr, closeErr)
 }
 
-func (s InvocationStore) Lookup(id string) (Invocation, error) {
+func (s InvocationStore) Get(id string) (Invocation, error) {
 	if !ValidInvocationID(id) {
 		return Invocation{}, oops.In("remote").
 			With("operation", "lookup_invocation").
@@ -254,8 +254,8 @@ func (s InvocationStore) Lookup(id string) (Invocation, error) {
 	return tombstone.invocation(id), nil
 }
 
-func (s InvocationStore) LookupPeer(invocationID string) (ActionResult, error) {
-	invocation, err := s.Lookup(invocationID)
+func (s InvocationStore) GetPeerResult(invocationID string) (ActionResult, error) {
+	invocation, err := s.Get(invocationID)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ActionResult{}, ErrInvocationNotFound
 	}

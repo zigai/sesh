@@ -100,9 +100,9 @@ func refreshDefinitionsFixture(t *testing.T) []ServiceDefinition {
 	definitions := make([]ServiceDefinition, 0, len(names))
 
 	for _, name := range names {
-		kind := KindSystemdService
+		kind := ServiceKindSystemdService
 		if name == AutosaveTimerName {
-			kind = KindSystemdTimer
+			kind = ServiceKindSystemdTimer
 		}
 
 		definition := ServiceDefinition{
@@ -134,12 +134,12 @@ func planRefreshFixture(t *testing.T, definitions []ServiceDefinition) []Artifac
 	return plans
 }
 
-func recordingServiceManager(t *testing.T, state string) (ServiceManager, *[]string) {
+func recordingServiceManager(t *testing.T, state string) (ServiceCommands, *[]string) {
 	t.Helper()
 
 	var calls []string
 
-	manager := ServiceManager{
+	manager := ServiceCommands{
 		Inspect: func(ctx context.Context, executable string, arguments ...string) (string, error) {
 			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > serviceRefreshTimeout {
 				t.Fatal("inspection has no bounded deadline")
@@ -429,7 +429,7 @@ func TestRefreshDefinitionsBoundsManagerWait(t *testing.T) {
 	plans := planRefreshFixture(t, definitions)
 
 	synctest.Test(t, func(t *testing.T) {
-		manager := ServiceManager{
+		manager := ServiceCommands{
 			Inspect: func(ctx context.Context, _ string, _ ...string) (string, error) {
 				<-ctx.Done()
 				return "", ctx.Err()
@@ -615,7 +615,7 @@ func TestPlanRetiredDefinitionsKeepsRenderedAndForeignUnits(t *testing.T) {
 
 	withTmux := append(slices.Clone(definitions), ServiceDefinition{
 		Name:    TmuxServiceName,
-		Kind:    KindSystemdService,
+		Kind:    ServiceKindSystemdService,
 		Path:    paths[0],
 		Content: "# " + ManagedMarker + "\n",
 	})
@@ -648,7 +648,7 @@ func retiredUnitsFixture(t *testing.T) ([]ServiceDefinition, []string) {
 	definitions := []ServiceDefinition{
 		{
 			Name:    AutosaveTimerName,
-			Kind:    KindSystemdTimer,
+			Kind:    ServiceKindSystemdTimer,
 			Path:    filepath.Join(directory, AutosaveTimerName),
 			Content: "# " + ManagedMarker + "\n",
 		},

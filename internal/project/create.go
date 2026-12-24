@@ -26,7 +26,7 @@ var (
 )
 
 func (c Catalog) Clone(ctx context.Context, url string) (Project, error) {
-	dir, err := c.newDirectory(repositoryName(url))
+	dir, err := c.createDirectory(repositoryName(url))
 	if err != nil {
 		return Project{}, err
 	}
@@ -55,7 +55,7 @@ func (c Catalog) Clone(ctx context.Context, url string) (Project, error) {
 }
 
 func (c Catalog) Create(ctx context.Context, name string) (Project, error) {
-	dir, err := c.newDirectory(name)
+	dir, err := c.createDirectory(name)
 	if err != nil {
 		return Project{}, err
 	}
@@ -80,7 +80,7 @@ func (c Catalog) Create(ctx context.Context, name string) (Project, error) {
 	return gitProject(dir), nil
 }
 
-func (c Catalog) newDirectory(name string) (string, error) {
+func (c Catalog) createDirectory(name string) (string, error) {
 	if len(c.roots) == 0 {
 		return "", ErrNoRoot
 	}

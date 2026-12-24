@@ -97,8 +97,8 @@ func TestUpdatePersistsSnoozesAndUnseenMarks(t *testing.T) {
 	seen := time.Unix(1_700_000_100, 42)
 
 	returned, err := inbox.NewStore(path).Update(t.Context(), func(state *inbox.State) error {
-		state.Put(inbox.Snooze{Key: "agent/one", Until: 1_700_003_600, SnoozedAt: 1_700_000_000})
-		state.Put(inbox.Snooze{Key: "agent/two", Until: 0, SnoozedAt: 1_700_000_050})
+		state.PutSnooze(inbox.Snooze{Key: "agent/one", UntilUnix: 1_700_003_600, SnoozedAtUnix: 1_700_000_000})
+		state.PutSnooze(inbox.Snooze{Key: "agent/two", UntilUnix: 0, SnoozedAtUnix: 1_700_000_050})
 		state.MarkUnseen("agent/three", seen)
 
 		return nil
@@ -115,10 +115,10 @@ func TestUpdatePersistsSnoozesAndUnseenMarks(t *testing.T) {
 	want := inbox.State{
 		Version: 1,
 		Snoozes: []inbox.Snooze{
-			{Key: "agent/one", Until: 1_700_003_600, SnoozedAt: 1_700_000_000},
-			{Key: "agent/two", Until: 0, SnoozedAt: 1_700_000_050},
+			{Key: "agent/one", UntilUnix: 1_700_003_600, SnoozedAtUnix: 1_700_000_000},
+			{Key: "agent/two", UntilUnix: 0, SnoozedAtUnix: 1_700_000_050},
 		},
-		Unseen: []inbox.Unseen{{Key: "agent/three", At: 1_700_000_100_000_000_042}},
+		Unseen: []inbox.Unseen{{Key: "agent/three", AtUnixNano: 1_700_000_100_000_000_042}},
 	}
 	if diff := cmp.Diff(want, loaded); diff != "" {
 		t.Fatalf("Load() after Update() mismatch (-want +got):\n%s", diff)
@@ -134,7 +134,7 @@ func TestUpdatePropagatesChangeErrorWithoutWriting(t *testing.T) {
 	before := readFile(t, path)
 
 	_, err := inbox.NewStore(path).Update(t.Context(), func(state *inbox.State) error {
-		state.Put(inbox.Snooze{Key: "agent/new", Until: 0, SnoozedAt: 1})
+		state.PutSnooze(inbox.Snooze{Key: "agent/new", UntilUnix: 0, SnoozedAtUnix: 1})
 		return errChangeRefused
 	})
 	if !errors.Is(err, errChangeRefused) {
@@ -147,28 +147,28 @@ func TestUpdatePropagatesChangeErrorWithoutWriting(t *testing.T) {
 func TestUpdateRejectsInvalidStateWithoutWriting(t *testing.T) {
 	cases := map[string]func(*inbox.State){
 		"duplicate snooze key": func(s *inbox.State) {
-			s.Snoozes = append(s.Snoozes, inbox.Snooze{Key: "agent/seed", Until: 0, SnoozedAt: 5})
+			s.Snoozes = append(s.Snoozes, inbox.Snooze{Key: "agent/seed", UntilUnix: 0, SnoozedAtUnix: 5})
 		},
 		"empty snooze key": func(s *inbox.State) {
-			s.Put(inbox.Snooze{Key: "", Until: 0, SnoozedAt: 5})
+			s.PutSnooze(inbox.Snooze{Key: "", UntilUnix: 0, SnoozedAtUnix: 5})
 		},
 		"zero snoozed at": func(s *inbox.State) {
-			s.Put(inbox.Snooze{Key: "agent/new", Until: 0, SnoozedAt: 0})
+			s.PutSnooze(inbox.Snooze{Key: "agent/new", UntilUnix: 0, SnoozedAtUnix: 0})
 		},
 		"negative snoozed at": func(s *inbox.State) {
-			s.Put(inbox.Snooze{Key: "agent/new", Until: 0, SnoozedAt: -1})
+			s.PutSnooze(inbox.Snooze{Key: "agent/new", UntilUnix: 0, SnoozedAtUnix: -1})
 		},
 		"negative until": func(s *inbox.State) {
-			s.Put(inbox.Snooze{Key: "agent/new", Until: -1, SnoozedAt: 5})
+			s.PutSnooze(inbox.Snooze{Key: "agent/new", UntilUnix: -1, SnoozedAtUnix: 5})
 		},
 		"duplicate unseen key": func(s *inbox.State) {
-			s.Unseen = append(s.Unseen, inbox.Unseen{Key: "agent/seen", At: 5})
+			s.Unseen = append(s.Unseen, inbox.Unseen{Key: "agent/seen", AtUnixNano: 5})
 		},
 		"empty unseen key": func(s *inbox.State) {
-			s.Unseen = append(s.Unseen, inbox.Unseen{Key: "", At: 5})
+			s.Unseen = append(s.Unseen, inbox.Unseen{Key: "", AtUnixNano: 5})
 		},
 		"zero unseen time": func(s *inbox.State) {
-			s.Unseen = append(s.Unseen, inbox.Unseen{Key: "agent/new", At: 0})
+			s.Unseen = append(s.Unseen, inbox.Unseen{Key: "agent/new", AtUnixNano: 0})
 		},
 		"too many snoozes": func(s *inbox.State) {
 			s.Snoozes = snoozes(4097)
@@ -238,7 +238,7 @@ func TestPutAndMarkUnseenAtTheEntryLimitEvictTheOldestEntry(t *testing.T) {
 	}
 
 	_, err = store.Update(t.Context(), func(state *inbox.State) error {
-		state.Put(inbox.Snooze{Key: "agent/new", Until: 0, SnoozedAt: 10_000})
+		state.PutSnooze(inbox.Snooze{Key: "agent/new", UntilUnix: 0, SnoozedAtUnix: 10_000})
 		state.MarkUnseen("agent/new", time.Unix(0, 10_000))
 
 		return nil
@@ -263,7 +263,7 @@ func TestPutAndMarkUnseenAtTheEntryLimitEvictTheOldestEntry(t *testing.T) {
 	for key, want := range map[string]bool{
 		"agent/new": true, "agent/0": true, "agent/4094": true, "agent/4095": false,
 	} {
-		if _, ok := loaded.Find(key); ok != want {
+		if _, ok := loaded.FindSnooze(key); ok != want {
 			t.Errorf("snooze %q kept = %v, want %v", key, ok, want)
 		}
 
@@ -276,7 +276,7 @@ func TestPutAndMarkUnseenAtTheEntryLimitEvictTheOldestEntry(t *testing.T) {
 func TestReplacingAnEntryAtTheEntryLimitEvictsNothing(t *testing.T) {
 	state := inbox.State{Version: 1, Snoozes: agedSnoozes(4096), Unseen: agedUnseenMarks(4096)}
 
-	state.Put(inbox.Snooze{Key: "agent/4095", Until: 0, SnoozedAt: 10_000})
+	state.PutSnooze(inbox.Snooze{Key: "agent/4095", UntilUnix: 0, SnoozedAtUnix: 10_000})
 	state.MarkUnseen("agent/4095", time.Unix(0, 10_000))
 
 	if len(state.Snoozes) != 4096 || len(state.Unseen) != 4096 {
@@ -287,10 +287,10 @@ func TestReplacingAnEntryAtTheEntryLimitEvictsNothing(t *testing.T) {
 		)
 	}
 
-	snooze, _ := state.Find("agent/4095")
+	snooze, _ := state.FindSnooze("agent/4095")
 	mark, _ := state.FindUnseen("agent/4095")
 
-	if snooze.SnoozedAt != 10_000 || mark.At != 10_000 {
+	if snooze.SnoozedAtUnix != 10_000 || mark.AtUnixNano != 10_000 {
 		t.Fatalf("replaced entries = %+v and %+v, want both at 10000", snooze, mark)
 	}
 }
@@ -300,7 +300,7 @@ func TestUpdateRejectsStateThatEncodesOverTheSizeLimit(t *testing.T) {
 	before := readFile(t, path)
 
 	_, err := inbox.NewStore(path).Update(t.Context(), func(state *inbox.State) error {
-		state.Put(inbox.Snooze{Key: strings.Repeat("k", 1<<20), Until: 0, SnoozedAt: 5})
+		state.PutSnooze(inbox.Snooze{Key: strings.Repeat("k", 1<<20), UntilUnix: 0, SnoozedAtUnix: 5})
 		return nil
 	})
 	if !errors.Is(err, inbox.ErrTooBig) {
@@ -372,15 +372,15 @@ func TestLoadRejectsMalformedFile(t *testing.T) {
 
 func TestPutReplacesAnExistingSnooze(t *testing.T) {
 	state := inbox.State{Version: 1, Snoozes: []inbox.Snooze{
-		{Key: "agent/one", Until: 100, SnoozedAt: 10},
-		{Key: "agent/two", Until: 0, SnoozedAt: 20},
+		{Key: "agent/one", UntilUnix: 100, SnoozedAtUnix: 10},
+		{Key: "agent/two", UntilUnix: 0, SnoozedAtUnix: 20},
 	}}
 
-	state.Put(inbox.Snooze{Key: "agent/one", Until: 300, SnoozedAt: 30})
+	state.PutSnooze(inbox.Snooze{Key: "agent/one", UntilUnix: 300, SnoozedAtUnix: 30})
 
 	want := []inbox.Snooze{
-		{Key: "agent/one", Until: 300, SnoozedAt: 30},
-		{Key: "agent/two", Until: 0, SnoozedAt: 20},
+		{Key: "agent/one", UntilUnix: 300, SnoozedAtUnix: 30},
+		{Key: "agent/two", UntilUnix: 0, SnoozedAtUnix: 20},
 	}
 	if diff := cmp.Diff(want, state.Snoozes, sortSnoozes); diff != "" {
 		t.Fatalf("Snoozes after Put() mismatch (-want +got):\n%s", diff)
@@ -389,13 +389,13 @@ func TestPutReplacesAnExistingSnooze(t *testing.T) {
 
 func TestRemoveDeletesOnlyTheGivenSnooze(t *testing.T) {
 	state := inbox.State{Version: 1, Snoozes: []inbox.Snooze{
-		{Key: "agent/one", Until: 100, SnoozedAt: 10},
-		{Key: "agent/two", Until: 0, SnoozedAt: 20},
+		{Key: "agent/one", UntilUnix: 100, SnoozedAtUnix: 10},
+		{Key: "agent/two", UntilUnix: 0, SnoozedAtUnix: 20},
 	}}
 
-	state.Remove("agent/one")
+	state.RemoveSnooze("agent/one")
 
-	want := []inbox.Snooze{{Key: "agent/two", Until: 0, SnoozedAt: 20}}
+	want := []inbox.Snooze{{Key: "agent/two", UntilUnix: 0, SnoozedAtUnix: 20}}
 	if diff := cmp.Diff(want, state.Snoozes); diff != "" {
 		t.Fatalf("Snoozes after Remove() mismatch (-want +got):\n%s", diff)
 	}
@@ -403,14 +403,14 @@ func TestRemoveDeletesOnlyTheGivenSnooze(t *testing.T) {
 
 func TestMarkUnseenReplacesAndClearUnseenDeletesOnlyTheGivenKey(t *testing.T) {
 	state := inbox.State{Version: 1, Unseen: []inbox.Unseen{
-		{Key: "agent/one", At: 10},
-		{Key: "agent/two", At: 20},
+		{Key: "agent/one", AtUnixNano: 10},
+		{Key: "agent/two", AtUnixNano: 20},
 	}}
 
 	state.MarkUnseen("agent/one", time.Unix(0, 30))
-	state.ClearUnseen("agent/two")
+	state.RemoveUnseen("agent/two")
 
-	want := []inbox.Unseen{{Key: "agent/one", At: 30}}
+	want := []inbox.Unseen{{Key: "agent/one", AtUnixNano: 30}}
 	if diff := cmp.Diff(want, state.Unseen); diff != "" {
 		t.Fatalf("Unseen mismatch (-want +got):\n%s", diff)
 	}
@@ -418,17 +418,17 @@ func TestMarkUnseenReplacesAndClearUnseenDeletesOnlyTheGivenKey(t *testing.T) {
 
 func TestExpireDropsElapsedTimedSnoozesOnly(t *testing.T) {
 	state := inbox.State{Version: 1, Snoozes: []inbox.Snooze{
-		{Key: "elapsed", Until: 999, SnoozedAt: 1},
-		{Key: "due now", Until: 1000, SnoozedAt: 1},
-		{Key: "pending", Until: 1001, SnoozedAt: 1},
-		{Key: "untimed", Until: 0, SnoozedAt: 1},
+		{Key: "elapsed", UntilUnix: 999, SnoozedAtUnix: 1},
+		{Key: "due now", UntilUnix: 1000, SnoozedAtUnix: 1},
+		{Key: "pending", UntilUnix: 1001, SnoozedAtUnix: 1},
+		{Key: "untimed", UntilUnix: 0, SnoozedAtUnix: 1},
 	}}
 
 	state.Expire(time.Unix(1000, 500))
 
 	want := []inbox.Snooze{
-		{Key: "pending", Until: 1001, SnoozedAt: 1},
-		{Key: "untimed", Until: 0, SnoozedAt: 1},
+		{Key: "pending", UntilUnix: 1001, SnoozedAtUnix: 1},
+		{Key: "untimed", UntilUnix: 0, SnoozedAtUnix: 1},
 	}
 	if diff := cmp.Diff(want, state.Snoozes, sortSnoozes); diff != "" {
 		t.Fatalf("Snoozes after Expire() mismatch (-want +got):\n%s", diff)
@@ -445,7 +445,7 @@ func TestConcurrentUpdatesFromSeparateStoresKeepEveryChange(t *testing.T) {
 	for i, key := range keys {
 		wg.Go(func() {
 			_, errs[i] = inbox.NewStore(path).Update(t.Context(), func(state *inbox.State) error {
-				state.Put(inbox.Snooze{Key: key, Until: 0, SnoozedAt: int64(i + 1)})
+				state.PutSnooze(inbox.Snooze{Key: key, UntilUnix: 0, SnoozedAtUnix: int64(i + 1)})
 				return nil
 			})
 		})
@@ -485,7 +485,7 @@ func TestUpdateDoesNotPublishAfterCancellation(t *testing.T) {
 		cancel()
 
 		_, err := inbox.NewStore(path).Update(ctx, func(state *inbox.State) error {
-			state.Remove("agent/seed")
+			state.RemoveSnooze("agent/seed")
 			return nil
 		})
 		if !errors.Is(err, context.Canceled) {
@@ -503,7 +503,7 @@ func TestUpdateDoesNotPublishAfterCancellation(t *testing.T) {
 		defer cancel()
 
 		_, err := inbox.NewStore(path).Update(ctx, func(state *inbox.State) error {
-			state.Remove("agent/seed")
+			state.RemoveSnooze("agent/seed")
 			cancel()
 
 			return nil
@@ -532,7 +532,7 @@ func seededStore(t *testing.T) string {
 	path := statePath(t)
 
 	_, err := inbox.NewStore(path).Update(t.Context(), func(state *inbox.State) error {
-		state.Put(inbox.Snooze{Key: "agent/seed", Until: 0, SnoozedAt: 1})
+		state.PutSnooze(inbox.Snooze{Key: "agent/seed", UntilUnix: 0, SnoozedAtUnix: 1})
 		state.MarkUnseen("agent/seen", time.Unix(0, 2))
 
 		return nil
@@ -547,7 +547,7 @@ func seededStore(t *testing.T) string {
 func snoozes(count int) []inbox.Snooze {
 	out := make([]inbox.Snooze, count)
 	for i := range out {
-		out[i] = inbox.Snooze{Key: fmt.Sprintf("agent/%d", i), Until: 0, SnoozedAt: 1}
+		out[i] = inbox.Snooze{Key: fmt.Sprintf("agent/%d", i), UntilUnix: 0, SnoozedAtUnix: 1}
 	}
 
 	return out
@@ -556,7 +556,7 @@ func snoozes(count int) []inbox.Snooze {
 func unseenMarks(count int) []inbox.Unseen {
 	out := make([]inbox.Unseen, count)
 	for i := range out {
-		out[i] = inbox.Unseen{Key: fmt.Sprintf("agent/%d", i), At: 1}
+		out[i] = inbox.Unseen{Key: fmt.Sprintf("agent/%d", i), AtUnixNano: 1}
 	}
 
 	return out
@@ -567,8 +567,8 @@ func agedSnoozes(count int) []inbox.Snooze {
 	for i := range out {
 		out[i] = inbox.Snooze{
 			Key:       fmt.Sprintf("agent/%d", i),
-			Until:     0,
-			SnoozedAt: int64(count - i),
+			UntilUnix:     0,
+			SnoozedAtUnix: int64(count - i),
 		}
 	}
 
@@ -578,7 +578,7 @@ func agedSnoozes(count int) []inbox.Snooze {
 func agedUnseenMarks(count int) []inbox.Unseen {
 	out := make([]inbox.Unseen, count)
 	for i := range out {
-		out[i] = inbox.Unseen{Key: fmt.Sprintf("agent/%d", i), At: int64(count - i)}
+		out[i] = inbox.Unseen{Key: fmt.Sprintf("agent/%d", i), AtUnixNano: int64(count - i)}
 	}
 
 	return out

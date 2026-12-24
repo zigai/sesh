@@ -76,7 +76,7 @@ type Record struct {
 	Upstream     string `json:"upstream"`
 	// FinishTip is the branch tip a finish accepted; commits beyond it were never accepted.
 	FinishTip  string      `json:"finishTip"`
-	CreatedAt  int64       `json:"createdAt"`
+	CreatedAtUnix  int64       `json:"createdAt"`
 	Title      string      `json:"title"`
 	WindowName string      `json:"windowName"`
 	Resume     Resume      `json:"resume"`
@@ -107,8 +107,8 @@ type Run struct {
 	Window     string    `json:"window"`
 	Status     RunStatus `json:"status"`
 	ExitCode   int       `json:"exitCode"`
-	StartedAt  int64     `json:"startedAt"`
-	FinishedAt int64     `json:"finishedAt"`
+	StartedAtUnix  int64     `json:"startedAt"`
+	FinishedAtUnix int64     `json:"finishedAt"`
 }
 
 type ProjectState struct {
@@ -208,7 +208,7 @@ func EmptyRecord() Record {
 		OwnsBranch:   false,
 		Upstream:     "",
 		FinishTip:    "",
-		CreatedAt:    0,
+		CreatedAtUnix:    0,
 		Title:        "",
 		WindowName:   "",
 		Resume:       Resume{Harness: "", Session: "", Command: []string{}},

@@ -74,7 +74,7 @@ func buildCommand(ctx context.Context, command config.FieldCommand) *exec.Cmd {
 	return exec.CommandContext(ctx, command.Command, command.Args...)
 }
 
-func newPipes(count int) ([]pipe, error) {
+func openPipes(count int) ([]pipe, error) {
 	pipes := make([]pipe, 0, count)
 
 	for range count {
@@ -99,7 +99,7 @@ func closePipes(pipes []pipe) error {
 }
 
 func runCapturing(ctx context.Context, cmd *exec.Cmd, input []byte) ([]byte, []byte, error) {
-	pipes, err := newPipes(stdioPipeCount)
+	pipes, err := openPipes(stdioPipeCount)
 	if err != nil {
 		return nil, nil, err
 	}

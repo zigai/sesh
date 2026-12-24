@@ -359,7 +359,7 @@ func (r gitRunner) readWorktree(
 	loc := git.Location{Worktree: worktree, GitDir: gitDir, CommonDir: commonDir}
 
 	if ctx.Err() == nil {
-		if present, ok := loc.HasRemote(); ok {
+		if present, ok := loc.LookupRemote(); ok {
 			state.hasRemote = present
 		} else {
 			group.Go(func() { state.hasRemote, failures[2] = r.hasRemote(ctx, worktree) })

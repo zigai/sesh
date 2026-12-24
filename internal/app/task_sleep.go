@@ -72,7 +72,7 @@ func (local *Local) WakeTaskHere(ctx context.Context, id string) ([]string, erro
 		return nil, err
 	}
 
-	woken, err := service.WakeHere(ctx, id)
+	woken, err := service.MarkAwake(ctx, id)
 	if err != nil {
 		return nil, oops.In("app").With("operation", "wake_task").Wrap(err)
 	}

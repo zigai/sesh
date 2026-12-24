@@ -87,7 +87,7 @@ func TestResumeRewriteRacesSavePinsRetentionAndCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	catalog, err := r.Inspect(ctx)
+	catalog, err := r.ReadCatalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

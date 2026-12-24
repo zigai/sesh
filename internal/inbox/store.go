@@ -36,13 +36,13 @@ var (
 
 type Snooze struct {
 	Key       string `json:"key"`
-	Until     int64  `json:"until"`
-	SnoozedAt int64  `json:"since"`
+	UntilUnix     int64  `json:"until"`
+	SnoozedAtUnix int64  `json:"since"`
 }
 
 type Unseen struct {
 	Key string `json:"key"`
-	At  int64  `json:"at"`
+	AtUnixNano  int64  `json:"at"`
 }
 
 type State struct {
@@ -61,28 +61,28 @@ func NewStore(path string) Store {
 }
 
 func (s Snooze) Timed() bool {
-	return s.Until != 0
+	return s.UntilUnix != 0
 }
 
-func (s *State) Find(key string) (Snooze, bool) {
+func (s *State) FindSnooze(key string) (Snooze, bool) {
 	for _, snooze := range s.Snoozes {
 		if snooze.Key == key {
 			return snooze, true
 		}
 	}
 
-	return Snooze{Key: "", Until: 0, SnoozedAt: 0}, false
+	return Snooze{Key: "", UntilUnix: 0, SnoozedAtUnix: 0}, false
 }
 
-func (s *State) Put(snooze Snooze) {
-	s.Remove(snooze.Key)
+func (s *State) PutSnooze(snooze Snooze) {
+	s.RemoveSnooze(snooze.Key)
 	s.Snoozes = append(
-		withoutOldest(s.Snoozes, func(entry Snooze) int64 { return entry.SnoozedAt }),
+		withoutOldest(s.Snoozes, func(entry Snooze) int64 { return entry.SnoozedAtUnix }),
 		snooze,
 	)
 }
 
-func (s *State) Remove(key string) {
+func (s *State) RemoveSnooze(key string) {
 	s.Snoozes = slices.DeleteFunc(s.Snoozes, func(snooze Snooze) bool { return snooze.Key == key })
 }
 
@@ -93,25 +93,25 @@ func (s *State) FindUnseen(key string) (Unseen, bool) {
 		}
 	}
 
-	return Unseen{Key: "", At: 0}, false
+	return Unseen{Key: "", AtUnixNano: 0}, false
 }
 
 func (s *State) MarkUnseen(key string, at time.Time) {
-	s.ClearUnseen(key)
+	s.RemoveUnseen(key)
 	s.Unseen = append(
-		withoutOldest(s.Unseen, func(mark Unseen) int64 { return mark.At }),
-		Unseen{Key: key, At: at.UnixNano()},
+		withoutOldest(s.Unseen, func(mark Unseen) int64 { return mark.AtUnixNano }),
+		Unseen{Key: key, AtUnixNano: at.UnixNano()},
 	)
 }
 
-func (s *State) ClearUnseen(key string) {
+func (s *State) RemoveUnseen(key string) {
 	s.Unseen = slices.DeleteFunc(s.Unseen, func(mark Unseen) bool { return mark.Key == key })
 }
 
 func (s *State) Expire(now time.Time) {
 	s.Snoozes = slices.DeleteFunc(
 		s.Snoozes,
-		func(snooze Snooze) bool { return snooze.Timed() && snooze.Until <= now.Unix() },
+		func(snooze Snooze) bool { return snooze.Timed() && snooze.UntilUnix <= now.Unix() },
 	)
 }
 
@@ -276,7 +276,7 @@ func (s *State) validSnoozes() bool {
 	keys := make(map[string]bool, len(s.Snoozes))
 
 	for _, snooze := range s.Snoozes {
-		if snooze.Key == "" || keys[snooze.Key] || snooze.Until < 0 || snooze.SnoozedAt <= 0 {
+		if snooze.Key == "" || keys[snooze.Key] || snooze.UntilUnix < 0 || snooze.SnoozedAtUnix <= 0 {
 			return false
 		}
 
@@ -290,7 +290,7 @@ func (s *State) validUnseen() bool {
 	keys := make(map[string]bool, len(s.Unseen))
 
 	for _, mark := range s.Unseen {
-		if mark.Key == "" || keys[mark.Key] || mark.At <= 0 {
+		if mark.Key == "" || keys[mark.Key] || mark.AtUnixNano <= 0 {
 			return false
 		}
 

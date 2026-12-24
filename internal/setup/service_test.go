@@ -497,7 +497,7 @@ func TestSystemdTimerKeepsSubSecondIntervals(t *testing.T) {
 		var timer string
 
 		for _, definition := range definitions {
-			if definition.Kind == setup.KindSystemdTimer {
+			if definition.Kind == setup.ServiceKindSystemdTimer {
 				timer = definition.Content
 			}
 		}
@@ -526,7 +526,7 @@ func TestLaunchdDefinitionsRenderOwnedAgents(t *testing.T) {
 
 	agent := definitions[0]
 
-	if agent.Kind != setup.KindLaunchdAgent || agent.Name != setup.AutosaveAgentName {
+	if agent.Kind != setup.ServiceKindLaunchdAgent || agent.Name != setup.AutosaveAgentName {
 		t.Fatalf("definition = %+v, want the launchd autosave agent", agent)
 	}
 
@@ -737,8 +737,8 @@ func TestCoordinatorDefinitionRendersDaemonCoordinator(t *testing.T) {
 		t.Fatalf("name = %q, want %q", definition.Name, setup.CoordinatorServiceName)
 	}
 
-	if definition.Kind != setup.KindSystemdService {
-		t.Fatalf("kind = %q, want %q", definition.Kind, setup.KindSystemdService)
+	if definition.Kind != setup.ServiceKindSystemdService {
+		t.Fatalf("kind = %q, want %q", definition.Kind, setup.ServiceKindSystemdService)
 	}
 
 	if !strings.Contains(definition.Content, "# "+setup.ManagedMarker) {

@@ -353,7 +353,7 @@ func TestAgentPositionOrderUsesGeometryOnInitialLoad(t *testing.T) {
 				Sessions: []session.Session{
 					{ID: "$1", Name: testSupportSessionDevName, Kind: session.KindLive},
 				},
-				Status: session.StatusComplete,
+				Status: session.CatalogStatusComplete,
 			}, nil
 		},
 		LoadAgentSummaries: func(context.Context) ([]session.AgentSummary, error) {

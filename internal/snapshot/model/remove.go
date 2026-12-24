@@ -28,7 +28,7 @@ func RemoveSessions(m Manifest, selected []string) (Removal, error) {
 		return Removal{}, err
 	}
 
-	removed, err := validSelection(m, selected)
+	removed, err := selectRemoved(m, selected)
 	if err != nil {
 		return Removal{}, err
 	}
@@ -42,7 +42,7 @@ func RemoveSessions(m Manifest, selected []string) (Removal, error) {
 	}, nil
 }
 
-func validSelection(m Manifest, selected []string) (map[string]bool, error) {
+func selectRemoved(m Manifest, selected []string) (map[string]bool, error) {
 	if len(selected) > MaxEntities {
 		return nil, removalFailure("bounds")
 	}
@@ -102,8 +102,8 @@ func retainedGraph(m Manifest, removed map[string]bool) (Manifest, []string) {
 	graph := Manifest{
 		Format:    m.Format,
 		Version:   m.Version,
-		Started:   m.Started,
-		Finished:  m.Finished,
+		StartedUnixNano:   m.StartedUnixNano,
+		FinishedUnixNano:  m.FinishedUnixNano,
 		Source:    cloneSource(m.Source),
 		Evidence:  cloneEvidence(m.Evidence),
 		Sessions:  survivors.sessionsOf(m),

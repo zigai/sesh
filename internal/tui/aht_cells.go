@@ -58,14 +58,14 @@ func ahtFieldCell(agent session.AgentSession, field string, now time.Time) layou
 	}
 
 	if value == "" {
-		return layout.Cell{Text: "", Role: "", Variants: nil, State: layout.Unsupported}
+		return layout.Cell{Text: "", Role: "", Variants: nil, State: layout.StateUnsupported}
 	}
 
 	return layout.Cell{
 		Text:     SanitizeTerminalText(value),
 		Role:     "",
 		Variants: nil,
-		State:    layout.Present,
+		State:    layout.StatePresent,
 	}
 }
 
@@ -74,20 +74,20 @@ func ahtReasonCell(
 	status session.AgentStatus,
 	value string,
 ) layout.Cell {
-	cell := layout.Cell{Text: "", Role: "", Variants: nil, State: layout.Absent}
+	cell := layout.Cell{Text: "", Role: "", Variants: nil, State: layout.StateAbsent}
 	if agent.Status != status {
 		return cell
 	}
 
 	switch agent.Detail.Quality {
 	case aht.DetailQualityUnsupported:
-		cell.State = layout.Unsupported
+		cell.State = layout.StateUnsupported
 	case aht.DetailQualityMissing, aht.DetailQualityStale, "":
-		cell.State = layout.Pending
+		cell.State = layout.StatePending
 	case aht.DetailQualityCurrent:
 		if value != "" {
 			cell.Text = SanitizeTerminalText(value)
-			cell.State = layout.Present
+			cell.State = layout.StatePresent
 		}
 	}
 

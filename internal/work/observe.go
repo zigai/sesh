@@ -141,7 +141,7 @@ func reopenedBy(item Item, seen Sighting) bool {
 // promptedAfter is when a prompt starts to count as new. A pull request finishes an item by its
 // end time, not by the time a sync noticed it, as in endedByPRs.
 func (i Item) promptedAfter() int64 {
-	if i.FinishedBy == FinishedByPR {
+	if i.FinishedBy == FinishReasonByPR {
 		if ended := i.latestPREnd(); ended > 0 {
 			return ended
 		}

@@ -9,10 +9,10 @@ import (
 )
 
 const (
-	DocumentUnknownKey   DocumentErrorReason = "unknown_field"
-	DocumentDuplicateKey DocumentErrorReason = "duplicate_key"
-	DocumentInvalidType  DocumentErrorReason = "invalid_type"
-	DocumentDecodeError  DocumentErrorReason = "decode_error"
+	DocumentErrorReasonUnknownKey   DocumentErrorReason = "unknown_field"
+	DocumentErrorReasonDuplicateKey DocumentErrorReason = "duplicate_key"
+	DocumentErrorReasonInvalidType  DocumentErrorReason = "invalid_type"
+	DocumentErrorReasonDecodeError  DocumentErrorReason = "decode_error"
 )
 
 var (
@@ -37,7 +37,7 @@ func AsDocumentError(err error) (DocumentError, bool) {
 		err,
 	); ok &&
 		len(strictErr.Errors) > 0 {
-		return newDocumentError(&strictErr.Errors[0], DocumentUnknownKey), true
+		return newDocumentError(&strictErr.Errors[0], DocumentErrorReasonUnknownKey), true
 	}
 
 	decodeErr, ok := errors.AsType[*toml.DecodeError](err)
@@ -49,16 +49,16 @@ func AsDocumentError(err error) (DocumentError, bool) {
 
 	switch {
 	case strings.Contains(msg, "already defined"), strings.Contains(msg, "already exists"):
-		return newDocumentError(decodeErr, DocumentDuplicateKey), true
+		return newDocumentError(decodeErr, DocumentErrorReasonDuplicateKey), true
 	case strings.Contains(msg, "cannot decode"), strings.Contains(msg, "cannot store"):
-		docErr := newDocumentError(decodeErr, DocumentInvalidType)
+		docErr := newDocumentError(decodeErr, DocumentErrorReasonInvalidType)
 		if match := decodedTOMLType.FindStringSubmatch(msg); match != nil {
 			docErr.GotType = match[1]
 		}
 
 		return docErr, true
 	default:
-		return newDocumentError(decodeErr, DocumentDecodeError), true
+		return newDocumentError(decodeErr, DocumentErrorReasonDecodeError), true
 	}
 }
 

@@ -31,7 +31,7 @@ func TestRunnerRejectsStaleResultAndCancelsInvalidatedRequest(t *testing.T) {
 	if runner.Complete(
 		Git,
 		first,
-		Rows{"%1": {display.FieldAgentGitLabel: {Text: "old", State: layout.Present}}},
+		Rows{"%1": {display.FieldAgentGitLabel: {Text: "old", State: layout.StatePresent}}},
 	) {
 		t.Fatal("stale result replaced the snapshot")
 	}
@@ -52,7 +52,7 @@ func TestRunnerCompletesCurrentRequest(t *testing.T) {
 	if !runner.Complete(
 		Git,
 		request,
-		Rows{"%1": {display.FieldAgentGitLabel: {Text: "new", State: layout.Present}}},
+		Rows{"%1": {display.FieldAgentGitLabel: {Text: "new", State: layout.StatePresent}}},
 	) {
 		t.Fatal("current result was rejected")
 	}
@@ -66,14 +66,14 @@ func TestRunnerCompletesCurrentRequest(t *testing.T) {
 		"%1",
 		display.FieldAgentGitLabel,
 	); got.Text != "new" ||
-		got.State != layout.Present {
+		got.State != layout.StatePresent {
 		t.Fatalf("git cell = %+v", got)
 	}
 }
 
 func TestRunnerPublishesVersionedCopiesAndCellPresence(t *testing.T) {
 	var runner Runner
-	if got := runner.Cell(Clock, "%1", display.FieldStatusAge).State; got != layout.Pending {
+	if got := runner.Cell(Clock, "%1", display.FieldStatusAge).State; got != layout.StatePending {
 		t.Fatalf("unreported cell state = %v, want Pending", got)
 	}
 
@@ -83,7 +83,7 @@ func TestRunnerPublishesVersionedCopiesAndCellPresence(t *testing.T) {
 				Text:     "1m",
 				Role:     "muted",
 				Variants: []string{"1"},
-				State:    layout.Present,
+				State:    layout.StatePresent,
 			},
 		},
 	}
@@ -93,7 +93,7 @@ func TestRunnerPublishesVersionedCopiesAndCellPresence(t *testing.T) {
 		Text:     "changed",
 		Role:     "",
 		Variants: nil,
-		State:    layout.Present,
+		State:    layout.StatePresent,
 	}
 	if got := runner.Cell(Clock, "%1", display.FieldStatusAge).Text; got != "1m" {
 		t.Fatalf("published cell changed with caller map: %q", got)
@@ -105,7 +105,7 @@ func TestRunnerPublishesVersionedCopiesAndCellPresence(t *testing.T) {
 		Text:     "mutated",
 		Role:     "",
 		Variants: nil,
-		State:    layout.Present,
+		State:    layout.StatePresent,
 	}
 	if got := runner.Cell(Clock, "%1", display.FieldStatusAge).Text; got != "1m" {
 		t.Fatalf("published cell changed with snapshot copy: %q", got)
@@ -119,7 +119,7 @@ func TestRunnerPublishesVersionedCopiesAndCellPresence(t *testing.T) {
 					Text:     "1m",
 					Role:     "muted",
 					Variants: []string{"1"},
-					State:    layout.Present,
+					State:    layout.StatePresent,
 				},
 			},
 		},
@@ -127,7 +127,7 @@ func TestRunnerPublishesVersionedCopiesAndCellPresence(t *testing.T) {
 		t.Fatalf("unchanged publish advanced version: %d to %d", first, next)
 	}
 
-	if got := runner.Cell(Clock, "%2", display.FieldStatusAge).State; got != layout.Absent {
+	if got := runner.Cell(Clock, "%2", display.FieldStatusAge).State; got != layout.StateAbsent {
 		t.Fatalf("missing row state = %v, want Absent", got)
 	}
 

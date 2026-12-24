@@ -63,7 +63,7 @@ func TestStartCreatesAProjectTaskInItsOwnWorktreeAndWindow(t *testing.T) {
 		envHarness, worktree, "wt/main/1", "main", "main-1"
 	want.WindowName = "main-1"
 	want.OwnsWorktree, want.OwnsBranch = true, true
-	want.CreatedAt = record.CreatedAt
+	want.CreatedAtUnix = record.CreatedAtUnix
 	want.Owner = task.Process{PID: os.Getpid(), Birth: record.Owner.Birth}
 
 	if !reflect.DeepEqual(record, want) {

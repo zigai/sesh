@@ -24,7 +24,7 @@ func Harnesses(cfg config.TasksConfig, lookPath func(string) (string, error)) []
 				id,
 				lookPath,
 			); found &&
-				config.ValidHarnessName(string(id)) {
+				config.ValidConfigName(string(id)) {
 				offered = append(
 					offered,
 					Harness{Name: string(id), Command: command, PromptArgs: nil},

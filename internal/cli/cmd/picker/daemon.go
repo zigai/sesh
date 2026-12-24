@@ -39,7 +39,7 @@ import (
 
 const (
 	ipcSocketFlag             = "ipc-socket"
-	popupCwdEnvironment       = "SESH_POPUP_CWD"
+	popupCWDEnvironment       = "SESH_POPUP_CWD"
 	popupTTYEnvironment       = "SESH_POPUP_TTY"
 	daemonHandshakeTimeout    = 2 * time.Second
 	daemonDialProbeTimeout    = 100 * time.Millisecond
@@ -187,7 +187,7 @@ func runPickerDaemon(
 	configPath, _ := cmd.Flags().GetString("config")
 	noConfig, _ := cmd.Flags().GetBool("no-config")
 
-	daemon, err := newPickerDaemon(
+	daemon, err := openPickerDaemon(
 		ctx,
 		cmd,
 		workspace,
@@ -209,7 +209,7 @@ func runPickerDaemon(
 	return daemon.serve(ctx)
 }
 
-func newPickerDaemon(
+func openPickerDaemon(
 	ctx context.Context,
 	cmd *cobra.Command,
 	workspace app.Workspace,
@@ -560,7 +560,7 @@ func (d *pickerDaemon) handleTaskPopup(
 
 	outerDir := envLookup(hello.Env, task.PopupOuterDirEnv)
 	if outerDir == "" {
-		outerDir = envLookup(hello.Env, popupCwdEnvironment)
+		outerDir = envLookup(hello.Env, popupCWDEnvironment)
 	}
 
 	popupTTY := envLookup(hello.Env, popupTTYEnvironment)
@@ -784,7 +784,7 @@ func (d *pickerDaemon) runPopupSession(
 		return 1, false
 	}
 
-	cwd := envLookup(hello.Env, popupCwdEnvironment)
+	cwd := envLookup(hello.Env, popupCWDEnvironment)
 	if cwd == "" {
 		cwd = envLookup(hello.Env, "PWD")
 	}
@@ -940,7 +940,7 @@ func (d *pickerDaemon) finishDaemonPopup(
 	completed := runErr == nil && ctx.Err() == nil
 	result := finalModel.Result()
 
-	if !parsed.popupChild || (completed && result.Action == tui.AttachRemote) {
+	if !parsed.popupChild || (completed && result.Action == tui.ExitActionAttachRemote) {
 		code := finishDirectPopup(
 			ctx,
 			inFile,
@@ -962,7 +962,7 @@ func (d *pickerDaemon) finishDaemonPopup(
 	_ = inFile.Close()
 	_ = outFile.Close()
 
-	if completed && result.Action == tui.SwitchSession && validPopupTarget(result.Target) {
+	if completed && result.Action == tui.ExitActionSwitchSession && validPopupTarget(result.Target) {
 		return d.finishDaemonSwitch(
 			ctx,
 			conn,
@@ -1067,14 +1067,14 @@ func (d *pickerDaemon) finishDaemonNonSwitch(
 	completed bool,
 	runErr error,
 ) (byte, bool) {
-	replay := completed && result.Action == tui.ReplayKey
+	replay := completed && result.Action == tui.ExitActionReplayKey
 
 	project := ""
-	if result.Action == tui.OpenTaskProject {
+	if result.Action == tui.ExitActionOpenTaskProject {
 		project = result.Project
 	}
 
-	originDetach := completed && result.Action == tui.DetachOrigin
+	originDetach := completed && result.Action == tui.ExitActionDetachOrigin
 	needsExplicitClose := replay || (completed && project != "") || originDetach
 
 	if needsExplicitClose {
@@ -1351,7 +1351,7 @@ func (d *pickerDaemon) startInitialReads(
 		agentStore = nil
 	}
 
-	return openInitialReads(ctx, server, agentStore)
+	return startInitialReads(ctx, server, agentStore)
 }
 
 func (d *pickerDaemon) newPopupServices(

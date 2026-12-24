@@ -23,7 +23,7 @@ var errTestCatalogFailed = errors.New("catalog failed")
 
 func TestBridgeMessageRoundTripAndClosedVocabulary(t *testing.T) {
 	message := Message{
-		Type:              TypeCatalogResponse,
+		Type:              MessageTypeCatalogResponse,
 		OK:                true,
 		OriginID:          "laptop",
 		OriginLabel:       "Laptop",
@@ -52,18 +52,18 @@ func TestBridgeMessageRoundTripAndClosedVocabulary(t *testing.T) {
 
 	invalid := []Message{
 		{Type: "unknown_type", OK: true},
-		{Type: TypeCatalogResponse, OK: false, Error: "raw remote failure"},
+		{Type: MessageTypeCatalogResponse, OK: false, Error: "raw remote failure"},
 		{
-			Type:     TypeCatalogResponse,
+			Type:     MessageTypeCatalogResponse,
 			OK:       true,
 			Sessions: []OriginSession{{ID: "", Name: testSessionName}},
 		},
 		{
-			Type:     TypeCatalogResponse,
+			Type:     MessageTypeCatalogResponse,
 			OK:       true,
 			Sessions: []OriginSession{{ID: "$1", Name: testSessionName, WindowCount: -1}},
 		},
-		{Type: TypeCatalogResponse, OK: true, OriginLabel: "label\x1b[31m"},
+		{Type: MessageTypeCatalogResponse, OK: true, OriginLabel: "label\x1b[31m"},
 	}
 
 	for _, message := range invalid {
@@ -72,7 +72,7 @@ func TestBridgeMessageRoundTripAndClosedVocabulary(t *testing.T) {
 		}
 	}
 
-	oversized := Message{Type: TypeCatalogResponse, OK: true, Error: ""}
+	oversized := Message{Type: MessageTypeCatalogResponse, OK: true, Error: ""}
 	oversized.Sessions = make([]OriginSession, MaxSessions+1)
 
 	if err := WriteMessage(&bytes.Buffer{}, oversized); !errors.Is(err, ErrBridgeInvalidFrame) {
@@ -108,7 +108,7 @@ func TestBridgeMessageRejectsUnknownMembersAndOversizedFrames(t *testing.T) {
 }
 
 func TestBridgeServerRequiresPrivateSocketAndCapability(t *testing.T) {
-	if _, err := NewBridgeServer(
+	if _, err := StartBridgeServer(
 		t.Context(),
 		BridgeServerConfig{},
 	); !errors.Is(
@@ -120,7 +120,7 @@ func TestBridgeServerRequiresPrivateSocketAndCapability(t *testing.T) {
 
 	dir, path := openTestBridgeDir(t)
 
-	if _, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	if _, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath: "relative.sock",
 		Token:      strings.Repeat("a", 64),
 		ExpiresAt:  time.Now().Add(time.Minute),
@@ -128,7 +128,7 @@ func TestBridgeServerRequiresPrivateSocketAndCapability(t *testing.T) {
 		t.Fatalf("NewBridgeServer(relative) error = %v, want %v", err, ErrUnsafePath)
 	}
 
-	if _, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	if _, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath: filepath.Join(path, "bridge.sock"),
 		Token:      strings.Repeat("a", 64),
 		ExpiresAt:  time.Now().Add(-time.Second),
@@ -150,7 +150,7 @@ func TestBridgeServerRefusesExistingSocketPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	_, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath: socketPath,
 		Token:      strings.Repeat("a", 64),
 		ExpiresAt:  time.Now().Add(time.Minute),
@@ -181,7 +181,7 @@ func bridgeServerFixture(t *testing.T) (*BridgeServer, string, string) {
 
 	socketPath := filepath.Join(path, "bridge.sock")
 
-	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	server, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath:  socketPath,
 		Token:       token,
 		ExpiresAt:   time.Now().Add(time.Minute),
@@ -229,7 +229,7 @@ func TestBridgeServerServesCatalogToAuthenticatedClient(t *testing.T) {
 
 	client := NewBridgeClient(socketPath, token)
 
-	catalog, err := client.GetCatalog(t.Context())
+	catalog, err := client.FetchCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("GetCatalog() error = %v", err)
 	}
@@ -249,7 +249,7 @@ func TestBridgeClientRejectsWrongCapability(t *testing.T) {
 
 	wrong := NewBridgeClient(socketPath, strings.Repeat("b", 64))
 
-	if _, err := wrong.GetCatalog(t.Context()); !errors.Is(err, ErrBridgeAuthFailed) {
+	if _, err := wrong.FetchCatalog(t.Context()); !errors.Is(err, ErrBridgeAuthFailed) {
 		t.Fatalf("GetCatalog(wrong token) error = %v, want %v", err, ErrBridgeAuthFailed)
 	}
 }
@@ -267,7 +267,7 @@ func TestBridgeServerRejectsExpiredCapability(t *testing.T) {
 
 	socketPath := filepath.Join(path, "bridge.sock")
 
-	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	server, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath:   socketPath,
 		Token:        token,
 		ExpiresAt:    now.Add(time.Minute),
@@ -284,7 +284,7 @@ func TestBridgeServerRejectsExpiredCapability(t *testing.T) {
 
 	client := NewBridgeClient(socketPath, token)
 
-	if _, err := client.GetCatalog(t.Context()); !errors.Is(err, ErrBridgeAuthFailed) {
+	if _, err := client.FetchCatalog(t.Context()); !errors.Is(err, ErrBridgeAuthFailed) {
 		t.Fatalf("GetCatalog(expired) error = %v, want %v", err, ErrBridgeAuthFailed)
 	}
 }
@@ -294,7 +294,7 @@ func TestBridgeServerValidatesSwitchTargets(t *testing.T) {
 
 	client := NewBridgeClient(socketPath, token)
 
-	catalog, err := client.GetCatalog(t.Context())
+	catalog, err := client.FetchCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +401,7 @@ func TestBridgeServerBoundsUnauthenticatedWork(t *testing.T) {
 	client := NewBridgeClient(socketPath, token)
 	client.Timeout = 500 * time.Millisecond
 
-	if _, err := client.GetCatalog(t.Context()); err == nil {
+	if _, err := client.FetchCatalog(t.Context()); err == nil {
 		t.Fatal("bridge admitted work beyond its unauthenticated bound")
 	}
 
@@ -411,7 +411,7 @@ func TestBridgeServerBoundsUnauthenticatedWork(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 
 	for time.Now().Before(deadline) {
-		if _, err := client.GetCatalog(t.Context()); err == nil {
+		if _, err := client.FetchCatalog(t.Context()); err == nil {
 			return
 		}
 
@@ -436,7 +436,7 @@ func TestBridgeServerCloseRemovesOnlyItsOwnSocket(t *testing.T) {
 
 	socketPath := filepath.Join(path, "bridge.sock")
 
-	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	server, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath:   socketPath,
 		Token:        token,
 		ExpiresAt:    time.Now().Add(time.Minute),
@@ -475,7 +475,7 @@ func TestBridgeClientRejectsCancellation(t *testing.T) {
 
 	client := NewBridgeClient(socketPath, token)
 
-	if _, err := client.GetCatalog(ctx); err == nil {
+	if _, err := client.FetchCatalog(ctx); err == nil {
 		t.Fatal("GetCatalog() ignored cancellation")
 	}
 }
@@ -483,7 +483,7 @@ func TestBridgeClientRejectsCancellation(t *testing.T) {
 func TestBridgeClientRequiresCapability(t *testing.T) {
 	client := NewBridgeClient("", "")
 
-	if _, err := client.GetCatalog(t.Context()); !errors.Is(err, ErrBridgeSocketRequired) {
+	if _, err := client.FetchCatalog(t.Context()); !errors.Is(err, ErrBridgeSocketRequired) {
 		t.Fatalf("GetCatalog() error = %v, want %v", err, ErrBridgeSocketRequired)
 	}
 }
@@ -500,7 +500,7 @@ func TestBridgeRequestBoundClosesLongLivedConnections(t *testing.T) {
 
 	reader := bufio.NewReaderSize(connection, BridgeMaxFrameBytes)
 
-	if err := WriteMessage(connection, Message{Type: TypeAuthRequest, Token: token}); err != nil {
+	if err := WriteMessage(connection, Message{Type: MessageTypeAuthRequest, Token: token}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -510,7 +510,7 @@ func TestBridgeRequestBoundClosesLongLivedConnections(t *testing.T) {
 	}
 
 	for range bridgeMaxRequests {
-		if err := WriteMessage(connection, Message{Type: TypeCatalogRequest}); err != nil {
+		if err := WriteMessage(connection, Message{Type: MessageTypeCatalogRequest}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -519,7 +519,7 @@ func TestBridgeRequestBoundClosesLongLivedConnections(t *testing.T) {
 		}
 	}
 
-	if err := WriteMessage(connection, Message{Type: TypeCatalogRequest}); err == nil {
+	if err := WriteMessage(connection, Message{Type: MessageTypeCatalogRequest}); err == nil {
 		if _, err := ReadMessage(reader); err == nil {
 			t.Fatal("bridge served a request beyond its bound")
 		}
@@ -541,7 +541,7 @@ func TestBridgeCatalogResponseCarriesBoundedSessions(t *testing.T) {
 
 	socketPath := filepath.Join(path, "bridge.sock")
 
-	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	server, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath:   socketPath,
 		Token:        token,
 		ExpiresAt:    time.Now().Add(time.Minute),
@@ -559,7 +559,7 @@ func TestBridgeCatalogResponseCarriesBoundedSessions(t *testing.T) {
 
 	client := NewBridgeClient(socketPath, token)
 
-	if _, err := client.GetCatalog(t.Context()); err == nil {
+	if _, err := client.FetchCatalog(t.Context()); err == nil {
 		t.Fatal("bridge published an unbounded catalog")
 	}
 }
@@ -574,7 +574,7 @@ func TestBridgeServerReportsCatalogFailures(t *testing.T) {
 
 	socketPath := filepath.Join(path, "bridge.sock")
 
-	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	server, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath:   socketPath,
 		Token:        token,
 		ExpiresAt:    time.Now().Add(time.Minute),
@@ -588,7 +588,7 @@ func TestBridgeServerReportsCatalogFailures(t *testing.T) {
 
 	client := NewBridgeClient(socketPath, token)
 
-	if _, err := client.GetCatalog(t.Context()); !errors.Is(err, ErrBridgeInvalidFrame) {
+	if _, err := client.FetchCatalog(t.Context()); !errors.Is(err, ErrBridgeInvalidFrame) {
 		t.Fatalf("GetCatalog() error = %v, want %v", err, ErrBridgeInvalidFrame)
 	}
 }
@@ -610,7 +610,7 @@ func TestBridgeServerSurvivesPanickingHandler(t *testing.T) {
 
 	ctx := zerolog.New(&logs).WithContext(t.Context())
 
-	server, err := NewBridgeServer(ctx, BridgeServerConfig{
+	server, err := StartBridgeServer(ctx, BridgeServerConfig{
 		SocketPath: socketPath,
 		Token:      token,
 		ExpiresAt:  time.Now().Add(time.Minute),
@@ -628,11 +628,11 @@ func TestBridgeServerSurvivesPanickingHandler(t *testing.T) {
 
 	client := NewBridgeClient(socketPath, token)
 
-	if _, err := client.GetCatalog(t.Context()); err == nil {
+	if _, err := client.FetchCatalog(t.Context()); err == nil {
 		t.Fatal("GetCatalog() succeeded on a connection whose handler panicked")
 	}
 
-	if _, err := client.GetCatalog(t.Context()); err != nil {
+	if _, err := client.FetchCatalog(t.Context()); err != nil {
 		t.Fatalf("GetCatalog() after a panic error = %v, want the bridge serving", err)
 	}
 
@@ -653,7 +653,7 @@ func TestBridgeServerSurvivesPanickingHandler(t *testing.T) {
 }
 
 func TestBridgeMessageEncodingIsStable(t *testing.T) {
-	message := Message{Type: TypeSwitchRequest, TargetID: "$1", CatalogGeneration: 2}
+	message := Message{Type: MessageTypeSwitchRequest, TargetID: "$1", CatalogGeneration: 2}
 
 	encoded, err := json.Marshal(message)
 	if err != nil {
@@ -678,7 +678,7 @@ func TestBridgeServerHandlesOpenRequests(t *testing.T) {
 
 	var opened []OpenTarget
 
-	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	server, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath: socketPath,
 		Token:      token,
 		ExpiresAt:  time.Now().Add(time.Minute),
@@ -723,7 +723,7 @@ func TestBridgeServerRejectsOpenWhenUnsupported(t *testing.T) {
 
 	socketPath := filepath.Join(path, "bridge.sock")
 
-	server, err := NewBridgeServer(t.Context(), BridgeServerConfig{
+	server, err := StartBridgeServer(t.Context(), BridgeServerConfig{
 		SocketPath: socketPath,
 		Token:      token,
 		ExpiresAt:  time.Now().Add(time.Minute),
@@ -746,7 +746,7 @@ func TestBridgeAuthFrameOmitsZeroOpenFieldsForOlderPeers(t *testing.T) {
 	var buf bytes.Buffer
 
 	if err := WriteMessage(&buf, Message{
-		Type:  TypeAuthRequest,
+		Type:  MessageTypeAuthRequest,
 		Token: strings.Repeat("a", 64),
 	}); err != nil {
 		t.Fatalf("WriteMessage(auth) = %v", err)

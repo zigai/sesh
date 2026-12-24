@@ -35,7 +35,7 @@ const (
 type titleCache struct {
 	restored bool
 	//exhaustruct:optional
-	mu    sync.Mutex
+	cacheMu    sync.Mutex
 	cache map[string]titleState
 	//exhaustruct:optional
 	ttlCache map[string]ttlTitleEntry
@@ -105,8 +105,8 @@ func (c *titleCache) refresh(ctx context.Context, observed []agents.AgentSession
 func (c *titleCache) snapshotTitles(lookups []aht.Session) []string {
 	titles := make([]string, len(lookups))
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
 
 	for i, lookup := range lookups {
 		if usesTTLTitleCache(lookup) {
@@ -214,8 +214,8 @@ func (c *titleCache) splitTTLLookups(
 		byHarness map[aht.Harness]int
 	)
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
 
 	for i, lookup := range lookups {
 		if !usesTTLTitleCache(lookup) {
@@ -279,8 +279,8 @@ func (c *titleCache) storeTTLTitles(
 		return
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
 
 	if c.ttlCache == nil {
 		c.ttlCache = make(map[string]ttlTitleEntry, len(lookups))
@@ -328,22 +328,22 @@ func applyResolvedTitles(
 }
 
 func (c *titleCache) restore() {
-	c.mu.Lock()
+	c.cacheMu.Lock()
 	if c.restored {
-		c.mu.Unlock()
+		c.cacheMu.Unlock()
 
 		return
 	}
 
 	c.restored = true
-	c.mu.Unlock()
+	c.cacheMu.Unlock()
 
 	loaded := loadSessionTitles(sessionTitlesPath())
 	if len(loaded) == 0 {
 		return
 	}
 
-	c.mu.Lock()
+	c.cacheMu.Lock()
 	if c.cache == nil {
 		c.cache = loaded
 	} else {
@@ -353,7 +353,7 @@ func (c *titleCache) restore() {
 			}
 		}
 	}
-	c.mu.Unlock()
+	c.cacheMu.Unlock()
 }
 
 func (c *titleCache) persist(ctx context.Context) {
@@ -362,10 +362,10 @@ func (c *titleCache) persist(ctx context.Context) {
 		return
 	}
 
-	c.mu.Lock()
+	c.cacheMu.Lock()
 	snapshot := make(map[string]titleState, len(c.cache))
 	maps.Copy(snapshot, c.cache)
-	c.mu.Unlock()
+	c.cacheMu.Unlock()
 
 	err := saveSessionTitles(path, snapshot)
 
@@ -435,9 +435,9 @@ func (c *titleCache) title(ctx context.Context, lookup aht.Session) (string, boo
 	stamp := newSessionNameStamp(info)
 	key := titleCacheKey(lookup)
 
-	c.mu.Lock()
+	c.cacheMu.Lock()
 	cached, ok := c.cache[key]
-	c.mu.Unlock()
+	c.cacheMu.Unlock()
 
 	if ok && cached.stamp == stamp {
 		return cached.title, false, nil
@@ -451,13 +451,13 @@ func (c *titleCache) title(ctx context.Context, lookup aht.Session) (string, boo
 			return title, err
 		}
 
-		c.mu.Lock()
+		c.cacheMu.Lock()
 		if c.cache == nil {
 			c.cache = make(map[string]titleState)
 		}
 
 		c.cache[key] = titleState{stamp: stamp, title: title}
-		c.mu.Unlock()
+		c.cacheMu.Unlock()
 
 		updated = true
 
@@ -472,13 +472,13 @@ func (c *titleCache) title(ctx context.Context, lookup aht.Session) (string, boo
 func (c *titleCache) ttlTitle(ctx context.Context, lookup aht.Session) (string, error) {
 	key := ttlTitleKey(lookup)
 
-	c.mu.Lock()
+	c.cacheMu.Lock()
 	if entry, ok := c.ttlCache[key]; ok && time.Since(entry.fetchedAt) < dynamicTitleTTL {
-		c.mu.Unlock()
+		c.cacheMu.Unlock()
 
 		return entry.title, nil
 	}
-	c.mu.Unlock()
+	c.cacheMu.Unlock()
 
 	value, err, _ := c.inflight.Do("ttl\x00"+key, func() (any, error) {
 		title, readErr := readSessionTitle(ctx, lookup)
@@ -514,8 +514,8 @@ func (c *titleCache) retain(lookups []aht.Session) bool {
 		}
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
 
 	removed := false
 

@@ -39,7 +39,7 @@ type deleteStep struct {
 	SessionIDs []string
 }
 
-type deleteLiveTarget struct {
+type liveSessionTarget struct {
 	session   gotmux.Session
 	serverPID int
 }
@@ -230,14 +230,14 @@ func (w *Workflow) prepareDeleteTargetAndPlan(
 	endpointScope string,
 	force bool,
 	out *DeleteOutcome,
-) (deleteLiveTarget, []deleteStep, error) {
+) (liveSessionTarget, []deleteStep, error) {
 	live, liveErr := w.prepareLiveDelete(ctx, name, force, out)
 	if liveErr != nil {
-		return deleteLiveTarget{}, nil, liveErr
+		return liveSessionTarget{}, nil, liveErr
 	}
 
 	if expectedSessionID != "" && (!out.LivePresent || out.LiveSessionID != expectedSessionID) {
-		return deleteLiveTarget{}, nil, oops.In("session").
+		return liveSessionTarget{}, nil, oops.In("session").
 			Code("target_replaced").
 			With("operation", "preflight_session").
 			Wrap(ErrSessionReplaced)
@@ -245,11 +245,11 @@ func (w *Workflow) prepareDeleteTargetAndPlan(
 
 	plan, planErr := planSavedDelete(ctx, repo, name, endpointScope, out)
 	if planErr != nil {
-		return deleteLiveTarget{}, nil, planErr
+		return liveSessionTarget{}, nil, planErr
 	}
 
 	if !out.LivePresent && !out.SavedFound {
-		return deleteLiveTarget{}, nil, oops.In("session").
+		return liveSessionTarget{}, nil, oops.In("session").
 			Code("not_found").
 			Wrapf(ErrSessionNotFound, "session %q not found", name)
 	}
@@ -260,7 +260,7 @@ func (w *Workflow) prepareDeleteTargetAndPlan(
 func (w *Workflow) revalidateAndDeleteLive(
 	ctx context.Context,
 	repo *store.Repository,
-	live deleteLiveTarget,
+	live liveSessionTarget,
 	name string,
 	endpointScope string,
 	force bool,
@@ -302,25 +302,25 @@ func (w *Workflow) prepareLiveDelete(
 	name string,
 	force bool,
 	out *DeleteOutcome,
-) (deleteLiveTarget, error) {
+) (liveSessionTarget, error) {
 	sess, err := w.server.FindSession(ctx, name)
 	if err != nil {
 		if isAbsentSession(err) {
-			return deleteLiveTarget{session: gotmux.Session{}, serverPID: 0}, nil
+			return liveSessionTarget{session: gotmux.Session{}, serverPID: 0}, nil
 		}
 
-		return deleteLiveTarget{}, lookupSessionError(err)
+		return liveSessionTarget{}, classifySessionError(err)
 	}
 
 	probe, err := w.server.Probe(ctx)
 	if err != nil || probe.Identity.PID <= 0 {
-		return deleteLiveTarget{}, oops.In("session").
+		return liveSessionTarget{}, oops.In("session").
 			Code("tmux_failed").
 			With("operation", "identify_server").
 			Wrap(errors.Join(err, ErrSessionReplaced))
 	}
 
-	target := deleteLiveTarget{session: sess, serverPID: probe.Identity.PID}
+	target := liveSessionTarget{session: sess, serverPID: probe.Identity.PID}
 
 	out.LivePresent = true
 	out.LiveSessionID = string(sess.ID())
@@ -331,14 +331,14 @@ func (w *Workflow) prepareLiveDelete(
 
 	info, err := sess.Info(ctx)
 	if err != nil {
-		return deleteLiveTarget{}, oops.In("session").
+		return liveSessionTarget{}, oops.In("session").
 			Code("tmux_failed").
 			With("operation", "inspect_session").
 			Wrap(err)
 	}
 
 	if info.Attached > 0 {
-		return deleteLiveTarget{}, oops.In("session").
+		return liveSessionTarget{}, oops.In("session").
 			Code("session_attached").
 			Wrapf(ErrSessionAttached, "session %q is attached", name)
 	}
@@ -349,28 +349,28 @@ func (w *Workflow) prepareLiveDelete(
 func (w *Workflow) prepareRequiredLiveTarget(
 	ctx context.Context,
 	name string, expectedSessionID string,
-) (deleteLiveTarget, error) {
+) (liveSessionTarget, error) {
 	sess, err := w.server.FindSession(ctx, name)
 	if err != nil {
-		return deleteLiveTarget{}, lookupSessionError(err)
+		return liveSessionTarget{}, classifySessionError(err)
 	}
 
 	probe, err := w.server.Probe(ctx)
 	if err != nil || probe.Identity.PID <= 0 {
-		return deleteLiveTarget{}, oops.In("session").
+		return liveSessionTarget{}, oops.In("session").
 			Code("tmux_failed").
 			With("operation", "identify_server").
 			Wrap(errors.Join(err, ErrSessionReplaced))
 	}
 
 	if expectedSessionID != "" && string(sess.ID()) != expectedSessionID {
-		return deleteLiveTarget{}, oops.In("session").
+		return liveSessionTarget{}, oops.In("session").
 			Code("target_replaced").
 			With("operation", "preflight_session").
 			Wrap(ErrSessionReplaced)
 	}
 
-	return deleteLiveTarget{session: sess, serverPID: probe.Identity.PID}, nil
+	return liveSessionTarget{session: sess, serverPID: probe.Identity.PID}, nil
 }
 
 func planSavedDelete(
@@ -531,7 +531,7 @@ func (w *Workflow) acquireDeleteLease(ctx context.Context) (*tmuxserver.Lease, e
 
 func (w *Workflow) revalidateLiveTarget(
 	ctx context.Context,
-	target deleteLiveTarget,
+	target liveSessionTarget,
 	name string,
 	livePresent bool,
 ) error {
@@ -568,7 +568,7 @@ func (w *Workflow) revalidateLiveTarget(
 				Wrap(ErrSessionReplaced)
 		}
 
-		return lookupSessionError(err)
+		return classifySessionError(err)
 	}
 
 	if !sameLiveDeleteTarget(
@@ -604,7 +604,7 @@ func revalidateSavedDeletions(
 		return nil
 	}
 
-	catalogAfter, catErr := repo.Inspect(ctx)
+	catalogAfter, catErr := repo.ReadCatalog(ctx)
 	if catErr != nil {
 		return oops.In("session").
 			Code("repository_unavailable").

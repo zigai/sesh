@@ -36,10 +36,10 @@ func TestSaveBoundaryLogging(t *testing.T) {
 
 			ctx := logger.WithContext(t.Context())
 			if scenario == "canceled" {
-				canceled, cancel := context.WithCancel(ctx)
+				canceledCtx, cancel := context.WithCancel(ctx)
 				cancel()
 
-				ctx = canceled
+				ctx = canceledCtx
 			}
 
 			leaseRoot, socketPath := testLeaseEndpoint(t)
@@ -179,10 +179,10 @@ func assertDurationField(t *testing.T, fields map[string]jsontext.Value) {
 
 func observationFixture() capture.Observation {
 	m := model.Manifest{
-		Format:   "sesh",
-		Version:  model.Schema,
-		Started:  1,
-		Finished: 2,
+		Format:           "sesh",
+		Version:          model.Schema,
+		StartedUnixNano:  1,
+		FinishedUnixNano: 2,
 		Source: model.Source{
 			TmuxVersion:    "3.6",
 			LibraryVersion: "v0.3.0",
@@ -454,7 +454,7 @@ func TestInterruptedCaptureRecordsFailedAttemptAndKeepsPriorSource(t *testing.T)
 		t.Fatalf("outcome record lost the attempt ID: %s", output.Bytes())
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestCaptureDeadlineRecordsFailedAttempt(t *testing.T) {
 		t.Fatalf("save error = %v, want the capture deadline", err)
 	}
 
-	catalog, err := r.Inspect(t.Context())
+	catalog, err := r.ReadCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
