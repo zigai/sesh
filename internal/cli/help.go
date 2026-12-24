@@ -22,7 +22,7 @@ var flagMetavars = map[string]string{
 	"tmux-config":       metavarPath,
 	"file":              metavarPath,
 	"output":            metavarPath,
-	"path":              metavarPath,
+	"path":              "<file>",
 	"origin-socket":     metavarPath,
 	"agent-state":       metavarPath,
 	"program":           metavarPath,

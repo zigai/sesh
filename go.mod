@@ -24,7 +24,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/zigai/aht/v2 v2.16.1
 	github.com/zigai/gotmux v0.12.0
-	github.com/zigai/naja v0.2.1
+	github.com/zigai/naja v0.2.2
 	github.com/zigai/strata v0.10.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
